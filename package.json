@@ -1,0 +1,28 @@
+{
+  "name": "cohortos",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "npm run db:validate && npm run check:types && node scripts/check-web-build.mjs",
+    "check:types": "tsc --noEmit -p apps/api/tsconfig.json",
+    "dev": "concurrently -k \"npm run dev -w @cohortos/api\" \"npm run dev -w @cohortos/web\"",
+    "db:generate": "npm run db:generate -w @cohortos/api",
+    "db:push": "npm run db:push -w @cohortos/api",
+    "db:seed": "npm run db:seed -w @cohortos/api",
+    "build": "npm run build -w @cohortos/api && npm run build -w @cohortos/web",
+    "setup:env": "node scripts/setup-env.mjs",
+    "db:validate": "npm run db:validate -w @cohortos/api",
+    "db:backup": "node scripts/backup.mjs",
+    "db:verify": "node scripts/verify-restore.mjs",
+    "db:drift": "npm run db:drift -w @cohortos/api",
+    "test:security": "node scripts/verify-restore.mjs --test-api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

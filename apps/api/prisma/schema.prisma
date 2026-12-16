@@ -1,0 +1,408 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "mysql"
+  url = env("DATABASE_URL")
+}
+enum Role {
+  ADMIN
+  FACULTY
+  STUDENT
+  PARENT
+  STAFF
+}
+model Tenant {
+  holidays Holiday[]
+  years AcademicYear[]
+  programs Program[]
+  subjects Subject[]
+  id String @id @default(cuid())
+  slug String @unique
+  name String
+  displayName String
+  tagline String @default("Teach better. Manage smarter.")
+  primary String @default("#635BDF")
+  secondary String @default("#8270F5")
+  primaryText String? @db.VarChar(7)
+  secondaryText String? @db.VarChar(7)
+  cardPrimary String? @db.VarChar(7)
+  cardSecondary String? @db.VarChar(7)
+  cardText String? @db.VarChar(7)
+  logoUrl String? @db.Text
+  createdAt DateTime @default(now())
+  counters IdentityCounter[]
+  memberships Membership[]
+  batches Batch[]
+  students Student[]
+  integrations Integration[]
+  audit AuditEvent[]
+  resources Resource[]
+}
+model User {
+  id String @id @default(cuid())
+  email String @unique
+  name String
+  mobile String? @db.VarChar(16)
+  verified Boolean @default(false)
+  pending Boolean @default(false)
+  totp String? @db.Text
+  lastStep Int @default(0)
+  recovery String? @db.Text
+  sessions LoginSession[]
+  @@index([mobile,verified])
+  passwordHash String
+  platformOwner Boolean @default(false)
+  memberships Membership[]
+}
+model Membership {
+  lessons WeeklyLesson[]
+  teaching TeachingAssignment[]
+  id String @id @default(cuid())
+  tenantId String
+  userId String
+  role Role
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+  student Student?
+  guardians GuardianLink[]
+  facultyBatches FacultyBatch[]
+  enquiries Enquiry[]
+  grants ExtraRole[]
+  identities PublicIdentity[]
+  @@unique([tenantId,userId])
+  @@unique([tenantId,id])
+}
+model Batch {
+  curriculum BatchSubject[]
+  course Program @relation(fields:[tenantId, program], references:[tenantId,name], onDelete:Restrict, onUpdate:Restrict)
+  periods EnrollmentPeriod[]
+  id String @id @default(cuid())
+  tenantId String
+  name String
+  program String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  students Student[]
+  teachers FacultyBatch[]
+  resources Resource[]
+  @@unique([tenantId,id])
+  @@unique([tenantId,name])
+}
+model Student {
+  classMarks ClassMark[]
+  deactivatedAt DateTime?
+  inactiveReason String? @db.VarChar(40)
+  statusVersion Int @default(0)
+  @@index([tenantId,deactivatedAt])
+  @@index([deactivatedAt,id])
+  history EnrollmentPeriod[]
+  fees Installment[]
+  birthDate String? @db.VarChar(10)
+  photo String? @db.MediumText
+  address String? @db.VarChar(300)
+  enquiry Enquiry?
+  id String @id @default(cuid())
+  tenantId String
+  memberId String @unique
+  batchId String
+  enrollment String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  member Membership @relation(fields: [tenantId,memberId], references: [tenantId,id])
+  batch Batch @relation(fields: [tenantId,batchId], references: [tenantId,id])
+  guardians GuardianLink[]
+  attendance Attendance[]
+  results ExamResult[]
+  @@unique([tenantId,memberId])
+  @@unique([tenantId,enrollment])
+  @@unique([tenantId,id])
+  @@index([tenantId,batchId])
+}
+model GuardianLink {
+  tenantId String
+  memberId String
+  studentId String
+  member Membership @relation(fields: [tenantId,memberId], references: [tenantId,id])
+  student Student @relation(fields: [tenantId,studentId], references: [tenantId,id])
+  @@id([tenantId,memberId,studentId])
+}
+model FacultyBatch {
+  tenantId String
+  memberId String
+  batchId String
+  member Membership @relation(fields: [tenantId,memberId], references: [tenantId,id])
+  batch Batch @relation(fields: [tenantId,batchId], references: [tenantId,id])
+  @@id([tenantId,memberId,batchId])
+}
+model Attendance {
+  id String @id @default(cuid())
+  tenantId String
+  studentId String
+  occurredAt DateTime
+  direction String
+  source String
+  student Student @relation(fields: [tenantId,studentId], references: [tenantId,id])
+  @@index([tenantId,occurredAt])
+}
+model ExamResult {
+  id String @id @default(cuid())
+  tenantId String
+  studentId String
+  exam String
+  score Int
+  maximum Int
+  publishedAt DateTime
+  student Student @relation(fields: [tenantId,studentId], references: [tenantId,id])
+  @@index([tenantId,publishedAt])
+}
+model Resource {
+  id String @id @default(cuid())
+  tenantId String
+  batchId String
+  title String
+  subject String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  batch Batch @relation(fields: [tenantId,batchId], references: [tenantId,id])
+}
+model Integration {
+  id String @id @default(cuid())
+  tenantId String
+  provider String
+  label String
+  encryptedConfig String @db.Text
+  updatedAt DateTime @updatedAt
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  @@unique([tenantId,provider])
+}
+model AuditEvent {
+  id String @id @default(cuid())
+  tenantId String
+  actorId String
+  action String
+  createdAt DateTime @default(now())
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  @@index([tenantId,createdAt])
+}
+
+enum IdentityKind {
+  EID
+  FID
+  PID
+  SID
+  AID
+  ENQ
+}
+
+model IdentityCounter {
+  tenantId String
+  kind IdentityKind
+  lastNumber Int
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  identities PublicIdentity[]
+  @@id([tenantId,kind])
+}
+
+model PublicIdentity {
+  id String @id @default(uuid())
+  tenantId String
+  kind IdentityKind
+  number Int
+  code String @unique
+  enquiry Enquiry?
+  @@unique([tenantId,code])
+  memberId String?
+  counter IdentityCounter @relation(fields:[tenantId,kind], references:[tenantId,kind], onDelete: Restrict)
+  member Membership? @relation(fields:[tenantId,memberId], references:[tenantId,id], onDelete: Restrict)
+  @@unique([tenantId,kind,number])
+  @@unique([tenantId,memberId,kind])
+}
+
+model ExtraRole {
+  memberId String
+  role Role
+  member Membership @relation(fields:[memberId],references:[id],onDelete:Cascade)
+  @@id([memberId,role])
+}
+model LoginSession {
+  id String @id @default(uuid())
+  digest String @unique
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  tenantId String?
+  role String
+  device String
+  createdAt DateTime @default(now())
+  expires DateTime
+  @@index([userId,expires])
+}
+
+model Enquiry {
+  id String @id @default(uuid())
+  tenantId String
+  code String
+  creatorId String
+  name String
+  mobile String @db.VarChar(16)
+  program String
+  followUp String? @db.VarChar(10)
+  createdAt DateTime @default(now())
+  studentId String?
+  creator Membership @relation(fields:[tenantId,creatorId],references:[tenantId,id],onDelete:Restrict)
+  identity PublicIdentity @relation(fields:[tenantId,code],references:[tenantId,code],onDelete:Restrict)
+  student Student? @relation(fields:[tenantId,studentId],references:[tenantId,id],onDelete:Restrict)
+  notes EnquiryNote[]
+  @@unique([tenantId,code])
+  @@unique([tenantId,studentId])
+  @@index([tenantId,creatorId,createdAt])
+}
+model EnquiryNote {
+  id String @id @default(uuid())
+  enquiryId String
+  authorId String
+  note String @db.VarChar(500)
+  createdAt DateTime @default(now())
+  enquiry Enquiry @relation(fields:[enquiryId],references:[id],onDelete:Restrict)
+  @@index([enquiryId,createdAt])
+}
+
+model EnrollmentPeriod {
+  id String @id @default(uuid())
+  tenantId String
+  studentId String
+  batchId String
+  started DateTime?
+  ended DateTime?
+  student Student @relation(fields:[tenantId,studentId],references:[tenantId,id])
+  batch Batch @relation(fields:[tenantId,batchId],references:[tenantId,id])
+  @@index([tenantId,studentId,ended])
+}
+model Installment {
+  id String @id @default(uuid())
+  tenantId String
+  studentId String
+  due String @db.VarChar(10)
+  paise Int
+  student Student @relation(fields:[tenantId,studentId],references:[tenantId,id])
+  @@unique([tenantId,studentId,due])
+}
+
+model AcademicYear {
+  id String @id @default(uuid())
+  tenantId String
+  tenant Tenant @relation(fields:[tenantId], references:[id])
+  name String
+  startsOn DateTime @db.Date
+  endsOn DateTime @db.Date
+  curriculum BatchSubject[]
+  @@unique([tenantId,id])
+  @@unique([tenantId,name])
+  @@unique([tenantId,startsOn,endsOn])
+}
+
+model Program {
+  id String @id @default(uuid())
+  tenantId String
+  tenant Tenant @relation(fields:[tenantId], references:[id])
+  name String
+  batches Batch[]
+  @@unique([tenantId,name])
+}
+
+model Subject {
+  id String @id @default(uuid())
+  tenantId String
+  tenant Tenant @relation(fields:[tenantId], references:[id])
+  name String
+  curriculum BatchSubject[]
+  @@unique([tenantId,id])
+  @@unique([tenantId,name])
+}
+
+model BatchSubject {
+  lessons WeeklyLesson[]
+  teaching TeachingAssignment[]
+  tenantId String
+  yearId String
+  batchId String
+  subjectId String
+  year AcademicYear @relation(fields:[tenantId,yearId], references:[tenantId,id])
+  batch Batch @relation(fields:[tenantId,batchId], references:[tenantId,id])
+  subject Subject @relation(fields:[tenantId,subjectId], references:[tenantId,id])
+  @@id([tenantId,yearId,batchId,subjectId])
+  @@index([tenantId,batchId])
+  @@index([tenantId,subjectId])
+}
+
+model TeachingAssignment {
+  id String @id @default(uuid())
+  tenantId String
+  memberId String
+  yearId String
+  batchId String
+  subjectId String
+  member Membership @relation(fields:[tenantId,memberId], references:[tenantId,id], onDelete:Restrict)
+  curriculum BatchSubject @relation(fields:[tenantId,yearId,batchId,subjectId], references:[tenantId,yearId,batchId,subjectId], onDelete:Restrict)
+  @@unique([memberId,yearId,batchId,subjectId])
+  @@index([tenantId,memberId])
+  @@index([tenantId,yearId,batchId,subjectId])
+}
+
+model WeeklyLesson {
+  marks ClassMark[]
+  id String @id @default(uuid())
+  tenantId String
+  assignmentId String
+  memberId String
+  yearId String
+  batchId String
+  subjectId String
+  weekday Int
+  firstDate String @db.Char(10)
+  lastDate String @db.Char(10)
+  startTime String @db.Char(5)
+  endTime String @db.Char(5)
+  stoppedOn String? @db.Char(10)
+  member Membership @relation(fields:[tenantId,memberId], references:[tenantId,id],onDelete:Restrict)
+  curriculum BatchSubject @relation(fields:[tenantId,yearId,batchId,subjectId],references:[tenantId,yearId,batchId,subjectId],onDelete:Restrict)
+  cancellations LessonCancellation[]
+  @@unique([tenantId,id])
+  @@index([tenantId,weekday,lastDate])
+  @@index([tenantId,assignmentId])
+  @@index([tenantId,memberId])
+  @@index([tenantId,yearId,batchId,subjectId])
+}
+
+model LessonCancellation {
+  tenantId String
+  lessonId String
+  date String @db.Char(10)
+  lesson WeeklyLesson @relation(fields:[tenantId,lessonId],references:[tenantId,id],onDelete:Restrict)
+  @@id([tenantId,lessonId,date])
+}
+
+model Holiday {
+  tenantId String
+  date String @db.Char(10)
+  name String @db.VarChar(120)
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  @@id([tenantId,date])
+}
+
+// Append-only revisions. The latest version is the effective mark.
+model ClassMark {
+  id String @id @default(uuid())
+  tenantId String
+  lessonId String
+  date String @db.Char(10)
+  studentId String
+  version Int
+  status String @db.VarChar(10)
+  source String @db.VarChar(10)
+  reason String? @db.VarChar(200)
+  actorId String
+  createdAt DateTime @default(now())
+  lesson WeeklyLesson @relation(fields:[tenantId,lessonId],references:[tenantId,id],onDelete:Restrict)
+  student Student @relation(fields:[tenantId,studentId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,lessonId,date,studentId,version],map:"class_mark_revision")
+  @@index([tenantId,studentId,date])
+  @@index([tenantId,date])
+}

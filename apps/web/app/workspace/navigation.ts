@@ -1,0 +1,62 @@
+import {
+  UserRoundX,
+  ContactRound,
+  CalendarDays,
+  CalendarRange,
+  LayoutDashboard,
+  Users,
+  GraduationCap,
+  BookOpen,
+  ClipboardList,
+  Fingerprint,
+  Settings,
+  Building2,
+  ShieldCheck,
+} from 'lucide-react';
+import { type Role } from '../shared/types';
+export const roles = {
+  STAFF: 'Admissions staff',
+  PLATFORM: 'Platform owner',
+  ADMIN: 'Academy super admin',
+  FACULTY: 'Faculty',
+  STUDENT: 'Student',
+  PARENT: 'Parent',
+};
+export const icons = {
+  Staff: ShieldCheck,
+  Enquiries: ClipboardList,
+  Overview: LayoutDashboard,
+  Academies: Building2,
+  'Inactive students': UserRoundX,
+  Students: Users,
+  Faculty: ContactRound,
+  'Academic setup': CalendarRange,
+  Timetable: CalendarDays,
+  Batches: GraduationCap,
+  Learning: BookOpen,
+  Results: ClipboardList,
+  Attendance: Fingerprint,
+  Settings: Settings,
+};
+export type Tab = keyof typeof icons;
+export const menus: Record<Role, Tab[]> = {
+  STAFF: ['Enquiries'],
+  PLATFORM: ['Overview', 'Academies', 'Inactive students'],
+  ADMIN: [
+    'Overview',
+    'Enquiries',
+    'Staff',
+    'Students',
+    'Academic setup',
+    'Faculty',
+    'Batches',
+    'Timetable',
+    'Learning',
+    'Results',
+    'Attendance',
+    'Settings',
+  ],
+  FACULTY: ['Overview', 'Students', 'Batches', 'Timetable', 'Learning', 'Results', 'Attendance'],
+  STUDENT: ['Overview', 'Students', 'Timetable', 'Learning', 'Results', 'Attendance'],
+  PARENT: ['Overview', 'Students', 'Timetable', 'Results', 'Attendance'],
+};

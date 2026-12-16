@@ -1,0 +1,88 @@
+import { mkdtempSync, readdirSync, rmSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { bin, run, readBackup } from './backup.mjs';
+
+async function freePort(){
+  const socket=createServer();
+  socket.listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const {port}=socket.address();
+  await new Promise(resolve=>socket.close(resolve));
+  return port;
+}
+
+async function verify(){
+  const file=readdirSync('backups').filter(x=>/^cohortos-.*\.enc$/.test(x)).sort().at(-1);
+  if(!file)throw Error('No encrypted snapshot');
+  const sql=readBackup(join('backups',file));
+  const port=await freePort();
+  const pass=randomBytes(24).toString('hex');
+  const root=realpathSync('.');
+  const dir=mkdtempSync(join(root,'.restore-'));
+  const data=join(dir,'data');
+  const options={cwd:dir,env:{...process.env,MYSQL_PWD:pass}};
+  const args=['--no-defaults','--protocol=tcp','--host=127.0.0.1','--port='+port,'--user=root','--default-character-set=utf8mb4'];
+  const mysql=(query,schema)=>run(join(bin,'mysql.exe'),[...args,'-N','-B',...(schema?[schema]:[])],{...options,input:query}).toString().trim();
+  let server;
+  try{
+    run(join(bin,'mysql_install_db.exe'),['--datadir='+data,'--port='+port,'--password='+pass],{cwd:dir});
+    server=spawn(join(bin,'mysqld.exe'),['--no-defaults','--basedir='+dirname(bin),'--datadir='+data,'--tmpdir='+dir,
+      '--bind-address=127.0.0.1','--port='+port,'--skip-log-bin','--secure-file-priv='+dir,'--innodb-buffer-pool-size=32M'],
+      {cwd:dir,windowsHide:true,stdio:'ignore'});
+    let ready=false;
+    for(let i=0;i<80&&server.exitCode===null;i++){
+      await wait(250);
+      try{ready=resolve(mysql('SELECT @@datadir'))===data}catch{continue}
+      if(ready)break;
+    }
+    if(!ready)throw Error('Isolated MariaDB did not start');
+    mysql('CREATE DATABASE restored CHARACTER SET utf8mb4; CREATE DATABASE fresh CHARACTER SET utf8mb4;');
+    mysql(sql,'restored');
+    const dump=run(join(bin,'mysqldump.exe'),[...args,'--single-transaction','--quick','--skip-lock-tables','--skip-add-drop-table','--skip-add-locks','--hex-blob','--order-by-primary','--skip-comments','restored'],options);
+    if(!dump.equals(sql))throw Error('Restored SQL differs from the authenticated snapshot');
+    console.log('Restore and ordered dump comparison passed:',file);
+    const url=schema=>'mysql://root:'+pass+'@127.0.0.1:'+port+'/'+schema;
+    function prisma(schema,...command){
+      console.log(schema,command[1]);
+      run(process.execPath,[resolve('node_modules/prisma/build/index.js'),...command],{
+        cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)}
+      });
+    }
+    const diff=schema=>prisma(schema,'migrate','diff','--from-schema-datasource','prisma/schema.prisma','--to-schema-datamodel','prisma/schema.prisma','--exit-code');
+    const legacy=mysql('SELECT id, enrollment FROM Student ORDER BY id','restored');
+    if(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='restored' AND table_name='_prisma_migrations'")==='0'){
+      prisma('restored','migrate','resolve','--applied','00000000000000_baseline');
+    }
+    prisma('restored','migrate','deploy');
+    diff('restored');
+    if(mysql('SELECT id, enrollment FROM Student ORDER BY id','restored')!==legacy)throw Error('Enrollment changed');
+    if(mysql('SELECT COUNT(*) FROM Membership m LEFT JOIN PublicIdentity p ON p.tenantId=m.tenantId AND p.memberId=m.id WHERE p.id IS NULL','restored')!=='0')throw Error('Missing member ID');
+    console.log('Upgrade rehearsal passed with original enrollments and member login IDs');
+    prisma('fresh','migrate','deploy');
+    diff('fresh');
+    console.log('Clean migration replay matches Prisma');
+    if(process.argv.includes('--test-api')){
+      const {testApi}=await import('../tests/security.mjs');
+      await testApi(url('fresh'),await freePort(),dir);
+      const events=mysql("SELECT COUNT(*) FROM AuditEvent WHERE action IN ('BATCH_CREATED','STUDENT_REGISTERED','INTEGRATION_CONFIG_SAVED:SMTP')",'fresh');
+      if(events!=='10')throw Error('Unexpected audit event count');
+      console.log('Transactional audit events verified');
+    }
+    prisma('restored','migrate','status');
+    console.log('Migration history verified on recovered copy');
+  }finally{
+    if(server?.pid&&server.exitCode===null){
+      const stopped=once(server,'exit');
+      server.kill();
+      await stopped;
+    }
+    if(realpathSync(dir)===dir&&dirname(dir)===root&&basename(dir).startsWith('.restore-'))
+      rmSync(dir,{recursive:true,maxRetries:6,retryDelay:250});
+  }
+}
+verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>line.includes('security.mjs:'))||error.code:error.code||error.message);process.exitCode=1});

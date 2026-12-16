@@ -1,0 +1,1 @@
+ALTER TABLE `Tenant` ADD COLUMN `primaryText` VARCHAR(7) NULL, ADD COLUMN `secondaryText` VARCHAR(7) NULL;

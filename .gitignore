@@ -1,0 +1,17 @@
+node_modules/
+.next/
+apps/web/.check-*/
+dist/
+.env
+.env.local
+*.tsbuildinfo
+/docs/previews/academy-*.png
+
+# Local recovery material and temporary restore instances
+/backups/
+/.private/
+/.restore-*/
+.env.*
+!.env.example
+*.sql.gz
+*.dump

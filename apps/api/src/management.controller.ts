@@ -1,0 +1,91 @@
+import { Controller, Post, Body, Req, ForbiddenException, ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { Request } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
+import { passwordHash } from './security';
+import { issueId } from './identities';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { Auth, auth, db } from './access';
+import { brand, admin, parse, audit, label } from './controller-utils';
+const email = z
+  .string()
+  .email()
+  .max(180)
+  .transform((x) => x.toLowerCase());
+const password = z.string().min(12).max(128);
+const slug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/)
+  .refine((x) => x !== 'platform');
+function platform(a: Auth) {
+  if (a.role !== 'PLATFORM') throw new ForbiddenException();
+}
+@Controller()
+export class ManagementController {
+  @Post('batches') async addBatch(@Req() req: Request, @Body() body: unknown) {
+    const a = await auth(req);
+    const tenantId = admin(a);
+    const x = parse(z.strictObject({ name: label, program: label }), body);
+    try {
+      return await db.$transaction(async (tx) => {
+        const program = await tx.program.upsert({
+          where: { tenantId_name: { tenantId, name: x.program } },
+          create: { tenantId, name: x.program },
+          update: {},
+        });
+        const b = await tx.batch.create({
+          data: { id: randomUUID(), tenantId, name: x.name, program: program.name },
+        });
+        await audit(tx, a, tenantId, 'BATCH_CREATED');
+        return b;
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
+        throw new ConflictException('Batch already exists');
+      throw e;
+    }
+  }
+  @Post('academies') async academy(@Req() req: Request, @Body() body: unknown) {
+    const a = await auth(req);
+    platform(a);
+    const x = parse(
+      z.strictObject({
+        name: label,
+        slug,
+        adminName: label,
+        adminEmail: email,
+        adminPassword: password,
+      }),
+      body,
+    );
+    const adminHash = await passwordHash(x.adminPassword),
+      setupCode = randomBytes(12).toString('hex');
+    try {
+      return await db.$transaction(async (tx) => {
+        const t = await tx.tenant.create({
+          data: { id: randomUUID(), slug: x.slug, name: x.name, displayName: x.name },
+        });
+        const u = await tx.user.create({
+          data: {
+            id: randomUUID(),
+            email: x.adminEmail,
+            name: x.adminName,
+            passwordHash: adminHash,
+            recovery: JSON.stringify([createHash('sha256').update(setupCode).digest('hex')]),
+          },
+        });
+        const adminMember = await tx.membership.create({
+          data: { id: randomUUID(), tenantId: t.id, userId: u.id, role: 'ADMIN' },
+        });
+        const adminId = await issueId(tx, t.id, 'AID', adminMember.id);
+        await audit(tx, a, t.id, 'ACADEMY_CREATED');
+        return { ...brand(t), adminId, setupCode };
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
+        throw new ConflictException('Academy slug or admin email already exists');
+      throw e;
+    }
+  }
+}
