@@ -1,4 +1,5 @@
 'use client';
+import { ArrowLeft } from 'lucide-react';
 import { useState, useEffect, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -232,6 +233,7 @@ export function PeriodDialog({
         </div>
         <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-slate-50 p-4">
           <button className={secondary} type="button" disabled={busy} onClick={cancel}>
+            <ArrowLeft size={16} aria-hidden="true" />
             Back
           </button>
           {empty ? (

@@ -40,6 +40,7 @@ export type Batch = { id: string; name: string; program: string };
 export type Resource = { id: string; title: string; subject: string; batch: { name: string } };
 export type Integration = { provider: string; label: string; updatedAt: string };
 export type Academy = {
+  active:boolean; examGift:number|null;
   id: string;
   slug: string;
   name: string;

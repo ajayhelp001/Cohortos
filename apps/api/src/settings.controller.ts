@@ -13,9 +13,6 @@ function encrypt(value: unknown) {
 }
 const providers = [
   'Biometric ADMS',
-  'Razorpay',
-  'Cashfree',
-  'Stripe',
   'WhatsApp Cloud API',
   'SMTP',
   'OpenAI',
@@ -55,6 +52,39 @@ export class SettingsController {
       return brand(t);
     });
   }
+  @Post('tuition/gateway')
+  async gateway(@Req() req: Request, @Body() body: unknown) {
+    const a = await auth(req),
+      tenantId = admin(a);
+    const secret = z.string().trim().min(1).max(512);
+    const x = parse(
+      z.discriminatedUnion('gateway', [
+        z.strictObject({ gateway: z.literal('Cashfree'), appId: secret, secretKey: secret }),
+        z.strictObject({
+          gateway: z.literal('Razorpay'),
+          keyId: z
+            .string()
+            .trim()
+            .regex(/^rzp_test_[a-zA-Z0-9]+$/),
+          keySecret: secret,
+          webhookSecret: secret,
+        }),
+      ]),
+      body,
+    );
+    const provider = 'Tuition sandbox';
+    const encryptedConfig = encrypt({ ...x, environment: 'sandbox', tenantId });
+    return db.$transaction(async (tx) => {
+      const data = { label: x.gateway, encryptedConfig };
+      await tx.integration.upsert({
+        where: { tenantId_provider: { tenantId, provider } },
+        create: { tenantId, provider, ...data },
+        update: data,
+      });
+      await audit(tx, a, tenantId, 'TUITION_SANDBOX_SAVED:' + x.gateway);
+      return { gateway: x.gateway, connected: false };
+    });
+  }
   @Post('integrations') async integration(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     const tenantId = admin(a);
@@ -90,7 +120,7 @@ export class SettingsController {
   ) {
     const a = await auth(req);
     const tenantId = admin(a);
-    parse(z.enum(providers), provider);
+    parse(z.enum([...providers, 'Tuition sandbox', 'Cashfree', 'Razorpay', 'Stripe']), provider);
     await db.$transaction(async (tx) => {
       await tx.integration.deleteMany({ where: { tenantId, provider } });
       await audit(tx, a, tenantId, 'INTEGRATION_CONFIG_REMOVED:' + provider);

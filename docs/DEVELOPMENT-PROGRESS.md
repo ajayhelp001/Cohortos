@@ -184,3 +184,91 @@ npm.cmd run check passed. Mocked Chrome timetable checks at 320 and 1440 px veri
 
 ## 2026-12-16 - 1.8 Class attendance
 Encrypted backup, restored upgrade and clean migration replay passed on retry after regenerating Prisma. Applied 202612160005_class_marks on local XAMPP. db:drift, npm.cmd run check and test:security passed. Disposable database checks covered enrollment start and end boundaries, stale writes, correction history, revoked faculty access, family visibility and tenant isolation. Chrome with mocked endpoints covered manual save, duplicate CSV rows, CSV and XLSX preview, pending exclusion and four roles at 320, 375, 768, 1024 and 1440 px. Local unauthenticated route returned 401. No physical device or production pilot. No absence messages sent. Device automation remains Phase 2.
+
+## 2026-12-17 · Referral and collection rules approved
+Documentation only. Recorded owner-approved monthly payouts and separate tuition and subscription collection. Checked the three-institute example across Markdown, DOCX and PDF and inspected rendered PDF pages 6–7. Word layout not rendered. Phase 1.9A is next. Partner implementation remains behind Gate 2.
+
+## 2026-12-17 · 1.9A locally verified
+Encrypted snapshot of 30 tables and isolated upgrade and clean replay passed. Deployed incremental migration 202612170001_tuition to local XAMPP. Prisma drift, npm.cmd run check and isolated test:security passed. Tested duplicate references, concurrent overpayment, partial collections, tenant and role denial, masked family history and single sandbox selection. Chrome fixtures checked direct confirmation, Cashfree form submission and Razorpay field selection with layout at 320, 375, 768 and 1440 px. No physical device, provider calls, online collections, refund processing or payouts tested. The latest provider decision in V3 Markdown supersedes the earlier exports. Next 1.9B requires separate signed webhook and replay tests for both gateways.
+
+## 2026-12-17 � Installment revisions
+Encrypted 31-table backup and db:verify passed before migration 202612170002_installment_revisions. db:drift and npm.cmd run check passed. Fixed a test fixture name collision. One concurrent test run failed at login with HTTP 500. A standalone test:security rerun passed including stale edits, duplicate dates, paid deletion and amount bounds, archived payment denial, date reuse and permission checks. Mocked Chrome checks covered edit, delete, payment history, reference privacy and directory navigation at widths from 320 to 1440 px. Physical devices and live payments were not tested.
+
+## 2026-12-17 � 1.9A fee register follow-up
+npm.cmd run check and isolated test:security passed, including active schedule totals, partial payments, unpaid overdue balance, date and status filters, duplicate protection, excluded archives and tenant and role checks. One restore rehearsal failed at restored deploy. A fresh standalone run passed upgrade and clean replay. The unauthenticated export route returned 401. Chrome fixtures verified the dashboard, CSV content and filter retention, actions, mobile registration total mismatch and allocation, and direct versus multiple-child profile routing at widths spanning 320 to 1440 px. The first CSV browser wait timed out. Repeated downloads passed. No physical device or live payment testing. See START-HERE section 10. Online checkout remains 1.9B.
+
+## 2026-12-17 · Manual payment receipt slice
+Encrypted backup, db:verify, migration 202612170003_tuition_receipts, db:drift, npm.cmd run check and isolated test:security passed. Verified student, guardian and admin receipt consistency, multiple payments, duplicate rollback and snapshots after edits. Mocked Chrome checks covered the popup and preview at 320, 375, 768 and 1440 px and downloads across all three roles. Fixed nested Escape and scroll lock handling after the first build. Retested dialogs and rendered the downloaded PDF, verifying its receipt code, amount and balance. Historical names reflect the migration date. No physical device or live payment tests. Online checkout and refunds remain pending.
+
+
+## 2026-12-17 ? GST billing scope approved
+
+Planned institute tax documents and corrections for 1.9C and separate company subscription GST billing for 3.2. Documentation only. Existing receipts remain payment acknowledgments. Next is 1.9B one-time checkout and signed webhook replay tests for Cashfree and Razorpay.
+
+## 2026-12-17 - 1.9B sandbox checkout in progress
+
+Encrypted 32-table backup, isolated upgrade, clean replay, npm.cmd run test:security and npm.cmd run check passed. Applied 202612170004_sandbox_orders to local cohortos and verified no drift. Prisma generation reported a locked Windows engine rename. The existing and staged engine hashes matched and the updated client passed isolated API tests. Cashfree and Razorpay orders used intercepted responses. Signed fixtures tested family access, forbidden roles, wrong amounts, currencies, signatures, unknown orders, simultaneous retries and unchanged fees. A Chrome component harness checked icon presence, Link parent click and test checkout error feedback with no horizontal overflow at 320, 375, 768 and 1440 px. No physical device, provider SDK, real sandbox credentials or live payment tests. External verification and reconciliation remain open.
+
+## 2026-12-17 - Pending checkout recovery
+
+Added payer-scoped pending checkout recovery after profile reload. Added permission and payer isolation tests. The first test exposed a missing route, which was fixed. Repeated disposable test:security passed, including both gateway fixtures. npm.cmd run check passed. Actual provider SDK, callback delivery, timeout reconciliation and live collection remain unverified. Refund and GST functionality remain planned for 1.9C.
+
+## 2026-12-17 - Cashfree checkout deferred by owner
+
+Cashfree credentials and actual merchant checkout testing are deferred by owner decision until the project is ready. Continue local fixtures and independent development without requiring a merchant account. Keep actual provider checkout, webhook delivery, reconciliation and refund verification as mandatory payment activation checks before real collection. Public Cashfree DevStudio can be used to explore sandbox checkout without a merchant account, according to https://www.cashfree.com/blog/devstudio/ . Playground results do not verify CohortOS merchant credentials or callbacks.
+
+## 2026-12-17 - 1.9C direct payment refunds
+
+Implemented Institute Super Admin full/partial direct-payment refund requests, completion with return proof reference, cancellation and immutable history. Pending and completed requests reserve the original receipt amount. Shared installment locks serialize collections, revisions and refunds. Completed refunds reduce net received totals in profile, register, dashboard, export and sandbox balance checks. Original receipt snapshots remain unchanged. Families can view scoped refund histories. Online channels are rejected until a verified adapter is available. A refund restores fees due; an authorized fee reduction is a separate audited revision. No schema reset or seed was used.
+
+Evidence. npm.cmd run check and isolated test:security passed including cross-tenant denial, family denial, amount reservation, duplicate completion, cancellation finality, scoped family history and net report totals. Upgrade and clean migration replay passed. Encrypted 33-table backup preceded migration 202612170005_tuition_refunds on local XAMPP. Prisma drift found no differences. Prisma generate encountered a locked engine DLL, but existing and staged engine hashes match and generated client passed all API tests. First web build identified unsupported Field props, corrected before the successful build. Interactive mobile refund dialogs were not tested this slice. GST documents and provider refunds remain pending.
+
+## 2026-12-17 - Results publication slice
+
+Started 1.10 with Institute Super Admin result publication from a student profile. Validated marks, checked active student and academy scope, audited publication, and reused scoped family result views. Isolated security tests passed for parent, student, faculty, staff and owner denial, foreign academy denial, invalid score and family visibility. npm.cmd run check passed. This is a small manual publication slice. CSV/OMR preview, correction history, deduplication and communication are still pending. Cashfree merchant testing remains deferred by owner.
+
+## Phase 1.10 results CSV import
+
+Phase 1.10 adds a 500-row results CSV preview and explicit all-or-nothing publish under Results. The supported layout is studentId,score,maximum with public EIDs and whole marks. OMR exports can use the importer after conversion to these columns. Authorization, preview isolation, unknown student rejection, replay prevention and released family visibility passed test:security. npm.cmd run check passed after correcting the page role reference. Mobile browser interaction, vendor-specific OMR formats, result corrections and notifications remain open. No migration needed.
+
+## Phase 1.10 result corrections
+
+Institute Super Admin can correct published marks from the student profile using a required reason. The original marks and new marks are audited in the existing audit table. Family views show the latest marks. Verified build, role and tenant isolation, stale edit rejection and history. The first security run stopped at login before reaching results. The retry passed. Mobile browser interaction and notifications remain open. No migration.
+
+## Assessment release rules and results cleanup
+
+Removed manual result creation from the student profile and API. Retained CSV results for existing offline assessments and adapted correction tests to use imported results. Build and isolated security suite passed. Added Test and Exam release rules, consolidated marksheets and owner settings to the phase plan. Online assessment delivery and owner configuration are still planned.
+
+## Exam development started at owner request
+
+Exams tab exposes owner controls for institute type, module access and one-time gift. Faculty schedules assigned rosters with credit reservations, timed attempts, server deadlines, saved responses and automatic scoring. Test scores appear in Exams after submission. Admin releases closed multi-paper series by group. School groups currently use existing batch records. Absent papers contribute zero to the total. Online performance is shown in Exams. Manual gift issuance supports existing academies until commercial provisioning.
+
+Encrypted backup and local migration 202612170006_papers applied. Prisma engine replacement hit a Windows file lock. Updated client passed isolated migration replay, tenant and role checks, credit exhaustion, repeat submissions, scoring and hidden exam marks. Web build passed. Chrome component harness opened faculty and student dialogs at 320 and 1440 px and selected answers. Some intermediate iframe checks were inconclusive. Full timed expiry and successful series release require further testing. Live camera, notification bell, downloadable marksheets, advanced question bank, regrading and package purchase remain open. Phase gates remain pending.
+
+## Independent Exam and Test access
+
+Company Admin can toggle Exam and Test independently. Migration 202612170007_test_access copies existing combined access into both flags. Disabled types are hidden and blocked for scheduling and attempt requests. The builder offers permitted types. Local encrypted backup, migration, drift, web build and isolated API checks for all four combinations passed. Chrome dialog checks at 320, 375 and 1440 px passed. Prisma generation reported a Windows DLL lock, but updated client queries passed in isolated tests.
+
+## Exam camera and deadline verification
+
+Optional video-only direct WebRTC preview with temporary in-memory signaling. Students enable the camera in an active attempt. The assigned paper author can select View live under Performance. No media is stored. Single API process and direct connectivity required. Build and isolated security tests passed including expiry of saved answers, penalty, one-paper series release, repeated release and camera access denial. Chrome with synthetic camera and mocked signaling received remote frames and stopped the source track. Real devices, authenticated end-to-end signaling, multi-paper release, separate networks, TURN and intermediate mobile sizes remain unverified.
+
+## Exam notifications
+
+Student and parent headers now show schedule, submitted Test result and released Exam series notices from scoped seats. Read state persists by membership. Alerts refresh every 30 seconds while visible. The feed reflects current events and replaces closed schedules. Encrypted backup, upgrade and clean replay, local migration 202612170008_notice_reads, drift, isolated API tests and build passed. Prisma engine replacement encountered a Windows file lock. Chrome component tests verified unread-to-read and series navigation callback at 320, 375, 768 and 1440 px. Inset the badge after a 4px edge overhang in the isolated harness. Full authenticated browser navigation remains unverified.
+
+## 2026-12-17 | Full-page registration, paper authoring and academy access
+
+Faculty opens Exams > Create paper from the submenu, list or command palette. Students > Register student and Platform > Academies > New academy show all sections in one workspace page. These use existing workspace navigation state. Batch creation remains a dialog.
+
+Platform can choose school/institute, independent Test and Exam access and an optional editable 2,000-credit gift at registration. Leaving the offer off allows a later one-time grant. Academies > Access confirms activation changes inline. Deactivation revokes sessions and remembered browsers while preserving data and credits. Admin and Faculty see spendable credits in the header and the separate original gift, reserved seats and available attempts on Exams. Commercial package checkout remains deferred.
+
+Encrypted backup, isolated upgrade and clean replay, migration 202612170009_academy_active and local drift check passed. npm run test:security passed including signup gift, duplicate rejection, owner-only status, disabled login and session revocation. Windows locked the Prisma engine during generation. On-disk and staged engine SHA-256 matched. Chrome component harness with mocked responses passed at 320, 375, 768, 1024 and 1440 px for all three pages, overflow, gift opt-in/out payload, submenu callback and adding a question. Full signed-in browser flows and physical devices remain unverified.
+
+Final npm.cmd run check passed including schema validation, API types and isolated production web build.
+
+## 2026-12-17 | Registration and question editor UX revision
+
+Student registration stacks student details, guardian and fees vertically with responsive fields inside each section. Use centered confirmation dialogs for decisions, including activation/deactivation, question deletion and saved configuration removal. This supersedes the inline academy confirmation. The editor accepts multiline prompts, separate choices with radio or checkbox keys, True/False as single choice, typed and numeric answers with acceptable alternatives. Delete targets an individual question and preserves remaining draft fields. No schema or grading changes.
+
+npm.cmd run check passed. Headless Chrome component checks with mocked data at 320/375/768/1024/1440 px covered registration order, guardian switch, adding an installment, popup centering/cancel/confirm, deleting a question while retaining another, missing answer key and all five formats. Two tablet widths were rechecked separately using the compiled bundle after host memory pressure. Authenticated end-to-end scheduling and physical devices were not tested in this slice.

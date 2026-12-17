@@ -1,13 +1,20 @@
-import { AttendanceController } from './attendance/attendance.controller';
 import 'dotenv/config';
+import 'reflect-metadata';
+import { ExamNoticesController } from './results/exam-notices.controller';
+import { CameraController } from './results/camera.controller';
+import { PapersController } from './results/papers.controller';
+import { ResultsController } from './results/results.controller';
+import { RefundController } from './tuition/refund.controller';
+import { TuitionController } from './tuition/tuition.controller';
+import { AttendanceController } from './attendance/attendance.controller';
 import { StudentStatusController } from './student-status.controller';
 import { AcademicsController } from './academics.controller';
-import 'reflect-metadata';
 import { TimetableController } from './timetable.controller';
 import { FacultyController } from './faculty.controller';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { json } from 'express';
+import { json, raw } from 'express';
+import { CheckoutController } from './tuition/checkout.controller';
 import type { Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { approvedOrigin } from './security';
@@ -32,7 +39,14 @@ const origin = approvedOrigin(process.env.APP_ORIGIN, secure);
 @Module({
   controllers: [
     WorkspaceController,
+    ResultsController,
+    PapersController,
+    ExamNoticesController,
+    CameraController,
     SettingsController,
+    TuitionController,
+    RefundController,
+    CheckoutController,
     ManagementController,
     AcademicsController,
     FacultyController,
@@ -49,10 +63,13 @@ async function main() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
   app.getHttpAdapter().getInstance().disable('x-powered-by');
   app.use(cookieParser());
+  const signedBody = raw({ type: 'application/json', limit: '64kb', inflate: false });
+  const isWebhook = (req: Request) =>
+    req.method === 'POST' && req.path === '/tuition/sandbox/webhook';
   app.use((req: Request, res: Response, next: () => void) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== origin) {
+    if (!isWebhook(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== origin) {
       res.status(403).json({ message: 'Origin not allowed' });
       return;
     }
@@ -61,7 +78,7 @@ async function main() {
   const importBody = json({ limit: '1mb' }),
     standardBody = json();
   app.use((req: Request, res: Response, next: () => void) =>
-    (req.path === '/students/import' ? importBody : standardBody)(req, res, next),
+    (isWebhook(req) ? signedBody : req.path === '/students/import' ? importBody : standardBody)(req, res, next),
   );
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT || 4000), '127.0.0.1');

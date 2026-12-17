@@ -1,3 +1,4 @@
+import { sandboxEnabled } from './tuition/sandbox';
 import {
   BadRequestException,
   ConflictException,
@@ -80,8 +81,16 @@ const record = z
     guardianMobile: mobile.optional(),
     guardianId: text.toUpperCase().optional(),
     fees: fees.optional(),
+    totalFee: charge.shape.amount.optional(),
     enquiryCode: text.optional(),
   })
+  .refine(
+    (x) =>
+      !x.totalFee ||
+      Math.round(Number(x.totalFee) * 100) ===
+        x.fees?.reduce((n, f) => n + Math.round(Number(f.amount) * 100), 0),
+    'Installments must add up to the total fee.',
+  )
   .refine((x) => x.email !== x.guardianEmail, 'Use different student and guardian emails')
   .refine(
     (x) =>
@@ -315,7 +324,37 @@ export class Admissions {
             identities: { where: { kind: 'EID' }, select: { code: true } },
           },
         },
-        fees: privateData ? { select: { due: true, paise: true }, orderBy: { due: 'asc' } } : false,
+        fees: privateData
+          ? {
+              where: { archiveKey: '' },
+              select: {
+                id: true,
+                version: true,
+                due: true,
+                paise: true,
+                payments: {
+                  orderBy: { receiptNumber: 'desc' },
+                  select: {
+                    refundedPaise: true,
+                    refunds: { select: { id:true,paise:true,status:true,reason:true,createdAt:true,completedAt:true } },
+                    receiptNumber: true,
+                    issuer: true,
+                    studentCode: true,
+                    studentName: true,
+                    dueAtPayment: true,
+                    scheduledPaise: true,
+                    remainingPaise: true,
+                    id: true,
+                    paise: true,
+                    channel: true,
+                    createdAt: true,
+                    reference: a.role === 'ADMIN',
+                  },
+                },
+              },
+              orderBy: { due: 'asc' },
+            }
+          : false,
         history: privateData
           ? {
               select: { started: true, ended: true, batch: { select: batch } },
@@ -358,6 +397,12 @@ export class Admissions {
     return {
       ...student,
       cardColors,
+      sandboxGateway: sandboxEnabled() && ['STUDENT','PARENT'].includes(a.role)
+        ? (await db.integration.findUnique({
+            where: { tenantId_provider: { tenantId: a.tenantId!, provider: 'Tuition sandbox' } },
+            select: { label: true },
+          }))?.label
+        : undefined,
       cardGuardian: contact ? { name: contact.name, mobile: contact.mobile } : null,
       guardians: guardians.map(({ member }) => ({
         member: { ...member, user: { name: member.user.name, verified: member.user.verified } },

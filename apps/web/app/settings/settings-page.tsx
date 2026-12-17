@@ -1,13 +1,15 @@
 'use client';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
-import { Input, Hint, ValidatedForm, Notice, confirmRemoval } from '../shared/feedback';
+import { RemoveConfiguration } from '../shared/confirm-action';
+import { Input, Hint, ValidatedForm, Notice } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Users, BookOpen, Palette, Plug, ShieldCheck } from 'lucide-react';
 import { api } from '../shared/request';
 import { type Branding, type Integration } from '../shared/types';
 import { brandTheme } from '../shared/theme';
+import { TuitionGateway } from './tuition-gateway';
 import { BrandColors } from './brand-colors';
 import { Brand } from '../workspace/brand';
 import { control, labelStyle, Field } from '../shared/field';
@@ -15,9 +17,6 @@ import { Panel } from '../shared/panel';
 export const Sms = dynamic(() => import('./sms'));
 export const providerList = [
   'Biometric ADMS',
-  'Razorpay',
-  'Cashfree',
-  'Stripe',
   'WhatsApp Cloud API',
   'SMTP',
   'OpenAI',
@@ -201,6 +200,7 @@ export function SettingsPage({
         </div>
       ) : (
         <>
+          <TuitionGateway integrations={integrations} refresh={onRefresh} />
           <Sms />
           <div className="mb-4 flex items-center gap-2 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950 [&_svg]:shrink-0">
             <ShieldCheck size={18} /> Other integrations below currently support credential storage only.
@@ -274,22 +274,19 @@ export function SettingsPage({
               </button>
             </ValidatedForm>
             {integrations.some((i) => i.provider === provider) && (
-              <button
-                className="mt-4 text-sm text-rose-700"
-                onClick={() =>
-                  confirmRemoval(async () => {
-                    try {
-                      await api('integrations/' + encodeURIComponent(provider), 'DELETE');
-                      await onRefresh();
-                      toast.success('Configuration removed');
-                    } catch (e) {
-                      setError((e as Error).message);
-                    }
-                  })
-                }
-              >
-                Remove saved configuration
-              </button>
+              <RemoveConfiguration
+                disabled={busy}
+                label="Remove saved configuration"
+                run={async () => {
+                  try {
+                    await api('integrations/' + encodeURIComponent(provider), 'DELETE');
+                    await onRefresh();
+                    toast.success('Configuration removed');
+                  } catch (e) {
+                    setError((e as Error).message);
+                  }
+                }}
+              />
             )}
           </Panel>
         </>

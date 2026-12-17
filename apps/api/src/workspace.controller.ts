@@ -43,7 +43,7 @@ export class WorkspaceController {
         take: 200,
         select: {
           id: true,
-          slug: true,
+          slug: true, active: true, examGift: true,
           name: true,
           displayName: true,
           primary: true,

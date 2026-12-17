@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, PanelLeft, LogOut, Menu, X, Building2, Plus, RefreshCw } from 'lucide-react';
 import { type Branding, type Session } from '../shared/types';
+import { CreditLink } from '../results/credits';
+import { ExamBell } from './exam-bell';
 import { roles, icons, type Tab, menus } from './navigation';
 import { brandTheme } from '../shared/theme';
 const Access = dynamic(() => import('../auth/account-dialog'));
@@ -11,6 +13,7 @@ export function WorkspaceFrame({
   session,
   brand,
   tab,
+  locked = false,
   activeSection,
   navigate,
   create,
@@ -22,6 +25,7 @@ export function WorkspaceFrame({
   session: Session;
   brand: Branding;
   tab: Tab;
+  locked?: boolean;
   activeSection: string;
   navigate: (t: Tab, section?: string) => void;
   create: (kind: 'student' | 'batch') => void;
@@ -32,7 +36,11 @@ export function WorkspaceFrame({
 }) {
   const [compact, setCompact] = useState(false);
   const [mobile, setMobile] = useState(false);
-  const [groups, setGroups] = useState<Record<string, boolean>>({ Students: true, Settings: true });
+  const [groups, setGroups] = useState<Record<string, boolean>>({
+    Students: true,
+    Settings: true,
+    Exams: true,
+  });
   const [loading, setLoading] = useState(false);
   const { role, name, publicId } = session.user;
   const admin = role === 'ADMIN';
@@ -64,7 +72,8 @@ export function WorkspaceFrame({
   function item(t: Tab) {
     const Icon = icons[t];
     const active = t === tab;
-    const nested = admin && (t === 'Students' || t === 'Settings');
+    const nested =
+      (admin && (t === 'Students' || t === 'Settings')) || (role === 'FACULTY' && t === 'Exams');
     const title =
       t === 'Students' && role === 'STUDENT'
         ? 'My profile'
@@ -123,12 +132,32 @@ export function WorkspaceFrame({
           >
             <div className="overflow-hidden">
               <div className="my-1 ml-5 grid border-l border-stone-200 pl-3 text-[13px] text-zinc-600 [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:transition-colors [&_button:hover]:bg-[color-mix(in_srgb,var(--brand2)_12%,white)] [&_button[aria-current]]:!bg-[var(--brand2)] [&_button[aria-current]]:text-[var(--ink2)] [&_button[aria-current]]:font-semibold">
-                {t === 'Students' ? (
+                {t === 'Exams' ? (
                   <>
-                    <button aria-current={active ? 'page' : undefined} onClick={() => go('Students')}>
+                    <button
+                      aria-current={active && activeSection !== 'Create paper' ? 'page' : undefined}
+                      onClick={() => go('Exams')}
+                    >
+                      All papers
+                    </button>
+                    <button
+                      aria-current={active && activeSection === 'Create paper' ? 'page' : undefined}
+                      onClick={() => go('Exams', 'Create paper')}
+                    >
+                      <Plus size={14} className="mr-1 inline" />
+                      Create paper
+                    </button>
+                  </>
+                ) : t === 'Students' ? (
+                  <>
+                    <button
+                      aria-current={active && activeSection !== 'student' ? 'page' : undefined}
+                      onClick={() => go('Students')}
+                    >
                       All students
                     </button>
                     <button
+                      aria-current={active && activeSection === 'student' ? 'page' : undefined}
                       onClick={() => {
                         setMobile(false);
                         create('student');
@@ -166,6 +195,7 @@ export function WorkspaceFrame({
         />
       )}
       <aside
+        inert={locked}
         ref={sidebar}
         aria-label="Workspace"
         className={
@@ -202,10 +232,13 @@ export function WorkspaceFrame({
               {role === 'PLATFORM' ? 'Management' : role === 'STAFF' ? 'Admissions' : 'Academics'}
             </p>
           )}
-          {links.filter((t) => t !== 'Overview' && t !== 'Settings' && t !== 'Staff').map(item)}
+          {links
+            .filter((t) => t !== 'Overview' && t !== 'Settings' && t !== 'Staff' && t !== 'Fees')
+            .map(item)}
           {admin && (
             <>
               {!small && <p className={label}>Management</p>}
+              {item('Fees')}
               {item('Staff')}
               {item('Settings')}
             </>
@@ -240,7 +273,10 @@ export function WorkspaceFrame({
           (small ? 'lg:ml-[92px]' : 'lg:ml-[258px]')
         }
       >
-        <header className="sticky top-2 z-20 flex min-h-[58px] items-center gap-2 rounded-[20px] border border-black/[.075] bg-white px-2 py-2 shadow-sm lg:top-3 sm:gap-3">
+        <header
+          inert={locked}
+          className="sticky top-2 z-20 flex min-h-[58px] max-md:flex-wrap items-center gap-2 rounded-[20px] border border-black/[.075] bg-white px-2 py-2 shadow-sm lg:top-3 sm:gap-3"
+        >
           <button
             ref={trigger}
             className="p-2 lg:hidden"
@@ -250,6 +286,9 @@ export function WorkspaceFrame({
             <Menu size={20} />
           </button>
           {search}
+          {(admin || role === 'FACULTY') && (
+            <CreditLink key={brand.id + role} open={() => go('Exams')} />
+          )}
           <div className="ml-auto hidden max-w-[16vw] items-center gap-2 rounded-xl bg-[#f7f7f5] px-3 py-2.5 text-xs font-medium xl:flex">
             {brand.logoUrl ? (
               <img
@@ -274,6 +313,12 @@ export function WorkspaceFrame({
               <span className="min-[401px]:hidden">Student</span>
             </button>
           )}
+          {(role === 'STUDENT' || role === 'PARENT') && (
+            <ExamBell
+              key={role + brand.id + publicId}
+              go={(target) => navigate('Exams', target + '@' + Date.now())}
+            />
+          )}
           <button
             aria-label="Refresh"
             title="Refresh"
@@ -283,6 +328,7 @@ export function WorkspaceFrame({
               setLoading(true);
               try {
                 await refresh();
+                window.dispatchEvent(new Event('credits-changed'));
               } catch {
                 toast.error('Unable to refresh workspace');
               } finally {

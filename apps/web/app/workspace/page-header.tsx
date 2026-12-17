@@ -25,15 +25,21 @@ export function PageHeader({
         )}
         <h1 className="font-display">{title}</h1>
         <p>
-          {tab === 'Timetable'
-            ? 'Weekly classes and institute holidays · All times in IST'
-            : tab === 'Inactive students'
-              ? 'Review deactivated students across institutes and restore access.'
-              : tab === 'Academic setup'
-                ? 'Define academic years, organize programs and assign subjects to batches.'
-                : tab === 'Overview'
-                  ? 'Your connected academic workspace, at a glance.'
-                  : `Manage and review ${tab.toLowerCase()} in your workspace.`}
+          {tab === 'Fees'
+            ? 'Active students · Installment balances and collections in INR'
+            : tab === 'Students' && role === 'STUDENT'
+              ? 'Your details, fees and academic records.'
+              : tab === 'Students' && role === 'PARENT'
+                ? 'Profiles and fee records for your linked children.'
+                : tab === 'Timetable'
+                  ? 'Weekly classes and institute holidays · All times in IST'
+                  : tab === 'Inactive students'
+                    ? 'Review deactivated students across institutes and restore access.'
+                    : tab === 'Academic setup'
+                      ? 'Define academic years, organize programs and assign subjects to batches.'
+                      : tab === 'Overview'
+                        ? 'Your connected academic workspace, at a glance.'
+                        : `Manage and review ${tab.toLowerCase()} in your workspace.`}
         </p>
       </div>
       {((role === 'ADMIN' && tab === 'Batches') ||

@@ -6,7 +6,7 @@ import { passwordHash } from './security';
 import { issueId } from './identities';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { Auth, auth, db } from './access';
+import { Auth, auth, db, clearAcademyChallenges } from './access';
 import { brand, admin, parse, audit, label } from './controller-utils';
 const email = z
   .string()
@@ -46,6 +46,20 @@ export class ManagementController {
       throw e;
     }
   }
+  @Post('academies/status')
+  async status(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req);
+    platform(actor);
+    const { id, active } = parse(z.strictObject({ id: label, active: z.boolean() }), body);
+    await db.$transaction(async (tx) => {
+      const changed = await tx.tenant.updateMany({ where: { id, active: !active }, data: { active } });
+      if (!changed.count) throw new ConflictException('Academy status changed. Refresh and try again.');
+      if (!active) await tx.loginSession.deleteMany({ where: { tenantId: id } });
+      await audit(tx, actor, id, active ? 'ACADEMY_ACTIVATED' : 'ACADEMY_DEACTIVATED');
+    });
+    if (!active) clearAcademyChallenges(id);
+    return { active };
+  }
   @Post('academies') async academy(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     platform(a);
@@ -56,6 +70,10 @@ export class ManagementController {
         adminName: label,
         adminEmail: email,
         adminPassword: password,
+        gift: z.number().int().min(1).max(1000000).optional(),
+        school: z.boolean().optional(),
+        testsEnabled: z.boolean().optional(),
+        examsEnabled: z.boolean().optional(),
       }),
       body,
     );
@@ -64,7 +82,17 @@ export class ManagementController {
     try {
       return await db.$transaction(async (tx) => {
         const t = await tx.tenant.create({
-          data: { id: randomUUID(), slug: x.slug, name: x.name, displayName: x.name },
+          data: {
+            id: randomUUID(),
+            slug: x.slug,
+            name: x.name,
+            displayName: x.name,
+            school: x.school,
+            testsEnabled: x.testsEnabled,
+            examsEnabled: x.examsEnabled,
+            examGift: x.gift,
+            examCredits: x.gift,
+          },
         });
         const u = await tx.user.create({
           data: {
@@ -80,6 +108,7 @@ export class ManagementController {
         });
         const adminId = await issueId(tx, t.id, 'AID', adminMember.id);
         await audit(tx, a, t.id, 'ACADEMY_CREATED');
+        if (x.gift) await audit(tx, a, t.id, 'WELCOME_CREDITS:' + x.gift);
         return { ...brand(t), adminId, setupCode };
       });
     } catch (e) {

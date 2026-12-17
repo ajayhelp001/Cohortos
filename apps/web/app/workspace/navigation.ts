@@ -1,4 +1,5 @@
 import {
+  IndianRupee,
   UserRoundX,
   ContactRound,
   CalendarDays,
@@ -23,6 +24,7 @@ export const roles = {
   PARENT: 'Parent',
 };
 export const icons = {
+  Fees: IndianRupee,
   Staff: ShieldCheck,
   Enquiries: ClipboardList,
   Overview: LayoutDashboard,
@@ -34,6 +36,7 @@ export const icons = {
   Timetable: CalendarDays,
   Batches: GraduationCap,
   Learning: BookOpen,
+  Exams: ClipboardList,
   Results: ClipboardList,
   Attendance: Fingerprint,
   Settings: Settings,
@@ -41,22 +44,23 @@ export const icons = {
 export type Tab = keyof typeof icons;
 export const menus: Record<Role, Tab[]> = {
   STAFF: ['Enquiries'],
-  PLATFORM: ['Overview', 'Academies', 'Inactive students'],
+  PLATFORM: ['Overview', 'Academies', 'Exams', 'Inactive students'],
   ADMIN: [
     'Overview',
     'Enquiries',
     'Staff',
+    'Fees',
     'Students',
     'Academic setup',
     'Faculty',
     'Batches',
     'Timetable',
     'Learning',
-    'Results',
+    'Exams', 'Results',
     'Attendance',
     'Settings',
   ],
-  FACULTY: ['Overview', 'Students', 'Batches', 'Timetable', 'Learning', 'Results', 'Attendance'],
-  STUDENT: ['Overview', 'Students', 'Timetable', 'Learning', 'Results', 'Attendance'],
-  PARENT: ['Overview', 'Students', 'Timetable', 'Results', 'Attendance'],
+  FACULTY: ['Overview', 'Students', 'Batches', 'Timetable', 'Learning', 'Exams', 'Results', 'Attendance'],
+  STUDENT: ['Overview', 'Students', 'Timetable', 'Learning', 'Exams', 'Results', 'Attendance'],
+  PARENT: ['Overview', 'Students', 'Timetable', 'Exams', 'Results', 'Attendance'],
 };

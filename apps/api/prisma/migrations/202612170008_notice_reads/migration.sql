@@ -1,0 +1,7 @@
+CREATE TABLE ExamNoticeRead (
+ tenantId VARCHAR(191) NOT NULL,
+ memberId VARCHAR(191) NOT NULL,
+ notice CHAR(64) NOT NULL,
+ readAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+ PRIMARY KEY(tenantId,memberId,notice)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

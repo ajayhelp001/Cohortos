@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
 import { Notice } from './shared/feedback';
@@ -9,18 +9,21 @@ import { api } from './shared/request';
 import { type Session, type Data } from './shared/types';
 import { type Tab, menus } from './workspace/navigation';
 import { base } from './shared/theme';
-import { RecordDialog } from './admissions/record-dialog';
+import { RecordForm } from './admissions/record-dialog';
 import { SettingsPage } from './settings/settings-page';
 import { AcademyOverview } from './dashboard/academy-overview';
 import { QuickMenu } from './workspace/quick-menu';
 import { WorkspaceFrame } from './workspace/workspace-frame';
 import { Login } from './auth/login';
+import { Exams } from './results/exams';
+import { ResultImport } from './results/result-import';
 import { RecordsPanel } from './workspace/records-panel';
 import { RoleOverview } from './dashboard/role-overview';
 import { PageHeader } from './workspace/page-header';
 const AcademicSetup = dynamic(() => import('./academics/academic-setup'));
 const InactiveStudents = dynamic(() => import('./students/inactive-students'));
 const Faculty = dynamic(() => import('./faculty/faculty'));
+const Fees = dynamic(() => import('./tuition/fees'));
 const Attendance = dynamic(() => import('./attendance/attendance'));
 const Timetable = dynamic(() => import('./timetable/timetable'));
 const Directory = dynamic(() => import('./students/directory'));
@@ -41,6 +44,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [query, setQuery] = useState('');
   const [recordForm, setRecordForm] = useState<'academy' | 'student' | 'batch' | null>(null);
+  const [creatingAcademy, setCreatingAcademy] = useState(false);
   const [section, setSection] = useState('Branding');
   async function load() {
     const s = await api<Session>('session');
@@ -66,7 +70,7 @@ export default function Home() {
         role="status"
       >
         <Layers className="motion-safe:animate-pulse" size={30} />
-        <span>Loading workspace…</span>
+        <span>Loading workspaceâ€¦</span>
       </div>
     );
   if (!session || !data) return <Login onSuccess={load} />;
@@ -76,7 +80,14 @@ export default function Home() {
   const overview = admin && tab === 'Overview';
   const nav = menus[role];
   function navigate(t: Tab, part = 'Branding', filter = '') {
+    if (creatingAcademy) {
+      toast.warning('Finish academy setup before leaving this page.');
+      return;
+    }
     if (!nav.includes(t)) return;
+    setRecordForm(null);
+    setLead(undefined);
+    window.scrollTo(0, 0);
     setSection(part);
     setTab(t);
     setQuery(filter);
@@ -90,6 +101,27 @@ export default function Home() {
           ? `Good to see you, ${session.user.name.split(' ')[0]}.`
           : tab;
   const renderTab = () => {
+    if (tab === 'Exams')
+      return (
+        <Exams
+          open={(part) => navigate('Exams', part)}
+          target={section}
+          key={role + section}
+          role={role}
+          batches={data.batches ?? []}
+        />
+      );
+    if (tab === 'Fees' && admin)
+      return (
+        <Fees
+          key={query}
+          initial={query}
+          brand={brand}
+          batches={data.batches || []}
+          refresh={refresh}
+          revision={data}
+        />
+      );
     if (tab === 'Timetable')
       return <Timetable role={role} revision={data} faculty={() => navigate('Faculty')} />;
     if (tab === 'Inactive students' && role === 'PLATFORM')
@@ -132,6 +164,13 @@ export default function Home() {
             navigate={navigate}
             newBatch={() => setRecordForm('batch')}
           />
+          <Fees
+            brand={brand}
+            batches={data.batches || []}
+            refresh={refresh}
+            revision={data}
+            dashboard={(id) => navigate('Fees', undefined, id)}
+          />
           <AcademyOverview data={data} navigate={navigate} />
         </>
       );
@@ -152,23 +191,44 @@ export default function Home() {
           }}
         />
       );
-    const records = <RecordsPanel tab={tab} data={data} query={query} setQuery={setQuery} />;
+    const records = (
+      <RecordsPanel refresh={refresh} tab={tab} data={data} query={query} setQuery={setQuery} />
+    );
+    if (tab === 'Results' && role === 'ADMIN')
+      return (
+        <>
+          <div className="mb-3 flex justify-end">
+            <ResultImport refresh={refresh} />
+          </div>
+          {records}
+        </>
+      );
     return tab === 'Attendance' ? <Attendance>{records}</Attendance> : records;
   };
   return (
     <WorkspaceFrame
-      activeSection={section}
+      locked={creatingAcademy}
+      activeSection={recordForm || section}
       session={session}
       brand={brand}
-      tab={tab}
+      tab={recordForm === 'student' ? 'Students' : recordForm === 'academy' ? 'Academies' : tab}
       navigate={navigate}
       create={setRecordForm}
       refresh={refresh}
-      search={<QuickMenu navigate={navigate} create={setRecordForm} data={data} role={role} />}
+      search={
+        creatingAcademy ? (
+          <span className="mr-auto pl-2 text-sm">Academy setup</span>
+        ) : (
+          <QuickMenu navigate={navigate} create={setRecordForm} data={data} role={role} />
+        )
+      }
       logout={async () => {
         try {
           await api('logout', 'POST');
           setSession(null);
+          setCreatingAcademy(false);
+          setLead(undefined);
+          setRecordForm(null);
           setData(null);
           setQuery('');
           setError('');
@@ -185,25 +245,28 @@ export default function Home() {
         key={tab}
         className="motion-safe:animate-reveal mx-auto max-w-[1680px] pb-6 [&>footer]:py-4 [&>footer]:text-xs [&>footer]:text-slate-500"
       >
-        {!overview && (
+        {(!recordForm || recordForm === 'batch') && !overview && section !== 'Create paper' && (
           <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={setRecordForm} />
         )}
         {error && <Notice>{error}</Notice>}
-        {renderTab()}
-        {!admin && (
+        {(!recordForm || recordForm === 'batch') && renderTab()}
+        {!admin && !recordForm && (
           <footer>
             Development foundation · Demo seed data is illustrative · Integrations are not connected
           </footer>
         )}
       </div>
       {recordForm && (
-        <RecordDialog
+        <RecordForm
+          key={recordForm}
+          onAcademyLock={setCreatingAcademy}
           programs={data.programs}
           kind={recordForm}
           batches={data.batches || []}
           onDone={refresh}
           lead={lead}
           onClose={() => {
+            window.scrollTo(0, 0);
             setLead(undefined);
             setRecordForm(null);
           }}

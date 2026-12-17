@@ -10,6 +10,7 @@ export function SelectField({
   options,
   placeholder,
   onValueChange,
+  defaultValue,
   required = false,
 }: {
   name: string;
@@ -17,13 +18,14 @@ export function SelectField({
   options: Option[];
   placeholder?: string;
   onValueChange?: (value: string) => void;
+  defaultValue?: string;
   required?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const initial = placeholder ? '' : (options[0]?.value ?? '');
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useState(defaultValue ?? initial);
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   function closeMenu() {

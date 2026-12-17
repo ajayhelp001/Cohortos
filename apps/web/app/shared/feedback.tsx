@@ -3,7 +3,7 @@
 import { PickerInput } from './picker';
 import { createContext, useContext, useState, type ComponentProps, type SubmitEvent } from 'react';
 import { AlertCircle, TriangleAlert } from 'lucide-react';
-import { Toaster, toast } from 'sonner';
+import { Toaster } from 'sonner';
 
 export function Notifications() {
   return (
@@ -64,8 +64,14 @@ const prompts: Record<string, string> = {
   batchId: 'Select a batch to continue.',
 };
 
-function issue(input: HTMLInputElement) {
+function issue(input: HTMLInputElement | HTMLTextAreaElement) {
   const { name, value, form } = input;
+  if (
+    name === 'gift' &&
+    form?.elements.namedItem('slug') &&
+    (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > 1000000)
+  )
+    return 'Enter 1 to 1,000,000 whole credits.';
   if (!value.trim() && input.required) {
     if (name === 'name' && form?.elements.namedItem('mobile') && !form.elements.namedItem('batchId'))
       return 'Enter the full name.';
@@ -86,7 +92,20 @@ function issue(input: HTMLInputElement) {
   if (name === 'repeat' && value !== (form?.elements.namedItem('password') as HTMLInputElement)?.value)
     return 'Passwords must match.';
   if (!value) return '';
-  if (/^amount\d+$/.test(name) && (!/^\d{1,7}(\.\d{1,2})?$/.test(value) || Number(value) <= 0))
+  if (name === 'totalFee') {
+    if (!/^\d{1,7}(\.\d{1,2})?$/.test(value) || Number(value) <= 0)
+      return 'Enter a positive fee with up to two decimal places.';
+    const sum = Array.from(form?.querySelectorAll<HTMLInputElement>('input[name^=amount]') ?? []).reduce(
+      (n, f) => n + Math.round(Number(f.value) * 100),
+      0,
+    );
+    if (sum !== Math.round(Number(value) * 100)) return 'Installments must add up to the total fee.';
+  }
+  if (name === 'reference' && !/^[A-Za-z0-9][A-Za-z0-9_/-]{2,79}$/.test(value.trim()))
+    return 'Use 3–80 letters, digits, hyphens, underscores or slashes.';
+  if (name === 'keyId' && !/^rzp_test_[a-zA-Z0-9]+$/.test(value.trim()))
+    return 'Enter a Razorpay test Key ID starting with rzp_test_.';
+  if (/^amount\d*$/.test(name) && (!/^\d{1,7}(\.\d{1,2})?$/.test(value) || Number(value) <= 0))
     return 'Enter a positive amount with up to two decimal places.';
   if (
     /^due\d+$/.test(name) &&
@@ -128,6 +147,30 @@ function issue(input: HTMLInputElement) {
     return 'Use 3–50 lowercase letters, numbers or internal hyphens. “platform” is reserved.';
   if (name === 'logoUrl' && (input.validity.typeMismatch || !value.startsWith('https://')))
     return 'Use a secure logo URL starting with https://.';
+  if (/^prompt\d+$/.test(name)) return value.length > 1500 ? 'Use up to 1,500 characters.' : '';
+  if (/^correct\d+$/.test(name) && form) {
+    const group = form.elements.namedItem(name) as RadioNodeList;
+    if (!Array.from(group).some((node) => (node as HTMLInputElement).checked))
+      return 'Select the correct answer before scheduling.';
+    return '';
+  }
+  if (/^(option|answer)\d+$/.test(name) && form) {
+    if (input.dataset.numeric === 'yes' && !Number.isFinite(Number(value)))
+      return 'Enter a valid number.';
+    const entries = form.elements.namedItem(name);
+    if (entries instanceof RadioNodeList) {
+      const values = Array.from(entries)
+        .map((item) => (item as HTMLInputElement).value.trim())
+        .filter(Boolean);
+      if (new Set(values).size !== values.length) return 'Each entry must be different.';
+    }
+    return '';
+  }
+  if (/^(marks|penalty)\d+$/.test(name)) {
+    const min = name.startsWith('marks') ? 1 : 0;
+    if (!Number.isInteger(Number(value)) || Number(value) < min || Number(value) > 100)
+      return 'Enter a whole number from ' + min + ' to 100.';
+  }
   const limit =
     (
       {
@@ -161,7 +204,9 @@ export function ValidatedForm({ children, onSubmit, ...props }: ComponentProps<'
     e.preventDefault();
     const next: Errors = {};
     let first: HTMLElement | undefined;
-    for (const field of e.currentTarget.querySelectorAll<HTMLInputElement>('input[name]')) {
+    for (const field of e.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input[name],textarea[name]',
+    )) {
       if (!field.getClientRects().length || field.matches(':disabled')) continue;
       const message = issue(field);
       if (message) {
@@ -172,7 +217,7 @@ export function ValidatedForm({ children, onSubmit, ...props }: ComponentProps<'
     setErrors(next);
     if (first) {
       first.focus();
-      first.scrollIntoView({ block: 'nearest' });
+      first.scrollIntoView({ block: 'center' });
       return;
     }
     onSubmit?.(e);
@@ -187,7 +232,17 @@ export function ValidatedForm({ children, onSubmit, ...props }: ComponentProps<'
         onSubmit={validate}
         onInput={(e) => {
           const input = e.target;
-          if (input instanceof HTMLInputElement && errors[input.name]) {
+          if (input instanceof HTMLInputElement && errors.totalFee && input.name.startsWith('amount')) {
+            const total = input.form?.elements.namedItem('totalFee');
+            if (total instanceof HTMLInputElement) {
+              const msg = issue(total);
+              setErrors((prev) => ({ ...prev, totalFee: msg }));
+            }
+          }
+          if (
+            (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
+            errors[input.name]
+          ) {
             const message = issue(input);
             setErrors((prev) => ({ ...prev, [input.name]: message }));
           }
@@ -230,14 +285,4 @@ export function Hint({ name }: { name: string }) {
       {message}
     </span>
   ) : null;
-}
-
-export function confirmRemoval(remove: () => Promise<void>) {
-  toast.warning('Remove saved configuration?', {
-    description: 'You’ll need to enter these credentials again to reconnect.',
-    duration: Infinity,
-    id: 'remove-config',
-    action: { label: 'Remove', onClick: () => void remove() },
-    cancel: { label: 'Cancel', onClick: () => {} },
-  });
 }

@@ -153,3 +153,83 @@ Reused a floating Tailwind calendar across timetable navigation and form dates. 
 
 ## 2026-12-16 - 1.8 Class attendance
 Added daily class registers, CSV and XLSX preview, append-only corrections and scoped family summaries. Kept campus activity separate. See START-HERE section 8 for file layout and usage.
+
+## 2026-12-17 · Commercial decisions
+Updated V3 sections 6–7, integration boundaries and phase acceptance cases. Restored the missing institute row in the exported example.
+
+## 2026-12-17 · 1.9A
+Added scoped installment totals, direct payment confirmation, reference deduplication, concurrency protection and an institute-only Cashfree or Razorpay sandbox selector. Company Cashfree stays separate in Phase 3.
+
+## 2026-12-17 · Installment corrections
+Added administrator-only edits and unpaid installment archival with reason and audit history. Added a combined payment history for students, linked parents and institute administrators. Added back arrows to navigation in profiles, admissions, account settings and timetable dialogs.
+
+## 2026-12-17 · Fee register and direct family profiles
+Added the institute dashboard fee overview, searchable fee register, filtered CSV export and inline installment actions. Individual admission validates the total against the installment schedule. Student and single-child parent accounts open their profile directly.
+
+## 2026-12-17 · Tuition payment receipts
+Replaced inline fee expansion with an eye icon and centered dialog. Added per-payment receipt numbers, historical payment snapshots and PDF preview/download for administrators and scoped families.
+
+
+## 2026-12-17 ? GST billing scope approved
+
+Planned institute tax documents and corrections for 1.9C and separate company subscription GST billing for 3.2. Documentation only. Existing receipts remain payment acknowledgments. Next is 1.9B one-time checkout and signed webhook replay tests for Cashfree and Razorpay.
+
+## 2026-12-17 - 1.9B sandbox checkout in progress
+
+Added icons for Link parent, Transfer batch and Schedule fees. Added opt-in local one-time sandbox checkout with scoped order status and signed capture checks. Test payments never settle real fees. Recorded full and partial refund review, fee adjustments and recipient-specific tax documents for 1.9C. Refunds and GST are still planned.
+
+## 2026-12-17 - Pending checkout recovery
+
+Added payer-scoped pending checkout recovery after profile reload. Added permission and payer isolation tests. The first test exposed a missing route, which was fixed. Repeated disposable test:security passed, including both gateway fixtures. npm.cmd run check passed. Actual provider SDK, callback delivery, timeout reconciliation and live collection remain unverified. Refund and GST functionality remain planned for 1.9C.
+
+## 2026-12-17 - Cashfree checkout deferred by owner
+
+Cashfree credentials and actual merchant checkout testing are deferred by owner decision until the project is ready. Continue local fixtures and independent development without requiring a merchant account. Keep actual provider checkout, webhook delivery, reconciliation and refund verification as mandatory payment activation checks before real collection. Public Cashfree DevStudio can be used to explore sandbox checkout without a merchant account, according to https://www.cashfree.com/blog/devstudio/ . Playground results do not verify CohortOS merchant credentials or callbacks.
+
+## 2026-12-17 - Direct fee refunds
+
+Implemented Institute Super Admin full/partial direct-payment refund requests, completion with return proof reference, cancellation and immutable history. Pending and completed requests reserve the original receipt amount. Shared installment locks serialize collections, revisions and refunds. Completed refunds reduce net received totals in profile, register, dashboard, export and sandbox balance checks. Original receipt snapshots remain unchanged. Families can view scoped refund histories. Online channels are rejected until a verified adapter is available. A refund restores fees due; an authorized fee reduction is a separate audited revision. No schema reset or seed was used.
+
+## 2026-12-17 - Results publication slice
+
+Started 1.10 with Institute Super Admin result publication from a student profile. Validated marks, checked active student and academy scope, audited publication, and reused scoped family result views. Isolated security tests passed for parent, student, faculty, staff and owner denial, foreign academy denial, invalid score and family visibility. npm.cmd run check passed. This is a small manual publication slice. CSV/OMR preview, correction history, deduplication and communication are still pending. Cashfree merchant testing remains deferred by owner.
+
+## Phase 1.10 results CSV import
+
+Phase 1.10 adds a 500-row results CSV preview and explicit all-or-nothing publish under Results. The supported layout is studentId,score,maximum with public EIDs and whole marks. OMR exports can use the importer after conversion to these columns. Authorization, preview isolation, unknown student rejection, replay prevention and released family visibility passed test:security. npm.cmd run check passed after correcting the page role reference. Mobile browser interaction, vendor-specific OMR formats, result corrections and notifications remain open. No migration needed.
+
+## Phase 1.10 result corrections
+
+Institute Super Admin can correct published marks from the student profile using a required reason. The original marks and new marks are audited in the existing audit table. Family views show the latest marks. Verified build, role and tenant isolation, stale edit rejection and history. The first security run stopped at login before reaching results. The retry passed. Mobile browser interaction and notifications remain open. No migration.
+
+## Assessment release rules and results cleanup
+
+Removed manual result creation from the student profile and API. Retained CSV results for existing offline assessments and adapted correction tests to use imported results. Build and isolated security suite passed. Added Test and Exam release rules, consolidated marksheets and owner settings to the phase plan. Online assessment delivery and owner configuration are still planned.
+
+## Exam development started at owner request
+
+Exams tab exposes owner controls for institute type, module access and one-time gift. Faculty schedules assigned rosters with credit reservations, timed attempts, server deadlines, saved responses and automatic scoring. Test scores appear in Exams after submission. Admin releases closed multi-paper series by group. School groups currently use existing batch records. Absent papers contribute zero to the total. Online performance is shown in Exams. Manual gift issuance supports existing academies until commercial provisioning.
+
+Encrypted backup and local migration 202612170006_papers applied. Prisma engine replacement hit a Windows file lock. Updated client passed isolated migration replay, tenant and role checks, credit exhaustion, repeat submissions, scoring and hidden exam marks. Web build passed. Chrome component harness opened faculty and student dialogs at 320 and 1440 px and selected answers. Some intermediate iframe checks were inconclusive. Full timed expiry and successful series release require further testing. Live camera, notification bell, downloadable marksheets, advanced question bank, regrading and package purchase remain open. Phase gates remain pending.
+
+## Independent Exam and Test access
+
+Company Admin can toggle Exam and Test independently. Migration 202612170007_test_access copies existing combined access into both flags. Disabled types are hidden and blocked for scheduling and attempt requests. The builder offers permitted types. Local encrypted backup, migration, drift, web build and isolated API checks for all four combinations passed. Chrome dialog checks at 320, 375 and 1440 px passed. Prisma generation reported a Windows DLL lock, but updated client queries passed in isolated tests.
+
+## Exam camera and deadline verification
+
+Optional video-only direct WebRTC preview with temporary in-memory signaling. Students enable the camera in an active attempt. The assigned paper author can select View live under Performance. No media is stored. Single API process and direct connectivity required. Build and isolated security tests passed including expiry of saved answers, penalty, one-paper series release, repeated release and camera access denial. Chrome with synthetic camera and mocked signaling received remote frames and stopped the source track. Real devices, authenticated end-to-end signaling, multi-paper release, separate networks, TURN and intermediate mobile sizes remain unverified.
+
+## Exam notifications
+
+Student and parent headers now show schedule, submitted Test result and released Exam series notices from scoped seats. Read state persists by membership. Alerts refresh every 30 seconds while visible. The feed reflects current events and replaces closed schedules. Encrypted backup, upgrade and clean replay, local migration 202612170008_notice_reads, drift, isolated API tests and build passed. Prisma engine replacement encountered a Windows file lock. Chrome component tests verified unread-to-read and series navigation callback at 320, 375, 768 and 1440 px. Inset the badge after a 4px edge overhang in the isolated harness. Full authenticated browser navigation remains unverified.
+
+## 2026-12-17 | Full-page registration, paper authoring and academy access
+
+Faculty opens Exams > Create paper from the submenu, list or command palette. Students > Register student and Platform > Academies > New academy show all sections in one workspace page. These use existing workspace navigation state. Batch creation remains a dialog.
+
+Platform can choose school/institute, independent Test and Exam access and an optional editable 2,000-credit gift at registration. Leaving the offer off allows a later one-time grant. Academies > Access confirms activation changes inline. Deactivation revokes sessions and remembered browsers while preserving data and credits. Admin and Faculty see spendable credits in the header and the separate original gift, reserved seats and available attempts on Exams. Commercial package checkout remains deferred.
+
+## 2026-12-17 | Registration and question editor UX revision
+
+Student registration stacks student details, guardian and fees vertically with responsive fields inside each section. Use centered confirmation dialogs for decisions, including activation/deactivation, question deletion and saved configuration removal. This supersedes the inline academy confirmation. The editor accepts multiline prompts, separate choices with radio or checkbox keys, True/False as single choice, typed and numeric answers with acceptable alternatives. Delete targets an individual question and preserves remaining draft fields. No schema or grading changes.

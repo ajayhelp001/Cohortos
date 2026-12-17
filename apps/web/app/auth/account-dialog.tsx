@@ -1,4 +1,5 @@
 ﻿'use client';
+import { ArrowLeft } from 'lucide-react';
 import { useState, useEffect, type FormEvent } from 'react';
 import { ShieldCheck, X, Smartphone, Monitor } from 'lucide-react';
 import { toast } from 'sonner';
@@ -253,8 +254,12 @@ export default function Access({
           {codes ? 'Save your recovery codes' : titles[view]}
         </h2>
         {!codes && (
-          <button aria-label="Close" onClick={back} className="rounded-lg p-2 hover:bg-slate-100">
-            <X size={18} />
+          <button
+            aria-label={mode === 'account' && view !== 'account' ? 'Back' : 'Close'}
+            onClick={back}
+            className="rounded-lg p-2 hover:bg-slate-100"
+          >
+            {mode === 'account' && view !== 'account' ? <ArrowLeft size={18} /> : <X size={18} />}
           </button>
         )}
       </div>

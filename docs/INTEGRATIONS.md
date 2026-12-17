@@ -8,7 +8,7 @@ Group settings by service. Show only relevant fields for the selected provider, 
 
 | Category | Authorized operator | Approved scope |
 | --- | --- | --- |
-| Payment Gateway | Academy Super Admin | Razorpay only, using the academy's own account for direct settlement |
+| Payment Gateway | Academy Super Admin | Choose Cashfree or Razorpay for direct institute settlement. One selection per institute |
 | SMS Service | Academy Super Admin | 2Factor only, separate institute account |
 | WhatsApp Service | Academy Super Admin | MSG91 only, blocked on Basic |
 | Email Service | Academy Super Admin | Brevo SMTP only, Phase 2 |
@@ -17,10 +17,11 @@ Group settings by service. Show only relevant fields for the selected provider, 
 
 Allow at most one active provider per academy per channel. SMS and WhatsApp can use different providers. Enforce this transactionally on the backend. A failed switch must preserve the working configuration. Keep infrastructure credentials out of academy forms. Scope files and access checks to the academy.
 
-Remove Cashfree, Stripe, direct WhatsApp Cloud API, generic SMS and SMTP entries, OpenAI, Gemini, Anthropic and AWS S3 from the planned menu. Replace generic Biometric ADMS with device management. Move R2 to owner infrastructure. Preserve existing saved configurations and audit history during any transition. Revisit AI and marketplace support only in Phase 3 after Gate 2 and a new decision.
+Remove Stripe, direct WhatsApp Cloud API, generic SMS and SMTP entries, OpenAI, Gemini, Anthropic and AWS S3 from the planned menu. Replace generic Biometric ADMS with device management. Move R2 to owner infrastructure. Preserve existing saved configurations and audit history during any transition. Revisit AI and marketplace support only in Phase 3 after Gate 2 and a new decision.
 
 ## Phase 1
 
+- **Cashfree** — Store the institute App ID and Secret Key separately from company credentials. Verify the timestamp and raw body with the PG secret. [Test keys](https://www.cashfree.com/devstudio/preview/pg/web/checkout) and [signature verification](https://www.cashfree.com/docs/payments/online/webhooks/signature-verification).
 - **Razorpay** — Offer Test and Live separately. Ask for Key ID, Key Secret and a separate webhook secret. Generate a copyable academy-specific webhook URL. Keep secrets server-side. Verify the signature against the raw request body, match the academy, order, amount and currency, and process confirmed payments idempotently. Test invalid signatures, wrong tenants and duplicate deliveries. Never mark fees paid from browser confirmation alone.
 - **SMS** — Configure provider authentication, sender ID, DLT entity and approved template mapping where required. Verify the exact 2Factor account and API requirements before exposing fields.
 - **WhatsApp** — Configure provider authentication, registered business number, approved templates, languages and supported delivery callbacks. For MSG91 map the integrated number and template parameters. Track delivery failures and consent. Avoid duplicate messages on retry.
@@ -63,3 +64,17 @@ New SMS settings accept only 2Factor. MSG91 SMS configuration is legacy data and
 Before switching a demo academy to live, verify its administrator mobile in Account security and retain recovery codes. Live activation invalidates pending challenges, even on provider failure. Prior live activation blocks later demo re-enablement for the academy. Off disables sending. Saving credentials does not verify delivery. The company owner uses PLATFORM_2FACTOR_KEY independently. Disable the local flag before company rollout. Check verified phones and existing recovery access before migrating admins. An account missing both cannot complete live login. No real delivery was tested.
 
 New academy administrators receive a single-use setup code via the owner during creation. Transfer it separately from the password. Save the replacement recovery codes, configure the academy's 2Factor service and verify the mobile. The setup code remains valid until consumed. Add an expiry and reissue procedure before production rollout.
+
+## Payment boundaries approved 17 December 2026
+
+The Platform Owner uses Cashfree only for company billing in Phase 3. Each Institute Super Admin chooses Cashfree or Razorpay for tuition. This supersedes previous Razorpay-only guidance. Phase 1.9 covers one-time tuition payments to institute accounts. Only the Institute Super Admin confirms direct offline receipts. Reserve invoice-based AutoPay for company subscriptions in Phase 3. Never split a subscription at checkout. Company-approved monthly partner payouts have their own ledger and transaction references. Provider payout support remains unverified. See [payment checks](DEVELOPMENT-PLAN.md).
+
+## 1.9B local sandbox checkout
+
+An authorized student or linked guardian can test the remaining balance in one click. Default off. Apply 202612170004_sandbox_orders first. Use only an isolated local environment with TUITION_SANDBOX=true, a loopback APP_ORIGIN, and institute test credentials. Production is blocked. Do not expose a demo server or mock OTP to the internet. An approved isolated HTTPS webhook endpoint is still needed for provider testing.
+
+Cashfree uses POST https://sandbox.cashfree.com/pg/orders (2025-01-01), a synthetic test contact and v3 modal checkout. Razorpay uses test key IDs, POST https://api.razorpay.com/v1/orders and standard checkout. Forward only successful Cashfree payment events or Razorpay payment.captured events to POST /tuition/sandbox/webhook on the API. Preserve the exact body and provider signature headers. Only verified captures update SandboxOrder. They never issue a payment receipt or reduce real fees. A changed balance requires review. Changing keys invalidates pending signatures. The provider SDK, external callbacks, timeout recovery and settlement reconciliation still require testing before release.
+
+## 2026-12-17 - Cashfree checkout deferred by owner
+
+Cashfree credentials and actual merchant checkout testing are deferred by owner decision until the project is ready. Continue local fixtures and independent development without requiring a merchant account. Keep actual provider checkout, webhook delivery, reconciliation and refund verification as mandatory payment activation checks before real collection. Public Cashfree DevStudio can be used to explore sandbox checkout without a merchant account, according to https://www.cashfree.com/blog/devstudio/ . Playground results do not verify CohortOS merchant credentials or callbacks.

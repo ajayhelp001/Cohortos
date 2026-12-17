@@ -13,6 +13,13 @@ enum Role {
   STAFF
 }
 model Tenant {
+  active Boolean @default(true)
+  testsEnabled Boolean @default(false)
+  examsEnabled Boolean @default(false)
+  school Boolean @default(false)
+  examCredits Int @default(0)
+  examGift Int?
+  receiptCounter Int @default(0)
   holidays Holiday[]
   years AcademicYear[]
   programs Program[]
@@ -276,13 +283,19 @@ model EnrollmentPeriod {
   @@index([tenantId,studentId,ended])
 }
 model Installment {
+  sandboxOrders SandboxOrder[]
+  archiveKey String @default("") @db.VarChar(36)
+  version Int @default(0)
+  revisions InstallmentRevision[]
+  payments TuitionPayment[]
+  @@unique([tenantId,id])
   id String @id @default(uuid())
   tenantId String
   studentId String
   due String @db.VarChar(10)
   paise Int
   student Student @relation(fields:[tenantId,studentId],references:[tenantId,id])
-  @@unique([tenantId,studentId,due])
+  @@unique([tenantId,studentId,due,archiveKey],map:"active_installment_due")
 }
 
 model AcademicYear {
@@ -405,4 +418,112 @@ model ClassMark {
   @@unique([tenantId,lessonId,date,studentId,version],map:"class_mark_revision")
   @@index([tenantId,studentId,date])
   @@index([tenantId,date])
+}
+
+model TuitionPayment {
+  refundedPaise Int @default(0)
+  refunds TuitionRefund[]
+  @@unique([tenantId,id])
+  receiptNumber Int
+  issuer String
+  studentName String
+  studentCode String
+  dueAtPayment String @db.VarChar(10)
+  scheduledPaise Int
+  remainingPaise Int
+  @@unique([tenantId,receiptNumber])
+  id String @id @default(uuid())
+  tenantId String
+  installmentId String
+  reference String @db.VarChar(80)
+  channel String @db.VarChar(16)
+  paise Int
+  confirmedBy String
+  createdAt DateTime @default(now())
+  installment Installment @relation(fields:[tenantId,installmentId], references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,reference])
+  @@index([tenantId,installmentId])
+}
+
+model InstallmentRevision {
+  id String @id @default(uuid())
+  tenantId String
+  installmentId String
+  version Int
+  previousDue String @db.VarChar(10)
+  previousPaise Int
+  action String @db.VarChar(10)
+  reason String @db.VarChar(200)
+  actorId String
+  createdAt DateTime @default(now())
+  installment Installment @relation(fields:[tenantId,installmentId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,installmentId,version])
+}
+
+model SandboxOrder {
+  id String @id
+  tenantId String
+  installmentId String
+  version Int
+  payerId String
+  gateway String @db.VarChar(16)
+  configHash String @db.Char(64)
+  paise Int
+  providerOrder String? @unique
+  payment String? @unique
+  status String @default("CREATING") @db.VarChar(16)
+  createdAt DateTime @default(now())
+  installment Installment @relation(fields:[tenantId,installmentId], references:[tenantId,id],onDelete:Restrict)
+  @@index([tenantId,installmentId,createdAt])
+}
+
+model TuitionRefund {
+  id String @id @default(uuid())
+  tenantId String
+  paymentId String
+  paise Int
+  reason String @db.VarChar(200)
+  status String @default("PENDING") @db.VarChar(16)
+  reference String? @db.VarChar(80)
+  actorId String
+  completedBy String?
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  payment TuitionPayment @relation(fields:[tenantId,paymentId],references:[tenantId,id],onDelete:Restrict)
+  @@unique([tenantId,reference])
+  @@index([tenantId,paymentId])
+}
+
+model Paper {
+ id String @id @default(uuid())
+ tenantId String
+ author String
+ batchId String
+ title String
+ series String
+ starts DateTime
+ ends DateTime
+ minutes Int
+ questions Json
+ released Boolean @default(false)
+ seats PaperSeat[]
+ @@unique([tenantId,batchId,series,title])
+}
+model PaperSeat {
+ paperId String
+ studentId String
+ deadline DateTime?
+ answers Json?
+ submitted DateTime?
+ score Int?
+ paper Paper @relation(fields:[paperId],references:[id])
+ @@id([paperId,studentId])
+ @@index([deadline,submitted])
+}
+model ExamNoticeRead {
+ tenantId String @db.VarChar(191)
+ memberId String @db.VarChar(191)
+ notice String @db.Char(64)
+ readAt DateTime @default(now())
+ @@id([tenantId,memberId,notice])
 }

@@ -84,36 +84,39 @@ Show a running estimate and a downloadable daily breakdown. At close, save the c
 For online purchase, propose a disclosed advance credited against the first actual invoice. Agree the overpayment policy first. Correct a closed invoice with a linked adjustment, reason and approval. Have an accountant review tax and credit-note rules before sale.
 ---
 # 06   Payments and communication
-## Two independent Razorpay flows
+## Independent company and institute gateways
+Decision of 17 December 2026. Only the Platform Owner manages company Cashfree credentials in Phase 3. Only the Institute Super Admin manages tuition credentials, choosing Cashfree or Razorpay for that institute. Require fresh identity verification before live key changes. Keep company and institute secrets separate. This supersedes earlier gateway guidance.
 | Company subscription | Student tuition |
-| The institute pays CohortOS for software. The company owns the merchant account and reconciles subscription invoices. | A parent or student pays the academy. The academy uses its own verified merchant account, fee ledger and receipts. |
-| A successful payment can activate or renew an academy and qualify a partner commission. | A successful payment reduces the selected fee dues. It cannot renew a subscription or generate partner earnings. |
+| --- | --- |
+| The institute pays the company for software. Record the full collection and reconcile gateway costs separately. | Students or parents pay installments to the institute. No tuition AutoPay. Only its Super Admin can confirm cash, direct UPI or bank transfers. |
+| A verified subscription receipt can renew access and generate a separate partner payable. | Verify online payments by webhook. Tuition reduces student dues and never generates referral earnings. |
 Keep merchant identity, order, currency, amount, environment and ledger type together. Resolve the merchant on the server. Do not accept success solely from a browser redirect.
 ## Payment lifecycle
 Create a pending order. Verify the webhook signature against the raw request body and the correct webhook secret. Match the expected order, amount, currency and successful provider state. Record each event once. A second event for the same payment must also leave only one receipt.
 Reconcile pending orders and settlements. Handle delayed events, refunds, disputes and partial payments with linked ledger entries. Queue a receipt after the transaction commits. Failed delivery can retry independently.
-## Monthly collection
-Offer AutoPay only after checking mandate support, variable amount rules and limits for the actual account. Show the next invoice and due date. If authorization fails, expires or is insufficient, provide a manual payment link and prevent double collection.
+## Company AutoPay
+Only the company may collect the monthly subscription by AutoPay. Show the invoice and due date first. Debit the billed amount within a verified mandate and provider limits. If unavailable, offer manual payment and prevent double collection.
 Define reminder dates, grace period, restricted access, export and restoration terms in the agreement. Preserve data during temporary suspension.
 ## Email events
 Send purchase confirmation, invoice, activation link, setup completion, renewal reminder, failed payment and refund updates. Record delivery state per recipient and event. Avoid passwords and private student data in email. Use development previews until the approved mail adapter passes testing.
 Reference • [Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test/) and [AutoPay](https://razorpay.com/upi-autopay/).
 ---
 # 07   Referral partners
-Create a unique partner code and link. Record contact details, status, commission percentage, effective dates, eligibility duration and payout method. Allow different rates per partner. Show a preview of the first calculation before saving.
+The owner creates a referral partner (salesperson) with a unique code, link, contacts, status, payout details and an effective rate such as 5% or 10%. Preview the calculation before saving.
 ## From lead to payout
-Capture the code on the company website and keep it through enquiry, demo, quote, subscription and paid invoice. Proposed rule gives credit to the first valid referral. Flag duplicates, self-referrals and conflicting claims for review. Log every reassignment.
-Show leads, demos, sales, plan, paying institutes, student counts, eligible collections, pending earnings, approved payouts and reversals by month. Separate the academy’s own admissions referrals.
-## Example at 10% commission
-| Client | Seats | Paid at ₹10 per seat | Earnings |
+The optional website code links a lead to the partner. Show the partner on the lead and the lead on the partner profile. Preserve attribution through assisted purchase. Allow one partner per institute. Review conflicting claims and audit changes. Direct sales earn zero.
+Show leads, outcomes, conversions, linked institutes, plans, active students by institute and total, monthly collections, earnings and payout history. Five leads and three purchases give 60% conversion. Only the three customers below contribute.
+## Monthly example at 10% commission
+| Institute | Active students | Paid at ₹10 each | Commission |
+| --- | --- | --- | --- |
 | Academy A | 300 | ₹3,000 | ₹300 |
-| Academy B | 400 | ₹4,000 | ₹400 |
-| Academy C | 300 | ₹3,000 | ₹300 |
+| Academy B | 300 | ₹3,000 | ₹300 |
+| Academy C | 400 | ₹4,000 | ₹400 |
 | Total | 1,000 | ₹10,000 | ₹1,000 |
-Proposed basis is collected subscription value after discounts and refunds, excluding tax, tuition and setup fees. The ₹4,400 invoice on page 5 earns ₹440 when fully paid at 10%. If half is collected, release ₹220. A later refund creates a linked reversal.
+Record the full ₹10,000 company collection. Accrue ₹1,000 separately. Never split the payment. Use verified subscription receipts after discounts, excluding tax, setup and tuition. Unpaid amounts earn zero. Half of ₹4,400 paid earns ₹220 at 10%.
 ## Payout controls
-Capture beneficiary name, bank account and IFSC or supported UPI details. Encrypt sensitive fields, mask displays, verify changes and record approver and payment reference. Keep a monthly statement with pending, approved, paid and reversed amounts.
-Agree whether commission lasts for a fixed term or the paid subscription lifetime. Freeze the applicable percentage per earning entry. Prevent duplicate payouts on retries. Confirm withholding and reporting with an accountant.
+Freeze each earning rate. Future changes leave prior months intact. Reverse refunds against the original earning at its original rate. Show pending, approved, paid and reversed amounts.
+The owner approves each monthly payout in the company panel. Verify and mask encrypted bank or UPI details. Record approver, date, transaction ID and history. Prevent repeat payouts per partner and month, including retries. Confirm eligibility duration and tax treatment separately.
 ---
 # 08   Academy operations
 ## One record from admission to completion
@@ -150,6 +153,7 @@ Each institute buys its own messaging accounts. The company can assist onboardin
 | Service | Target configuration and release check |
 | 2Factor SMS | All plans. Separate institute API key and supported OTP route. Confirm sender, DLT and template requirements with the account. Test delivery, expiry, retry and failure. |
 | MSG91 WhatsApp | Standard and Premium only. Verify Authkey, integrated business number, approved template, language, variables and consent. Check delivery callbacks and duplicate suppression. |
+| Cashfree | Dedicated App ID and Secret Key per merchant and environment. Verify signed timestamps and original webhook bytes. |
 | Razorpay | Key ID and Key Secret per merchant and environment. Separate webhook secret. Check sandbox payment, signature, duplicate event and refund before live access. |
 | Brevo SMTP | Phase 2. Verify sender and domain, SMTP credentials, test delivery and bounce handling. Keep company mail separately controlled. |
 | Biometrics | Phase 2. Select supported model and firmware, then API, push protocol or local connector. Test identity mapping, clock drift and replay. Store attendance events only. |

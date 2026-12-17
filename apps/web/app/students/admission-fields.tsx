@@ -1,6 +1,8 @@
 ﻿'use client';
+import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Input, Hint } from '../shared/feedback';
+import { money } from '../tuition/installment';
+import { Input, Hint, useValidation } from '../shared/feedback';
 
 export const input =
   'h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base font-normal outline-none transition focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)] aria-[invalid=true]:border-rose-500 sm:text-sm';
@@ -24,10 +26,52 @@ export function ParentFields() {
     </>
   );
 }
-export function Fees({ required = false }: { required?: boolean }) {
+export function Fees({
+  required = false,
+  admission = false,
+}: {
+  required?: boolean;
+  admission?: boolean;
+}) {
+  const { clear } = useValidation();
+  const [total, setTotal] = useState('');
+  const [amounts, setAmounts] = useState<string[]>([]);
+  const scheduled = amounts.reduce((sum, v) => sum + Math.round((Number(v) || 0) * 100), 0);
+  const difference = Math.round((Number(total) || 0) * 100) - scheduled;
   const [count, setCount] = useState(required ? 1 : 0);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
+      <div className={admission ? 'grid min-w-0 items-end gap-3 sm:grid-cols-2' : 'contents'}>
+        {admission && (
+          <label className="grid gap-1 text-sm font-semibold">
+            Total student fee (₹)
+            <Input
+              name="totalFee"
+              className={input}
+              value={total}
+              required
+              placeholder="Enter total fee"
+              inputMode="decimal"
+              onChange={(e) => {
+                const next = e.target.value;
+                setTotal(next);
+                if (count === 1 && (!amounts[0] || amounts[0] === total)) setAmounts([next]);
+              }}
+            />
+            <Hint name="totalFee" />
+          </label>
+        )}
+        <div className="flex flex-wrap justify-between gap-2 rounded-xl bg-slate-50 p-3 text-sm">
+          <b>Scheduled {money(scheduled)}</b>
+          {admission && total && (
+            <span aria-live="polite" className={difference ? 'text-amber-800' : 'text-emerald-700'}>
+              {difference === 0
+                ? 'Fully allocated'
+                : (difference > 0 ? 'To allocate ' : 'Over by ') + money(Math.abs(difference))}
+            </span>
+          )}
+        </div>
+      </div>
       <p className="text-sm text-slate-600">
         {count
           ? 'Use a separate due date for each installment.'
@@ -40,6 +84,12 @@ export function Fees({ required = false }: { required?: boolean }) {
             <Input
               className={input}
               name={'amount' + i}
+              value={amounts[i] ?? ''}
+              onChange={(e) => {
+                const next = [...amounts];
+                next[i] = e.target.value;
+                setAmounts(next);
+              }}
               required
               inputMode="decimal"
               placeholder="0.00"
@@ -55,13 +105,35 @@ export function Fees({ required = false }: { required?: boolean }) {
       ))}
       <div className="flex flex-wrap gap-2">
         {count < 24 && (
-          <button className={subtle} type="button" onClick={() => setCount(count + 1)}>
-            + Add installment
+          <button
+            className={subtle}
+            type="button"
+            onClick={() => {
+              if (admission && difference > 0)
+                setAmounts([
+                  ...Array.from({ length: count }, (_, i) => amounts[i] ?? ''),
+                  (difference / 100).toFixed(2),
+                ]);
+              clear('totalFee');
+              setCount(count + 1);
+            }}
+          >
+            <Plus size={15} className="mr-1 inline" />
+            Add installment
           </button>
         )}
         {count > (required ? 1 : 0) && (
-          <button className={subtle} type="button" onClick={() => setCount(count - 1)}>
-            Remove last
+          <button
+            className={subtle}
+            type="button"
+            onClick={() => {
+              setAmounts(amounts.slice(0, count - 1));
+              clear('totalFee');
+              setCount(count - 1);
+            }}
+          >
+            <Trash2 size={15} className="mr-1 inline" />
+            Remove last installment
           </button>
         )}
       </div>

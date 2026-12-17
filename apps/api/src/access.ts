@@ -58,7 +58,7 @@ async function find(academy: string, id: string) {
       : {
           memberships: {
             some: {
-              tenant: { slug: academy },
+              tenant: { slug: academy, active: true },
               NOT: { student: { is: { deactivatedAt: { not: null } } } },
             },
           },
@@ -69,7 +69,7 @@ async function find(academy: string, id: string) {
       ? { email: id.toLowerCase() }
       : {
           memberships: {
-            some: { tenant: { slug: academy }, identities: { some: { code: id.toUpperCase() } } },
+            some: { tenant: { slug: academy, active: true }, identities: { some: { code: id.toUpperCase() } } },
           },
         };
   const users = await db.user.findMany({
@@ -77,7 +77,7 @@ async function find(academy: string, id: string) {
     take: 2,
     include: {
       memberships: {
-        where: { tenant: { slug: academy } },
+        where: { tenant: { slug: academy, active: true } },
         include: { student: { select: { statusVersion: true } } },
       },
     },
@@ -104,7 +104,7 @@ export async function auth(req: Request): Promise<Auth> {
     return { ...base, role: 'PLATFORM', memberId: null, roles: ['PLATFORM'] };
   if (!s.tenantId) throw fail();
   const m = await db.membership.findUnique({
-    where: { tenantId_userId: { tenantId: s.tenantId, userId: s.userId } },
+    where: { tenant: { active: true }, tenantId_userId: { tenantId: s.tenantId, userId: s.userId } },
     include: { grants: true, student: { select: { deactivatedAt: true } } },
   });
   if (!m || m.student?.deactivatedAt || (m.role === 'ADMIN' && !s.id.startsWith('otp-'))) throw fail();
@@ -127,6 +127,9 @@ type Challenge = {
   studentVersion?: number;
 };
 const pending = new Map<string, Challenge>();
+export function clearAcademyChallenges(id: string) {
+  for (const [key,c] of pending) if (c.tenantId === id) pending.delete(key);
+}
 function issue(data: Omit<Challenge, 'expires' | 'tries'>) {
   for (const [id, c] of pending)
     if (c.expires < Date.now() || (c.kind === data.kind && c.user.id === data.user.id))
@@ -194,6 +197,10 @@ async function start(
   const raw = token();
   const browser = remember && user.verified && user.mobile ? token() : undefined;
   await db.$transaction(async (tx) => {
+    if (tenantId) {
+      const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM Tenant WHERE id = ${tenantId} AND active = TRUE FOR UPDATE`;
+      if (!rows.length) throw fail();
+    }
     const ok = await tx.user.updateMany({
       where: {
         id: user.id,

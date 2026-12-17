@@ -1,4 +1,5 @@
 'use client';
+import { AcademyStatus } from './academy-status';
 import { Search } from 'lucide-react';
 import { type Data } from '../shared/types';
 import { type Tab } from './navigation';
@@ -6,11 +7,13 @@ import { date } from '../shared/date';
 import { Panel, Table } from '../shared/panel';
 export function RecordsPanel({
   data,
+  refresh,
   tab,
   query,
   setQuery,
 }: {
   data: Data;
+  refresh: () => Promise<void>;
   tab: Tab;
   query: string;
   setQuery: (value: string) => void;
@@ -72,10 +75,17 @@ export function RecordsPanel({
         />
       ) : (
         <Table
-          headers={['Academy', 'Slug', 'Students', 'Users']}
+          headers={['Academy', 'Slug', 'Students', 'Users', 'Welcome gift', 'Access']}
           rows={(data.tenants || [])
             .filter((t) => match(t.name + ' ' + t.slug))
-            .map((t) => [t.name, t.slug, t._count.students, t._count.memberships])}
+            .map((t) => [
+              t.name,
+              t.slug,
+              t._count.students,
+              t._count.memberships,
+              t.examGift === null ? 'Not issued' : t.examGift.toLocaleString('en-IN'),
+              <AcademyStatus key={t.id} academy={t} refresh={refresh} />,
+            ])}
         />
       )}
     </Panel>

@@ -37,7 +37,9 @@ export function QuickMenu({
           { label: 'Register student', run: () => create('student') },
           { label: 'New batch', run: () => create('batch') },
         ]
-      : [];
+      : role === 'FACULTY'
+        ? [{ label: 'Create paper', run: () => navigate('Exams', 'Create paper') }]
+        : [];
   const commands = [
     ...actions,
     ...menus[role].map((t) => ({ label: t === 'Overview' ? 'Dashboard' : t, run: () => navigate(t) })),

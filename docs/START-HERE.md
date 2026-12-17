@@ -159,3 +159,56 @@ Limit each file to 500 rows and 1 MB. Review highlighted changes. Fix all report
 | ClassMark table | [migration.sql](../apps/api/prisma/migrations/202612160005_class_marks/migration.sql) |
 
 GET /class-attendance accepts date and optional lessonId. POST /class-attendance accepts date, lessonId, an optional correction reason and changed rows carrying id, version, status and source. A correction requires a reason. The server derives the institute and actor from the session.
+
+## 9. Tuition and gateway setup
+
+Students > student profile > Installments shows scheduled, paid, remaining and overdue amounts. Only the Institute Super Admin can use Record payment. Enter the amount actually received and a unique cash receipt or bank transaction reference. A reference applies to one installment. Check the history before retrying a failed request. Family views omit transaction references.
+
+Settings > Integrations > Tuition payment gateway stores a single encrypted sandbox configuration. Use test credentials only. Saving replaces that sandbox slot. Older generic records remain unused. No online payment or AutoPay is enabled.
+
+- [Installment card and confirmation](../apps/web/app/tuition/fee-card.tsx)
+- [Gateway selector](../apps/web/app/settings/tuition-gateway.tsx)
+- [Manual collection API](../apps/api/src/tuition/tuition.controller.ts)
+- [Credential storage](../apps/api/src/settings.controller.ts)
+- [Scoped student balances](../apps/api/src/admissions.ts)
+
+### Correct an installment
+
+In the student profile, select Edit to correct the due date or scheduled amount. Give a reason. The revised amount must cover every payment already received. Only an Institute Super Admin can edit installments or delete an unpaid installment. Delete asks for confirmation, archives the original entry and frees its date for a replacement. If another user changes the balance, reopen the profile before retrying.
+
+Payment history appears below the installments for the Institute Super Admin, the student and linked parents. It shows the latest received payments first, with amount, method, IST timestamp, current installment due date and payment ID. The cash receipt or bank reference stays private to the administrator.
+
+- [Edit and delete dialog](../apps/web/app/tuition/revise-installment.tsx)
+- [Payment history](../apps/web/app/tuition/payment-history.tsx)
+- [Types and calculations](../apps/web/app/tuition/installment.ts)
+
+## 10. Fee overview and register
+
+- On individual student registration, enter the total fee and select the first due date. The first installment starts at the full amount. Reduce it before adding the next installment to fill in the unallocated balance. All dates must be distinct and the sum must match the fee. Existing imports may still have no schedule.
+- The current total is the sum of active installments. Editing or deleting an installment changes the total. Confirmed payments reduce the balance. Only the unpaid portion of a past installment is overdue. Today follows IST.
+- Dashboard > Fee overview shows totals for active students across all due dates. Use the tabs to preview five matching rows. Recent collections orders installments by their latest receipt. Received is cumulative for that installment.
+- Management > Fees lets the Institute Super Admin search by name, ID or batch, filter status and due dates, and export every matching row as CSV. Date filters use installment due dates, not receipt dates. The register excludes deactivated students and archived installments. It is an operational view of active students.
+- Click the eye icon to manage an installment in a centered dialog. Click a student name to open the profile and see contact details. Back to fees preserves filters. Open a profile to set up missing installments.
+- My profile opens the student record directly. My children opens a single linked child directly. Two or more active children show the searchable list.
+
+### Fee module file map
+
+| Responsibility | File |
+| --- | --- |
+| Institute-scoped totals, search, filtering and pagination | [register.ts](../apps/api/src/tuition/register.ts) |
+| Dashboard and sidebar register | [fees.tsx](../apps/web/app/tuition/fees.tsx) |
+| Amount cards and collection progress | [fee-totals.tsx](../apps/web/app/tuition/fee-totals.tsx) |
+| Responsive rows and actions | [fee-table.tsx](../apps/web/app/tuition/fee-table.tsx) |
+| Filters and CSV generation | [report.ts](../apps/web/app/tuition/report.ts) |
+| Registration fee allocation | [admission-fields.tsx](../apps/web/app/students/admission-fields.tsx) |
+| Student and guardian routing | [directory.tsx](../apps/web/app/students/directory.tsx) |
+
+### Payment receipts
+
+The document icon beside the eye appears once a payment is confirmed. Select the payment in the preview if the installment has multiple receipts. Each partial payment has its own institute-specific receipt number. Download PDF saves an A4 payment receipt. Students and linked parents open the same receipt from Payment history. This is a payment acknowledgement, not a separate tax invoice.
+
+Payment amount, installment total, balance after payment, due date, institute and student identity are captured at collection. Older records use the names available at migration and reconstruct fee amounts from recorded revisions. Payment references stay private to the administrator.
+
+- [Installment popup](../apps/web/app/tuition/fee-dialog.tsx)
+- [Receipt preview](../apps/web/app/tuition/receipt-preview.tsx)
+- [PDF download](../apps/web/app/tuition/receipt-pdf.ts)

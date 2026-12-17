@@ -1,11 +1,14 @@
 ﻿'use client';
+import { StudentResults } from '../results/student-results';
+import { ArrowLeft, ArrowLeftRight, CalendarClock, UserRoundPlus } from 'lucide-react';
 import { useState, useEffect, type FormEvent, type ReactNode } from 'react';
-import { ChevronRight, Search, X } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
-import { Notice, ValidatedForm } from '../shared/feedback';
+import { Notice } from '../shared/feedback';
 import { primary, subtle, input, Fees, ParentFields, payload } from './admission-fields';
-import { useDialogMotion } from '../shared/use-dialog-motion';
+import { Modal } from './modal';
+import { FeeCard, type Installment } from '../tuition/fee-card';
 import { StudentStatusDialog } from './student-status-dialog';
 import { Portrait } from './portrait';
 import { StudentDetails, IdentityCard } from './student-card';
@@ -37,7 +40,8 @@ export type Profile = Row & {
   address?: string;
   birthDate?: string;
   guardians?: { member: Person }[];
-  fees?: { due: string; paise: number }[];
+  fees?: Installment[];
+  sandboxGateway?: string;
   history?: { batch: Batch; started: string | null; ended: string | null }[];
   results: { exam: string; score: number; maximum: number }[];
   attendance: { direction: string; occurredAt: string }[];
@@ -52,68 +56,6 @@ type Props = {
 };
 type Action = 'Edit photo & address' | 'Link parent' | 'Transfer batch' | 'Schedule fees' | 'Import CSV';
 const idOf = (row: Row) => row.member.identities[0]?.code || row.enrollment;
-function Modal({
-  title,
-  children,
-  busy,
-  close,
-  button,
-  submit,
-}: {
-  title: string;
-  children: ReactNode;
-  busy: boolean;
-  close: () => void;
-  button: string;
-  submit: (e: FormEvent<HTMLFormElement>) => void;
-}) {
-  const { dialog, motion, dismiss } = useDialogMotion();
-  useEffect(() => {
-    const node = dialog.current!,
-      root = document.documentElement,
-      old = root.style.overflow;
-    root.style.overflow = 'hidden';
-    node.showModal();
-    return () => {
-      node.close();
-      root.style.overflow = old;
-    };
-  }, [dialog]);
-  return (
-    <dialog
-      ref={dialog}
-      aria-label={title}
-      className={
-        motion +
-        'm-auto max-h-none w-[min(94vw,540px)] overflow-hidden rounded-3xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/40 backdrop:backdrop-blur-sm'
-      }
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) dismiss(close);
-      }}
-    >
-      <ValidatedForm onSubmit={submit} className="flex max-h-[90dvh] flex-col">
-        <header className="flex items-center justify-between border-b p-5">
-          <h2 className="font-display text-lg font-bold">{title}</h2>
-          <button type="button" disabled={busy} onClick={() => dismiss(close)} aria-label="Close">
-            <X size={18} />
-          </button>
-        </header>
-        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
-          {children}
-        </div>
-        <footer className="flex flex-wrap justify-between gap-2 border-t p-4">
-          <button type="button" className={subtle} disabled={busy} onClick={() => dismiss(close)}>
-            Cancel
-          </button>
-          <button disabled={busy} className={primary}>
-            {busy ? 'Please wait…' : button}
-          </button>
-        </footer>
-      </ValidatedForm>
-    </dialog>
-  );
-}
 const headers =
   'name,email,mobile,batch,guardianName,guardianEmail,guardianMobile,guardianId,birthDate,address,amount,due';
 type CsvRow = Record<string, string>;
@@ -261,14 +203,18 @@ function Block({ name, children }: { name: string; children: ReactNode }) {
     </section>
   );
 }
-function Details({
+export function Details({
   id,
   brand,
   role,
   batches,
   refresh,
   back,
-}: { id: string; back: () => void } & Pick<Props, 'brand' | 'role' | 'batches' | 'refresh'>) {
+  backLabel = 'Back to directory',
+}: { id: string; back?: () => void; backLabel?: string } & Pick<
+  Props,
+  'brand' | 'role' | 'batches' | 'refresh'
+>) {
   const [deactivate, setDeactivate] = useState(false);
   const [data, setData] = useState<Profile>();
   const [mode, setMode] = useState<Action>();
@@ -317,12 +263,19 @@ function Details({
   return (
     <div className="grid grid-cols-1 gap-4 motion-safe:animate-reveal">
       <div className="flex flex-wrap gap-2">
-        <button className={subtle} onClick={back}>
-          Back to directory
-        </button>
+        {back && (
+          <button className={subtle} onClick={back}>
+            <ArrowLeft aria-hidden="true" className="mr-2 inline" size={16} />
+            {backLabel}
+          </button>
+        )}
         {role === 'ADMIN' &&
           data &&
-          (['Link parent', 'Transfer batch', 'Schedule fees'] as const).map((v) => (
+          ([
+            ['Link parent', UserRoundPlus],
+            ['Transfer batch', ArrowLeftRight],
+            ['Schedule fees', CalendarClock],
+          ] as const).map(([v, Icon]) => (
             <button
               key={v}
               className={subtle}
@@ -331,6 +284,7 @@ function Details({
                 setError('');
               }}
             >
+              <Icon aria-hidden="true" className="mr-2 inline" size={16} />
               {v}
             </button>
           ))}
@@ -355,7 +309,7 @@ function Details({
           action="deactivate"
           close={() => setDeactivate(false)}
           saved={() => {
-            back();
+            back?.();
             void refresh().catch(() => toast.warning('Student deactivated. Refresh to update totals.'));
           }}
         />
@@ -391,14 +345,17 @@ function Details({
               </p>
             </Block>
           )}
+          {role === 'ADMIN' && data && <StudentResults studentId={id} name={data.member.user.name} />}
           {data.fees && (
-            <Block name="Scheduled fees">
-              {data.fees.map((f) => (
-                <p key={f.due}>
-                  {f.due} · ₹{(f.paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                </p>
-              ))}
-              {!data.fees.length && 'No installments scheduled.'}
+            <Block name="Installments">
+              <FeeCard
+                studentId={id}
+                name={data.member.user.name}
+                fees={data.fees}
+                sandboxGateway={data.sandboxGateway}
+                admin={role === 'ADMIN'}
+                reload={() => setVersion((v) => v + 1)}
+              />
             </Block>
           )}
           {data.history && (
@@ -483,7 +440,10 @@ function Details({
   );
 }
 export default function Directory(props: Props) {
-  const [q, setQ] = useState(props.initial),
+  const family = props.role === 'PARENT' || props.role === 'STUDENT';
+  const [multiple, setMultiple] = useState(false);
+  const initial = family ? '' : props.initial;
+  const [q, setQ] = useState(initial),
     [page, setPage] = useState(1),
     [version, setVersion] = useState(0);
   const [rows, setRows] = useState<Row[]>(),
@@ -491,10 +451,10 @@ export default function Directory(props: Props) {
   const [id, setId] = useState(''),
     [upload, setUpload] = useState(false);
   useEffect(() => {
-    setQ(props.initial);
+    setQ(initial);
     setPage(1);
     setId('');
-  }, [props.initial]);
+  }, [initial]);
   useEffect(() => {
     let active = true;
     setError('');
@@ -503,7 +463,10 @@ export default function Directory(props: Props) {
       () =>
         api<Row[]>('students?page=' + page + '&q=' + encodeURIComponent(q))
           .then((r) => {
-            if (active) setRows(r);
+            if (active) {
+              setRows(r);
+              if (family && !q && page === 1) setMultiple(r.length > 1);
+            }
           })
           .catch((e) => {
             if (active) setError(e.message);
@@ -515,6 +478,16 @@ export default function Directory(props: Props) {
       clearTimeout(timer);
     };
   }, [q, page, version, props.revision]);
+  if (family && !multiple && !q && page === 1 && !id) {
+    if (!rows && !error)
+      return (
+        <div role="status" className="rounded-2xl bg-white p-5 motion-safe:animate-pulse">
+          Loading profile…
+        </div>
+      );
+    if (rows?.length === 1) return <Details {...props} key={rows[0].id} id={rows[0].id} />;
+    if (rows?.length === 0) return <Notice>No active student is linked to this account.</Notice>;
+  }
   if (id)
     return (
       <Details
