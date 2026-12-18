@@ -1,4 +1,16 @@
-import { Controller, Post, Body, Req, ForbiddenException, ConflictException } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Body,
+  Req,
+  ForbiddenException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
@@ -18,6 +30,14 @@ const slug = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/)
   .refine((x) => x !== 'platform');
+const batchFields = z.strictObject({ name: label, program: label });
+const batchLinks = {
+  students: true,
+  teachers: true,
+  resources: true,
+  curriculum: true,
+  periods: true,
+} as const;
 function platform(a: Auth) {
   if (a.role !== 'PLATFORM') throw new ForbiddenException();
 }
@@ -26,7 +46,7 @@ export class ManagementController {
   @Post('batches') async addBatch(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     const tenantId = admin(a);
-    const x = parse(z.strictObject({ name: label, program: label }), body);
+    const x = parse(batchFields, body);
     try {
       return await db.$transaction(async (tx) => {
         const program = await tx.program.upsert({
@@ -46,6 +66,88 @@ export class ManagementController {
       throw e;
     }
   }
+  @Get('batches/manage')
+  async batches(@Req() req: Request) {
+    const tenantId = admin(await auth(req));
+    const [batches, papers] = await Promise.all([
+      db.batch.findMany({
+        where: { tenantId },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, program: true, _count: { select: batchLinks } },
+      }),
+      db.paper.groupBy({ by: ['batchId'], where: { tenantId }, _count: true }),
+    ]);
+    const paperCounts = new Map(papers.map((paper) => [paper.batchId, paper._count]));
+    return batches.map(({ _count, ...batch }) => ({
+      ...batch,
+      students: _count.students,
+      linked: Object.values(_count).some((count) => count > 0) || (paperCounts.get(batch.id) ?? 0) > 0,
+    }));
+  }
+
+  @Patch('batches/:id')
+  async editBatch(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    const tenantId = admin(actor);
+    const { name, program, previous } = parse(batchFields.extend({ previous: batchFields }), body);
+    try {
+      return await db.$transaction(async (tx) => {
+        const key = { tenantId_id: { tenantId, id } };
+        const batch = await tx.batch.findUnique({ where: key });
+        if (!batch) throw new NotFoundException('Batch not found.');
+        await tx.program.upsert({
+          where: { tenantId_name: { tenantId, name: program } },
+          create: { tenantId, name: program },
+          update: {},
+        });
+        const changed = await tx.batch.updateMany({
+          where: { tenantId, id, name: previous.name, program: previous.program },
+          data: { name, program },
+        });
+        if (!changed.count)
+          throw new ConflictException('The batch changed. Reopen it to load the latest details.');
+        await audit(tx, actor, tenantId, 'BATCH_UPDATED:' + id);
+        return { id, name, program };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+        throw new ConflictException('A batch with this name already exists.');
+      throw error;
+    }
+  }
+
+  @Delete('batches/:id')
+  async deleteBatch(@Req() req: Request, @Param('id') id: string) {
+    const actor = await auth(req);
+    const tenantId = admin(actor);
+    const linked = () =>
+      new ConflictException('This batch has linked records or history and cannot be deleted.');
+    try {
+      return await db.$transaction(async (tx) => {
+        // Serialize with paper scheduling because Paper.batchId is not a foreign key.
+        await tx.$queryRaw`SELECT id FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
+        const key = { tenantId_id: { tenantId, id } };
+        const batch = await tx.batch.findUnique({
+          where: key,
+          select: { _count: { select: batchLinks } },
+        });
+        if (!batch) throw new NotFoundException('Batch not found.');
+        if (
+          Object.values(batch._count).some((count) => count > 0) ||
+          (await tx.paper.count({ where: { tenantId, batchId: id } }))
+        )
+          throw linked();
+        await tx.batch.delete({ where: key });
+        await audit(tx, actor, tenantId, 'BATCH_DELETED:' + id);
+        return { deleted: true };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003')
+        throw linked();
+      throw error;
+    }
+  }
+
   @Post('academies/status')
   async status(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);

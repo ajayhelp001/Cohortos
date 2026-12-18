@@ -32,3 +32,7 @@ Use --ink on --brand and --ink2 on --brand2 for labels, icons and active navigat
 ID card overrides take priority per academy. Unset header and accent follow primary and secondary branding. Header text uses its override, automatic contrast with a custom header, or normal brand foreground with the default header. Keep the QR opaque and independent of custom colors.
 
 Use shared Input or Field with type="date" or type="time" for all date and time fields. Use Picker for custom navigation triggers. Keep pickers in floating popovers so opening them preserves surrounding layout.
+
+## Record creation, editing and confirmation
+
+Open create and edit forms as full workspace pages. Use centered dialogs for confirmation prompts. Management listings should expose role-scoped actions and filters appropriate to the data. Linked or historical records require the applicable module's archive, reversal or dependency workflow before removal.

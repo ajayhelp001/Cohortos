@@ -16,7 +16,8 @@ import { z } from 'zod';
 import { auth, db } from './access';
 import { admin, audit, label, parse } from './controller-utils';
 import { scope } from './admissions';
-import { lockCalendar, todayIST, weekday, shift } from './calendar';
+import { lockCalendar, nearestFreeTimes, todayIST, weekday, shift } from './calendar';
+import { timetableNotices, readTimetableNotices } from './timetable-notices';
 
 const day = z
   .string()
@@ -24,15 +25,18 @@ const day = z
   .refine((d) => d >= '1001-01-01' && d < '9999-12-25', 'Invalid calendar date');
 const time = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Use 24-hour time');
 const id = z.string().min(1).max(191);
+const schedule = z.strictObject({
+  assignmentId: id,
+  firstDate: day,
+  lastDate: day,
+  startTime: time,
+  endTime: time,
+});
+const editTarget = { lessonId: id, fromDate: day };
+const schedulePreview = z.union([schedule, schedule.extend(editTarget)]);
 const mutation = z.discriminatedUnion('action', [
-  z.strictObject({
-    action: z.literal('schedule'),
-    assignmentId: id,
-    firstDate: day,
-    lastDate: day,
-    startTime: time,
-    endTime: time,
-  }),
+  schedule.extend({ action: z.literal('schedule') }),
+  schedule.extend({ action: z.literal('reschedule'), ...editTarget }),
   z.strictObject({ action: z.literal('holiday'), date: day, name: label }),
   z.strictObject({ action: z.literal('reopen'), date: day, confirmed: z.literal(true) }),
   z.strictObject({
@@ -44,6 +48,133 @@ const mutation = z.discriminatedUnion('action', [
 ]);
 const unavailable = () => new NotFoundException('Schedule unavailable. Refresh and try again.');
 const title = { select: { name: true } };
+const nowIST = () => new Date(Date.now() + 330 * 60000).toISOString();
+const endOfSeries = ({ stoppedOn, lastDate }: { stoppedOn: string | null; lastDate: string }) =>
+  stoppedOn && stoppedOn <= lastDate ? shift(stoppedOn, -7) : lastDate;
+
+async function editableLesson(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lessonId: string,
+  from: string,
+) {
+  const row = await tx.weeklyLesson.findUnique({
+    where: { tenantId_id: { tenantId, id: lessonId } },
+    include: {
+      curriculum: { select: { subject: title } },
+      cancellations: { where: { date: { gte: from } } },
+    },
+  });
+  if (
+    !row || weekday(from) !== row.weekday || from < row.firstDate || from > row.lastDate ||
+    (row.stoppedOn && from >= row.stoppedOn)
+  ) throw unavailable();
+  if (from + 'T' + row.startTime <= nowIST().slice(0, 16))
+    throw new ConflictException('Only upcoming classes can be edited. Choose a future session.');
+  if (await tx.classMark.findFirst({ where: { tenantId, lessonId, date: { gte: from } }, select: { id: true } }))
+    throw new ConflictException('Attendance already exists for this part of the series.');
+  return row;
+}
+
+async function checkSchedule(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  x: z.infer<typeof schedulePreview>,
+  suggestTimes = false,
+) {
+  const when = x.firstDate;
+  if (when < todayIST()) throw new BadRequestException('Past dates cannot be changed.');
+  if (x.startTime >= x.endTime || when > x.lastDate)
+    throw new BadRequestException('Check the date range and class times.');
+  const from = 'lessonId' in x ? x.fromDate : undefined;
+  const original = 'lessonId' in x ? await editableLesson(tx, tenantId, x.lessonId, x.fromDate) : undefined;
+  const now = nowIST();
+  if (original && when + 'T' + x.startTime <= now.slice(0, 16))
+    throw new BadRequestException('Choose a new start time in the future.');
+  if (original && from && shift(from, -7) >= original.firstDate && when <= shift(from, -7))
+    throw new BadRequestException('Choose a date after the last session kept in this series.');
+  const link = await tx.teachingAssignment.findFirst({
+    where: {
+      id: x.assignmentId,
+      tenantId,
+      member: {
+        OR: [{ role: 'FACULTY' }, { grants: { some: { role: 'FACULTY' } } }],
+        NOT: { student: { is: { deactivatedAt: { not: null } } } },
+      },
+    },
+    include: { curriculum: { include: { year: true, subject: title } } },
+  });
+  if (!link) throw unavailable();
+  const { year } = link.curriculum;
+  if (
+    when < year.startsOn.toISOString().slice(0, 10) ||
+    x.lastDate > year.endsOn.toISOString().slice(0, 10)
+  )
+    throw new BadRequestException('Choose dates within the assigned academic year.');
+  const dow = weekday(when);
+  const lastDate = shift(x.lastDate, -((weekday(x.lastDate) - dow + 7) % 7));
+  if (await tx.holiday.findUnique({ where: { tenantId_date: { tenantId, date: when } } }))
+    throw new ConflictException('The first class falls on a holiday. Select another date.');
+  const candidates = await tx.weeklyLesson.findMany({
+    where: {
+      tenantId,
+      weekday: dow,
+      firstDate: { lte: lastDate },
+      lastDate: { gte: when },
+      ...(!suggestTimes ? { startTime: { lt: x.endTime }, endTime: { gt: x.startTime } } : {}),
+      AND: [
+        { OR: [{ memberId: link.memberId }, { batchId: link.batchId }] },
+        { OR: [{ stoppedOn: null }, { stoppedOn: { gt: when } }] },
+      ],
+    },
+    select: {
+      id: true,
+      memberId: true,
+      batchId: true,
+      firstDate: true,
+      stoppedOn: true,
+      startTime: true,
+      endTime: true,
+      member: { select: { user: title } },
+      curriculum: { select: { batch: title, subject: title } },
+    },
+  });
+  // Both first dates are occurrences on the same weekday.
+  const bookings = candidates.flatMap((candidate) => {
+    const date = candidate.firstDate > when ? candidate.firstDate : when;
+    if (candidate.id === original?.id && from && date >= from) return [];
+    return candidate.stoppedOn && date >= candidate.stoppedOn ? [] : [{ ...candidate, date }];
+  });
+  const conflicts = bookings
+    .filter((candidate) => candidate.startTime < x.endTime && candidate.endTime > x.startTime)
+    .map((candidate) => {
+      const teacher = candidate.memberId === link.memberId;
+      const batch = candidate.batchId === link.batchId;
+      return {
+        id: candidate.id,
+        date: candidate.date,
+        start: candidate.startTime,
+        end: candidate.endTime,
+        teacher: candidate.member.user.name,
+        batch: candidate.curriculum.batch.name,
+        subject: candidate.curriculum.subject.name,
+        reason: teacher && batch ? 'Teacher and batch' : teacher ? 'Teacher' : 'Batch',
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.id.localeCompare(b.id),
+    );
+  const suggestions =
+    suggestTimes && conflicts.length
+      ? nearestFreeTimes(
+          x.startTime, x.endTime, bookings,
+          original && when === now.slice(0, 10) ? now.slice(11, 16) : undefined,
+        )
+      : [];
+  return { link, dow, lastDate, conflicts, suggestions, original };
+}
+
 @Controller('timetable')
 export class TimetableController {
   @Get()
@@ -117,6 +248,10 @@ export class TimetableController {
         year: r.curriculum.year.name,
         cancelled: cancelled.has(on),
         continues: valid(shift(on, 7)),
+        ...(actor.role === 'ADMIN' ? {
+          assignmentId: r.assignmentId,
+          lastDate: endOfSeries(r),
+        } : {}),
       });
       const on = shift(monday, (r.weekday + 6) % 7);
       // Jump directly to the next weekday, then skip only actual exceptions.
@@ -138,6 +273,28 @@ export class TimetableController {
         .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start)),
     };
   }
+  @Get('preview')
+  async preview(@Req() req: Request, @Query() query: unknown) {
+    const tenantId = admin(await auth(req));
+    const input = parse(schedulePreview, query);
+    const { conflicts, suggestions } = await db.$transaction((tx) =>
+      checkSchedule(tx, tenantId, input, true),
+    );
+    return { conflicts, suggestions };
+  }
+
+  @Get('notices')
+  async notices(@Req() req: Request) {
+    return timetableNotices(await auth(req));
+  }
+
+  @Post('notices/read')
+  async readNotices(@Req() req: Request, @Body() body: unknown) {
+    const { ids } = parse(z.strictObject({ ids: z.array(z.string().length(64)).min(1).max(500) }), body);
+    await readTimetableNotices(await auth(req), ids);
+    return { ok: true };
+  }
+
   @Post()
   async save(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req),
@@ -146,7 +303,7 @@ export class TimetableController {
     try {
       return await db.$transaction(async (tx) => {
         await lockCalendar(tx, tenantId);
-        const when = x.action === 'schedule' ? x.firstDate : x.date;
+        const when = 'firstDate' in x ? x.firstDate : x.date;
         if (when < todayIST()) throw new BadRequestException('Past dates cannot be changed.');
         if (
           (x.action === 'holiday' || x.action === 'cancel' || x.action === 'stop') &&
@@ -159,57 +316,37 @@ export class TimetableController {
             'Attendance already recorded. Keep this class and correct attendance in the register.',
           );
         let ref = when;
-        if (x.action === 'schedule') {
-          if (x.startTime >= x.endTime || x.firstDate > x.lastDate)
-            throw new BadRequestException('Check the date range and class times.');
-          const link = await tx.teachingAssignment.findFirst({
-            where: {
-              id: x.assignmentId,
-              tenantId,
-              member: {
-                OR: [{ role: 'FACULTY' }, { grants: { some: { role: 'FACULTY' } } }],
-                NOT: { student: { is: { deactivatedAt: { not: null } } } },
-              },
-            },
-            include: { curriculum: { include: { year: true } } },
-          });
-          if (!link) throw unavailable();
-          const { memberId, yearId, batchId, subjectId } = link;
-          const year = link.curriculum.year;
-          if (
-            when < year.startsOn.toISOString().slice(0, 10) ||
-            x.lastDate > year.endsOn.toISOString().slice(0, 10)
-          )
-            throw new BadRequestException('Choose dates within the assigned academic year.');
-          const dow = weekday(when);
-          const lastDate = shift(x.lastDate, -((weekday(x.lastDate) - dow + 7) % 7));
-          if (await tx.holiday.findUnique({ where: { tenantId_date: { tenantId, date: when } } }))
-            throw new ConflictException('The first class falls on a holiday. Select another date.');
-          const candidates = await tx.weeklyLesson.findMany({
-            where: {
-              tenantId,
-              weekday: dow,
-              firstDate: { lte: lastDate },
-              lastDate: { gte: when },
-              startTime: { lt: x.endTime },
-              endTime: { gt: x.startTime },
-              AND: [
-                { OR: [{ memberId }, { batchId }] },
-                { OR: [{ stoppedOn: null }, { stoppedOn: { gt: when } }] },
-              ],
-            },
-            select: { memberId: true, startTime: true, endTime: true, firstDate: true, stoppedOn: true },
-          });
-          const clash = candidates.find((c) => !c.stoppedOn || c.stoppedOn > c.firstDate);
+        if (x.action === 'schedule' || x.action === 'reschedule') {
+          const { link, dow, lastDate, conflicts, original } = await checkSchedule(tx, tenantId, x);
+          const clash = conflicts[0];
           if (clash)
             throw new ConflictException(
-              (clash.memberId === memberId ? 'Teacher' : 'Batch') +
-                ' already booked ' +
-                clash.startTime +
-                '–' +
-                clash.endTime +
-                ' IST. Choose another time.',
+              clash.reason +
+                ' already booked on ' +
+                clash.date +
+                ', ' +
+                clash.start +
+                '-' +
+                clash.end +
+                ' IST: ' +
+                clash.batch +
+                ' / ' +
+                clash.subject +
+                ' / ' +
+                clash.teacher +
+                '.',
             );
+          const { memberId, yearId, batchId, subjectId } = link;
+          if (x.action === 'reschedule' && original) {
+            if (
+              original.assignmentId === link.id && when === x.fromDate && lastDate === endOfSeries(original) &&
+              x.startTime === original.startTime && x.endTime === original.endTime
+            ) return { id: original.id, changed: false };
+            await tx.weeklyLesson.update({
+              where: { tenantId_id: { tenantId, id: original.id } },
+              data: { stoppedOn: x.fromDate },
+            });
+          }
           const row = await tx.weeklyLesson.create({
             data: {
               tenantId,
@@ -225,6 +362,22 @@ export class TimetableController {
               endTime: x.endTime,
             },
           });
+          if (original?.batchId === batchId) {
+            const dates = original.cancellations.filter((item) => item.date > when && item.date <= lastDate &&
+              (!original.stoppedOn || item.date < original.stoppedOn) && weekday(item.date) === dow);
+            if (dates.length) await tx.lessonCancellation.createMany({
+              data: dates.map(({ date }) => ({ tenantId, lessonId: row.id, date })),
+            });
+          }
+          await tx.timetableNotice.create({ data: {
+            tenantId, batchId, title: link.curriculum.subject.name,
+            kind: original ? 'updated' : 'scheduled', date: when, startTime: row.startTime, endTime: row.endTime,
+          } });
+          if (x.action === 'reschedule' && original && original.batchId !== batchId)
+            await tx.timetableNotice.create({ data: {
+              tenantId, batchId: original.batchId, title: original.curriculum.subject.name,
+              kind: 'removed', date: x.fromDate, startTime: original.startTime, endTime: original.endTime,
+            } });
           ref = row.id;
         } else if (x.action === 'holiday') {
           await tx.holiday.create({ data: { tenantId, date: when, name: x.name } });
@@ -249,7 +402,8 @@ export class TimetableController {
             throw unavailable();
           ref = row.id + ':' + when;
         }
-        await audit(tx, actor, tenantId, 'TIMETABLE_' + x.action.toUpperCase() + ':' + ref);
+        const auditRef = x.action === 'reschedule' ? x.lessonId + ':' + ref : ref;
+        await audit(tx, actor, tenantId, 'TIMETABLE_' + x.action.toUpperCase() + ':' + auditRef);
         return { id: ref };
       });
     } catch (e) {

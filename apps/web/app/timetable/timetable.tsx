@@ -1,18 +1,18 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { CalendarDays, ChevronRight, Plus, Sun } from 'lucide-react';
+import { CalendarDays, ChevronRight, Pencil, Plus, Sun } from 'lucide-react';
 import { api } from '../shared/request';
 import { Notice, Input } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
 import { control } from '../shared/field';
-import { type Week, type Edit, primary, secondary, today, dateLabel, dayName, shift } from './calendar';
+import { type Week, type Edit, type Lesson, primary, secondary, today, dateLabel, dayName, shift, isUpcoming } from './calendar';
 import { DateNavigation } from './date-navigation';
 import { PeriodDialog } from './period-dialog';
 
-type Props = { role: string; revision: unknown; faculty: () => void };
-export default function Timetable({ role, revision, faculty }: Props) {
-  const [day, setDay] = useState(today);
-  const [child, setChild] = useState('');
+type Props = { role: string; revision: unknown; faculty: () => void; initialDate?: string; initialChild?: string };
+export default function Timetable({ role, revision, faculty, initialDate, initialChild }: Props) {
+  const [day, setDay] = useState(initialDate ?? today);
+  const [child, setChild] = useState(initialChild ?? '');
   const [week, setWeek] = useState<Week>();
   const [query, setQuery] = useState('');
   const [edit, setEdit] = useState<Edit>();
@@ -52,6 +52,24 @@ export default function Timetable({ role, revision, faculty }: Props) {
   const holiday = week?.holidays.find((h) => h.date === day);
   const editable = admin && day >= today();
   const visible = matches.filter((l) => l.date === day);
+  function openClassEdit(lesson: Lesson) {
+    setEdit({ kind: 'reschedule', date: lesson.date, lesson });
+    window.scrollTo(0, 0);
+  }
+  if (edit && (edit.kind === 'schedule' || edit.kind === 'holiday' || edit.kind === 'reschedule'))
+    return (
+      <PeriodDialog
+        edit={edit}
+        close={() => setEdit(undefined)}
+        faculty={faculty}
+        saved={(date) => {
+          setEdit(undefined);
+          setDay(date);
+          setQuery('');
+          setRetry((v) => v + 1);
+        }}
+      />
+    );
   return (
     <section
       id="schedule-day"
@@ -113,8 +131,10 @@ export default function Timetable({ role, revision, faculty }: Props) {
           {week.children.length > 0 && (
             <div className="mt-4 max-w-sm">
               <SelectField
+                key={child}
                 name="child"
                 label="Student"
+                defaultValue={child || undefined}
                 onValueChange={setChild}
                 options={[...week.children]
                   .sort((a, b) => Number(b.id === child) - Number(a.id === child))
@@ -213,6 +233,11 @@ export default function Timetable({ role, revision, faculty }: Props) {
                 </span>
                 {editable && !holiday && (
                   <div className="flex w-full flex-wrap gap-2 lg:w-auto">
+                    {!l.cancelled && isUpcoming(l) && (
+                      <button className={secondary} onClick={() => openClassEdit(l)}>
+                        <Pencil size={15} aria-hidden="true" /> Edit class
+                      </button>
+                    )}
                     <button
                       className={secondary}
                       onClick={() =>
@@ -240,20 +265,20 @@ export default function Timetable({ role, revision, faculty }: Props) {
           </div>
           <section className="mt-5 border-t pt-4">
             <h2 className="font-display font-semibold">Upcoming classes</h2>
-            <p className="mb-3 text-xs text-slate-500">Next session for each class � IST</p>
+            <p className="mb-3 text-xs text-slate-500">Next session for each class · IST</p>
             {!upcoming.length && (
               <p className="py-3 text-sm text-slate-500">
                 {query ? 'No matching upcoming classes.' : 'No upcoming classes scheduled.'}
               </p>
             )}
             {(expanded ? upcoming : upcoming.slice(0, 5)).map((l) => (
+              <div key={l.id} className="flex min-w-0 flex-wrap items-center gap-2 border-t">
               <button
-                key={l.id}
                 onClick={() => {
                   setDay(l.date);
                   document.getElementById('schedule-day')?.scrollIntoView({ block: 'start' });
                 }}
-                className="flex w-full items-center gap-3 border-t py-3 text-left transition hover:bg-slate-50"
+                className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left transition hover:bg-slate-50"
               >
                 <span className="grid w-12 shrink-0 justify-items-center rounded-xl bg-[var(--brand)] py-2 text-xs font-semibold text-[var(--ink)]">
                   <span>{dateLabel(l.date).split(' ')[1]}</span>
@@ -261,13 +286,13 @@ export default function Timetable({ role, revision, faculty }: Props) {
                 </span>
                 <span className="grid min-w-0 flex-1 gap-1 break-words text-xs text-slate-600">
                   <strong className="text-sm text-slate-900">
-                    {l.subject} � {l.batch}
+                    {l.subject} · {l.batch}
                   </strong>
                   <span>
                     {dayName(l.date)}, {dateLabel(l.date)}
                   </span>
                   <span className="font-semibold">
-                    {l.start} � {l.end}
+                    {l.start} – {l.end}
                   </span>
                   {role !== 'FACULTY' && <span>{l.teacher}</span>}
                   {l.firstDate >= today() && l.firstDate !== l.date && (
@@ -276,6 +301,12 @@ export default function Timetable({ role, revision, faculty }: Props) {
                 </span>
                 <ChevronRight size={16} className="shrink-0 text-slate-400" />
               </button>
+              {admin && isUpcoming(l) && (
+                <button className={secondary + ' shrink-0'} onClick={() => openClassEdit(l)}>
+                  <Pencil size={15} aria-hidden="true" /> Edit class
+                </button>
+              )}
+              </div>
             ))}
             {upcoming.length > 5 && (
               <button className={secondary} onClick={() => setExpanded(!expanded)}>

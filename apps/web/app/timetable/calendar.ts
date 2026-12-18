@@ -9,6 +9,8 @@ export type Lesson = {
   year: string;
   cancelled: boolean;
   continues: boolean;
+  assignmentId?: string;
+  lastDate?: string;
 };
 export type Week = {
   monday: string;
@@ -20,7 +22,9 @@ export type Week = {
 };
 export type Edit =
   | { kind: 'schedule' | 'holiday' | 'reopen'; date: string }
-  | { kind: 'cancel' | 'restore' | 'stop'; date: string; lesson: Lesson };
+  | { kind: 'cancel' | 'restore' | 'stop' | 'reschedule'; date: string; lesson: Lesson };
+export const isUpcoming = (lesson: Lesson) =>
+  lesson.date + 'T' + lesson.start > new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16);
 export const primary =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 min-h-11 text-sm font-semibold text-[var(--ink)] transition hover:brightness-95 disabled:opacity-50';
 export const secondary =

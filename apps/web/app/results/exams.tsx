@@ -1,15 +1,21 @@
 ﻿import { useEffect, useState } from 'react';
-import { FilePlus2, Settings2, Send, Play, ArrowLeft } from 'lucide-react';
+import { FilePlus2, Settings2, Send, ArrowLeft, Download, ClipboardList } from 'lucide-react';
 import { CreditSummary } from './credits';
 import { toast } from 'sonner';
-import { LiveCamera } from './live-camera';
+import { emptyFilters, ListPages, PaperCatalog, when } from './paper-catalog';
+import { AssessmentRankings } from './assessment-reports';
+import { readTopicPractice } from './topic-practice';
+import { MistakeReview } from './mistake-review';
+import { PaperDetails } from './paper-details';
+import { SelectField } from '../shared/select-field';
 import { api } from '../shared/request';
 import { Panel } from '../shared/panel';
 import { Notice } from '../shared/feedback';
 import { Batch } from '../shared/types';
 import { primary, subtle } from '../students/admission-fields';
 import { AccessDialog, Organization, PaperBuilder, Question } from './paper-builder';
-import { Attempt, AttemptDialog } from './attempt-dialog';
+import { Attempt, AttemptPage } from './attempt-page';
+import { SubmissionReview, type Submission } from './submission-review';
 
 type Seat = {
   studentId: string;
@@ -18,7 +24,7 @@ type Seat = {
   submitted: string | null;
   score: number | null;
 };
-type Paper = {
+export type Paper = {
   id: string;
   batchId: string;
   title: string;
@@ -27,6 +33,9 @@ type Paper = {
   ends: string;
   minutes: number;
   released: boolean;
+  editUntil?: string;
+  keyRevision: number;
+  canCorrectKey?: boolean;
   maximum: number;
   seats: Seat[];
   questions?: Question[];
@@ -36,27 +45,25 @@ type View = {
   examsEnabled: boolean;
   testsEnabled: boolean;
   school: boolean;
+  batches?: Batch[];
   available?: number;
   gift?: number | null;
   balance?: number;
   papers: Paper[];
 };
-const when = (value: string) =>
-  new Date(value).toLocaleString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-
 export function Exams({
   role,
+  academy,
   batches,
   target,
   open,
+  backToProgress,
 }: {
   open: (part: string) => void;
+  backToProgress?: () => void;
   target?: string;
   role: string;
+  academy: string;
   batches: Batch[];
 }) {
   const owner = role === 'PLATFORM';
@@ -64,6 +71,13 @@ export function Exams({
   const [org, setOrg] = useState<Organization>();
   const [view, setView] = useState<View>();
   const build = role === 'FACULTY' && target === 'Create paper';
+  const [showMistakes, setShowMistakes] = useState(false);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [selectedId, setSelectedId] = useState<string>();
+  const [seriesKey, setSeriesKey] = useState<string>();
+  const [seriesPage, setSeriesPage] = useState(0);
+  const [editing, setEditing] = useState<Paper>();
+  const [review, setReview] = useState<Submission>();
   const [attempt, setAttempt] = useState<Attempt>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,6 +106,20 @@ export function Exams({
       clearInterval(timer);
     };
   }, [revision, owner]);
+  async function reviewSeat(paperId: string, studentId: string) {
+    setBusy(true);
+    try {
+      const result = await api<Submission>(
+        'papers/' + encodeURIComponent(paperId) + '/submissions/' + encodeURIComponent(studentId),
+      );
+      setReview(result);
+      window.scrollTo(0, 0);
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function handle(paper: Paper) {
     setBusy(true);
     try {
@@ -105,8 +133,10 @@ export function Exams({
           action: 'start',
         });
         if (data.done) refresh();
-        else
+        else {
           setAttempt({ ...data, id: paper.id, title: paper.title, studentId: paper.seats[0].studentId });
+          window.scrollTo(0, 0);
+        }
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -118,11 +148,12 @@ export function Exams({
   useEffect(() => {
     if (!ready || !target?.includes('@')) return;
     const id = target.split('@')[0];
-    const node = document.getElementById(id);
-    if (node) {
-      node.scrollIntoView({ block: 'center' });
-      node.focus({ preventScroll: true });
+    if (id.startsWith('paper-')) setSelectedId(id.slice('paper-'.length));
+    if (id.startsWith('series-')) {
+      const paper = view?.papers.find((item) => item.id === id.slice('series-'.length));
+      if (paper?.series) setSeriesKey(paper.batchId + '/' + paper.series);
     }
+    window.scrollTo(0, 0);
   }, [ready, target]);
   if (owner)
     return (
@@ -149,6 +180,7 @@ export function Exams({
       </Panel>
     );
   if (!view) return error ? <Notice>{error}</Notice> : <p role="status">Loading exams…</p>;
+  const activeBatches = view.batches ?? batches;
   const kinds = [...(view.testsEnabled ? ['Test'] : []), ...(view.examsEnabled ? ['Exam'] : [])];
   const group = view.school ? 'Class / section' : 'Batch';
   const series = new Map<string, Paper[]>();
@@ -160,206 +192,332 @@ export function Exams({
   const credits = view.available !== undefined && view.balance !== undefined && (
     <CreditSummary available={view.available} balance={view.balance} gift={view.gift ?? null} />
   );
-  if (build)
+  if (attempt)
+    return (
+      <AttemptPage
+        key={attempt.id}
+        attempt={attempt}
+        close={() => {
+          setAttempt(undefined);
+          refresh();
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  if (review)
+    return (
+      <SubmissionReview
+        result={review}
+        own={role === 'STUDENT'}
+        close={() => {
+          setReview(undefined);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  if (build || editing)
     return (
       <>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-2xl font-semibold">Create paper</h1>
-          <button className={subtle} onClick={() => open('All papers')}>
+          <h1 className="text-2xl font-semibold">{editing ? 'Edit paper' : 'Create paper'}</h1>
+          <button
+            className={subtle}
+            onClick={() => (editing ? setEditing(undefined) : open('All papers'))}
+          >
             <ArrowLeft size={16} className="mr-2 inline" />
             All papers
           </button>
         </div>
+        {editing && (
+          <p className="mb-4 rounded-xl border bg-white p-4 text-sm">
+            Editing closes 5 minutes before the paper starts. Current cutoff: {when(editing.editUntil!)}{' '}
+            IST.
+          </p>
+        )}
         {credits}
         {error && <Notice>{error}</Notice>}
         {!view.enabled ? (
           <Notice warning>Paper access is disabled. Contact your administrator.</Notice>
-        ) : !batches.length ? (
-          <Notice warning>No groups assigned. Ask your administrator to assign a group.</Notice>
+        ) : !activeBatches.length ? (
+          <Notice warning>
+            No batches are active for you today. Upcoming assignments become available on their academic
+            year start date.
+          </Notice>
         ) : (
           <PaperBuilder
-            key={kinds.join()}
+            key={editing?.id ?? kinds.join()}
+            editing={editing}
             kinds={kinds}
-            batches={batches}
+            batches={activeBatches}
             school={view.school}
-            close={() => open('All papers')}
+            close={() => {
+              if (editing) {
+                setEditing(undefined);
+                refresh();
+              } else open('All papers');
+            }}
             refresh={() => window.dispatchEvent(new Event('credits-changed'))}
           />
         )}
       </>
     );
+  if (role === 'ADMIN' && target === 'Rankings')
+    return <AssessmentRankings close={() => open('All papers')} />;
+  const now = Date.now();
+  const groupName = (id: string) => activeBatches.find((batch) => batch.id === id)?.name;
+  const topicPractice = role === 'STUDENT' ? readTopicPractice(target) : undefined;
+  if (role === 'STUDENT' && (showMistakes || topicPractice))
+    return (
+      <MistakeReview
+        topicPractice={topicPractice}
+        papers={view.papers.filter(
+          (paper) =>
+            (!topicPractice || topicPractice.paperIds.includes(paper.id)) &&
+            Date.parse(paper.ends) <= now &&
+            (!paper.series || paper.released) &&
+            paper.seats[0]?.submitted,
+        )}
+        close={() => {
+          if (topicPractice) {
+            if (backToProgress) backToProgress();
+            else open('All papers');
+          } else setShowMistakes(false);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  const selected = view.papers.find((paper) => paper.id === selectedId);
+  const seriesOptions = [...series]
+    .filter(([, papers]) => role === 'ADMIN' || papers.every((p) => p.released))
+    .map(([value, papers]) => ({
+      value,
+      label:
+        papers[0].series + (groupName(papers[0].batchId) ? ' ? ' + groupName(papers[0].batchId) : ''),
+    }));
+  function returnToCatalog() {
+    setSelectedId(undefined);
+    setSeriesKey(undefined);
+    if (target === 'Series results') open('All papers');
+    window.scrollTo(0, 0);
+  }
+  if (selected)
+    return (
+      <>
+        {error && <Notice>{error}</Notice>}
+        <PaperDetails
+          key={selected.id}
+          paper={selected}
+          role={role}
+          now={now}
+          group={groupName(selected.batchId)}
+          busy={busy}
+          back={returnToCatalog}
+          start={() => handle(selected)}
+          edit={() => {
+            setEditing(selected);
+            window.scrollTo(0, 0);
+          }}
+          refresh={refresh}
+          review={(studentId) => reviewSeat(selected.id, studentId)}
+        />
+      </>
+    );
+  const activeSeriesKey =
+    seriesKey ?? (target === 'Series results' ? seriesOptions[0]?.value : undefined);
+  if (!activeSeriesKey)
+    return (
+      <>
+        {error && <Notice>{error}</Notice>}
+        {selectedId && <Notice warning>This paper is unavailable.</Notice>}
+        {credits}
+        <Panel
+          title="Papers"
+          subtitle="Schedule in IST"
+          action={
+            <div className="flex flex-wrap gap-2">
+              {role === 'ADMIN' && (
+                <button type="button" className={subtle} onClick={() => open('Rankings')}>
+                  <ClipboardList size={16} className="mr-2 inline" />
+                  Rankings
+                </button>
+              )}
+              {role === 'STUDENT' && view.enabled && (
+                <button
+                  type="button"
+                  className={subtle}
+                  onClick={() => {
+                    setShowMistakes(true);
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  <ClipboardList size={16} className="mr-2 inline" />
+                  Mistake review
+                </button>
+              )}
+              {seriesOptions.length > 0 && (
+                <button
+                  type="button"
+                  className={subtle}
+                  onClick={() => {
+                    setSelectedId(undefined);
+                    setSeriesKey(seriesOptions[0].value);
+                    setSeriesPage(0);
+                    window.scrollTo(0, 0);
+                  }}
+                >
+                  <ClipboardList size={16} className="mr-2 inline" />
+                  {role === 'ADMIN' ? 'Exam series' : 'Series results'}
+                </button>
+              )}
+              {role === 'FACULTY' && view.enabled && (
+                <button className={primary} onClick={() => open('Create paper')}>
+                  <FilePlus2 size={17} />
+                  Create paper
+                </button>
+              )}
+            </div>
+          }
+        >
+          {!view.enabled && (
+            <Notice warning>Exam and Test access is disabled. Contact your administrator.</Notice>
+          )}
+          {role === 'FACULTY' && (
+            <p className="mb-3 text-xs text-slate-600">
+              {activeBatches.length} active {activeBatches.length === 1 ? 'batch' : 'batches'}. Future
+              assignments appear here when their academic year starts.
+            </p>
+          )}
+          <PaperCatalog
+            availableGroups={activeBatches}
+            papers={view.papers}
+            groupName={groupName}
+            groupLabel={group}
+            role={role}
+            now={now}
+            busy={busy}
+            filters={filters}
+            change={setFilters}
+            details={(paper) => {
+              setSelectedId(paper.id);
+              window.scrollTo(0, 0);
+            }}
+            start={handle}
+          />
+        </Panel>
+      </>
+    );
   return (
     <>
       {error && <Notice>{error}</Notice>}
-      {credits}
-      <Panel
-        title={kinds.join(' & ') || 'Papers'}
-        subtitle="Schedule in IST"
-        action={
-          role === 'FACULTY' &&
-          view.enabled && (
-            <button className={primary} onClick={() => open('Create paper')}>
-              <FilePlus2 size={17} />
-              Create paper
-            </button>
-          )
-        }
-      >
-        {!view.enabled && (
-          <Notice warning>Exam and Test access is disabled. Contact your administrator.</Notice>
-        )}
-        {!view.papers.length && <p className="text-sm text-slate-500">No papers scheduled yet.</p>}
-        {view.papers.map((p) => {
-          const seat = p.seats[0],
-            now = Date.now(),
-            ended = now >= Date.parse(p.ends),
-            started = now >= Date.parse(p.starts);
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <button type="button" className={subtle} onClick={returnToCatalog}>
+          <ArrowLeft size={16} className="mr-2 inline" />
+          All papers
+        </button>
+        <div className="w-full sm:w-80">
+          <SelectField
+            key={activeSeriesKey}
+            name="exam-series-filter"
+            label="Exam series"
+            options={seriesOptions}
+            defaultValue={activeSeriesKey}
+            onValueChange={(key) => {
+              setSeriesKey(key);
+              setSeriesPage(0);
+            }}
+          />
+        </div>
+      </div>
+      {!seriesOptions.some((option) => option.value === activeSeriesKey) && (
+        <Notice warning>This exam series is unavailable.</Notice>
+      )}
+      {[...series]
+        .filter(([key]) => key === activeSeriesKey)
+        .map(([key, items]) => {
+          const first = [...items].sort(
+            (a, b) => Date.parse(b.ends) - Date.parse(a.ends) || a.id.localeCompare(b.id),
+          )[0];
+          const released = items.every((p) => p.released);
+          if (!released && role !== 'ADMIN') return null;
+          const students = new Map(
+            items.flatMap((p) => p.seats.map((s) => [s.studentId, s.name] as const)),
+          );
+          const page = Math.min(seriesPage, Math.max(0, Math.ceil(students.size / 10) - 1));
           return (
-            <article
-              id={'paper-' + p.id}
-              tabIndex={-1}
-              key={p.id}
-              className="grid min-w-0 gap-3 border-t py-4 text-sm"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 break-words">
-                  <p className="text-xs font-semibold text-slate-500">
-                    {p.series ? 'Exam · ' + p.series : 'Test'} ·{' '}
-                    {ended ? 'Closed' : started ? 'Open' : 'Upcoming'}
-                  </p>
-                  <h3 className="text-base font-semibold">{p.title}</h3>
-                  <p>
-                    {when(p.starts)} – {when(p.ends)} · {p.minutes} min · {p.maximum} marks
-                  </p>
-                  {p.questions && (
-                    <p>
-                      {group} · {batches.find((b) => b.id === p.batchId)?.name} ·{' '}
-                      {p.seats.filter((s) => s.submitted).length}/{p.seats.length} submitted
-                    </p>
-                  )}
-                </div>
-                {role === 'STUDENT' &&
-                  seat &&
-                  !seat.submitted &&
-                  started &&
-                  !ended &&
-                  (view.enabled || seat.deadline) && (
-                    <button disabled={busy} className={primary} onClick={() => handle(p)}>
-                      <Play size={16} />
-                      {seat.deadline ? 'Resume' : 'Start'} paper
+            <div key={key} tabIndex={-1} id={'series-' + first.id}>
+              <Panel
+                title={first.series + ' · ' + items.length + ' papers'}
+                subtitle={activeBatches.find((b) => b.id === first.batchId)?.name}
+                action={
+                  !first.released && (
+                    <button disabled={busy} className={primary} onClick={() => handle(first)}>
+                      <Send size={16} />
+                      Release all papers
                     </button>
-                  )}
-              </div>
-              {p.questions && (
-                <details>
-                  <summary className="cursor-pointer">Paper and answer key</summary>
-                  {p.questions.map((q, i) => (
-                    <p key={i} className="break-words py-2">
-                      {i + 1}. {q.prompt} · {q.options.join(' / ')} · Answer {q.key?.join(', ')}
-                    </p>
-                  ))}
-                </details>
-              )}
-              <details open={!p.questions}>
-                <summary className="cursor-pointer">Performance</summary>
-                {p.seats.map((s) => (
-                  <div key={s.studentId} className="flex flex-wrap justify-between gap-2 border-b py-2">
-                    <div>
-                      <span>{s.name}</span>
-                      {role === 'FACULTY' &&
-                        s.deadline &&
-                        !s.submitted &&
-                        Date.parse(s.deadline) > now && (
-                          <LiveCamera
-                            viewer
-                            paperId={p.id}
-                            studentId={s.studentId}
-                            deadline={s.deadline}
-                          />
-                        )}
+                  )
+                }
+              >
+                {[...students].slice(page * 10, (page + 1) * 10).map(([id, name]) => {
+                  const marks = items.filter((p) => p.seats.some((s) => s.studentId === id));
+                  let total = 0,
+                    maximum = 0;
+                  const lines = marks.map((p) => {
+                    const score = p.seats.find((s) => s.studentId === id)?.score;
+                    total += score ?? 0;
+                    maximum += p.maximum;
+                    return (
+                      <p key={p.id}>
+                        {p.title} · {score ?? (released ? 'Absent' : 'Pending')} / {p.maximum}
+                      </p>
+                    );
+                  });
+                  return (
+                    <div key={id} className="break-words border-t py-3 text-sm">
+                      <b>{name}</b>
+                      {lines}
+                      <strong>
+                        Total {total}/{maximum} · {((100 * total) / maximum).toFixed(2)}%
+                      </strong>
+                      {released && ['ADMIN', 'STUDENT', 'PARENT'].includes(role) && (
+                        <button
+                          type="button"
+                          className={subtle + ' mt-2 inline-flex items-center gap-2'}
+                          onClick={async (event) => {
+                            const button = event.currentTarget;
+                            button.disabled = true;
+                            try {
+                              const { downloadMarksheet } = await import('./marksheet');
+                              await downloadMarksheet({
+                                academy,
+                                series: first.series,
+                                student: name,
+                                batch: activeBatches.find((batch) => batch.id === first.batchId)?.name,
+                                marks: marks.map((p) => ({
+                                  title: p.title,
+                                  maximum: p.maximum,
+                                  score: p.seats.find((s) => s.studentId === id)?.score ?? null,
+                                })),
+                                total,
+                                maximum,
+                              });
+                            } catch {
+                              toast.error('Unable to download the marksheet. Try again.');
+                            } finally {
+                              button.disabled = false;
+                            }
+                          }}
+                        >
+                          <Download size={16} /> Download marksheet
+                        </button>
+                      )}
                     </div>
-                    <strong>
-                      {s.score !== null
-                        ? s.score +
-                          '/' +
-                          p.maximum +
-                          ' · ' +
-                          ((100 * s.score) / p.maximum).toFixed(1) +
-                          '%'
-                        : s.submitted
-                          ? 'Submitted · awaiting release'
-                          : s.deadline
-                            ? 'In progress'
-                            : ended
-                              ? 'Absent'
-                              : 'Scheduled'}
-                    </strong>
-                  </div>
-                ))}
-              </details>
-            </article>
+                  );
+                })}
+                <ListPages page={page} count={students.size} size={10} change={setSeriesPage} />
+              </Panel>
+            </div>
           );
         })}
-      </Panel>
-      {[...series].map(([key, items]) => {
-        const first = [...items].sort(
-          (a, b) => Date.parse(b.ends) - Date.parse(a.ends) || a.id.localeCompare(b.id),
-        )[0];
-        if (!first.released && role !== 'ADMIN') return null;
-        const students = new Map(
-          items.flatMap((p) => p.seats.map((s) => [s.studentId, s.name] as const)),
-        );
-        return (
-          <div key={key} tabIndex={-1} id={'series-' + first.id}>
-            <Panel
-              title={first.series + ' · ' + items.length + ' papers'}
-              subtitle={batches.find((b) => b.id === first.batchId)?.name}
-              action={
-                !first.released && (
-                  <button disabled={busy} className={primary} onClick={() => handle(first)}>
-                    <Send size={16} />
-                    Release all papers
-                  </button>
-                )
-              }
-            >
-              {[...students].map(([id, name]) => {
-                const marks = items.filter((p) => p.seats.some((s) => s.studentId === id));
-                let total = 0,
-                  maximum = 0;
-                const lines = marks.map((p) => {
-                  const score = p.seats.find((s) => s.studentId === id)?.score;
-                  total += score ?? 0;
-                  maximum += p.maximum;
-                  return (
-                    <p key={p.id}>
-                      {p.title} · {score ?? '—'} / {p.maximum}
-                    </p>
-                  );
-                });
-                return (
-                  <div key={id} className="break-words border-t py-3 text-sm">
-                    <b>{name}</b>
-                    {lines}
-                    <strong>
-                      Total {total}/{maximum} · {((100 * total) / maximum).toFixed(2)}%
-                    </strong>
-                  </div>
-                );
-              })}
-            </Panel>
-          </div>
-        );
-      })}
-      {attempt && (
-        <AttemptDialog
-          attempt={attempt}
-          close={() => {
-            setAttempt(undefined);
-            refresh();
-          }}
-        />
-      )}
     </>
   );
 }

@@ -35,10 +35,12 @@ export function WorkspaceFrame({
   children: ReactNode;
 }) {
   const [compact, setCompact] = useState(false);
+  const [scheduleUnread, setScheduleUnread] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [groups, setGroups] = useState<Record<string, boolean>>({
     Students: true,
     Settings: true,
+    Batches: true,
     Exams: true,
   });
   const [loading, setLoading] = useState(false);
@@ -73,7 +75,8 @@ export function WorkspaceFrame({
     const Icon = icons[t];
     const active = t === tab;
     const nested =
-      (admin && (t === 'Students' || t === 'Settings')) || (role === 'FACULTY' && t === 'Exams');
+      (admin && (t === 'Students' || t === 'Settings' || t === 'Batches')) ||
+      (role === 'FACULTY' && t === 'Exams');
     const title =
       t === 'Students' && role === 'STUDENT'
         ? 'My profile'
@@ -93,7 +96,7 @@ export function WorkspaceFrame({
           }
         >
           <button
-            aria-label={title}
+            aria-label={title + (t === 'Exams' && scheduleUnread ? ', new schedule' : '')}
             aria-current={active ? 'page' : undefined}
             title={title}
             onClick={() => go(t)}
@@ -102,9 +105,23 @@ export function WorkspaceFrame({
               (small ? 'justify-center' : '')
             }
           >
-            <Icon size={18} strokeWidth={1.7} />
+            <span className="relative shrink-0">
+              <Icon size={18} strokeWidth={1.7} />
+              {t === 'Exams' && scheduleUnread && small && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-1 -top-1 size-2 rounded-full bg-amber-500 ring-2 ring-white"
+                />
+              )}
+            </span>
             {!small && title}
-            {active && !small && !nested && (
+            {t === 'Exams' && scheduleUnread && !small && (
+              <span
+                aria-hidden="true"
+                className="ml-auto size-2.5 shrink-0 rounded-full bg-amber-500 ring-2 ring-amber-100"
+              />
+            )}
+            {active && !small && !nested && !(t === 'Exams' && scheduleUnread) && (
               <i className="ml-auto size-1.5 rounded-full bg-[var(--brand2)] ring-1 ring-current" />
             )}
           </button>
@@ -132,7 +149,23 @@ export function WorkspaceFrame({
           >
             <div className="overflow-hidden">
               <div className="my-1 ml-5 grid border-l border-stone-200 pl-3 text-[13px] text-zinc-600 [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:transition-colors [&_button:hover]:bg-[color-mix(in_srgb,var(--brand2)_12%,white)] [&_button[aria-current]]:!bg-[var(--brand2)] [&_button[aria-current]]:text-[var(--ink2)] [&_button[aria-current]]:font-semibold">
-                {t === 'Exams' ? (
+                {t === 'Batches' ? (
+                  <>
+                    <button
+                      aria-current={active && activeSection !== 'New batch' ? 'page' : undefined}
+                      onClick={() => go('Batches', 'All batches')}
+                    >
+                      All batches
+                    </button>
+                    <button
+                      aria-current={active && activeSection === 'New batch' ? 'page' : undefined}
+                      onClick={() => go('Batches', 'New batch')}
+                    >
+                      <Plus size={14} className="mr-1 inline" />
+                      New batch
+                    </button>
+                  </>
+                ) : t === 'Exams' ? (
                   <>
                     <button
                       aria-current={active && activeSection !== 'Create paper' ? 'page' : undefined}
@@ -316,7 +349,12 @@ export function WorkspaceFrame({
           {(role === 'STUDENT' || role === 'PARENT') && (
             <ExamBell
               key={role + brand.id + publicId}
-              go={(target) => navigate('Exams', target + '@' + Date.now())}
+              scheduleSeen={tab === 'Exams'}
+              onScheduleUnread={setScheduleUnread}
+              openTimetable={(date, child) => navigate('Timetable', `notice:${date}:${child ?? ''}:${Date.now()}`)}
+              go={(target, testResult) =>
+                navigate(testResult ? 'Results' : 'Exams', target + '@' + Date.now())
+              }
             />
           )}
           <button

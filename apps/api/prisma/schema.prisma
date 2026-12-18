@@ -63,6 +63,7 @@ model User {
   memberships Membership[]
 }
 model Membership {
+  savedQuestions SavedQuestion[]
   lessons WeeklyLesson[]
   teaching TeachingAssignment[]
   id String @id @default(cuid())
@@ -392,6 +393,19 @@ model LessonCancellation {
   @@id([tenantId,lessonId,date])
 }
 
+model TimetableNotice {
+  id String @id @default(uuid())
+  tenantId String
+  batchId String
+  title String @db.VarChar(120)
+  kind String @db.VarChar(10)
+  date String @db.Char(10)
+  startTime String @db.Char(5)
+  endTime String @db.Char(5)
+  createdAt DateTime @default(now())
+  @@index([tenantId,batchId,createdAt], map: "timetable_notice_feed")
+}
+
 model Holiday {
   tenantId String
   date String @db.Char(10)
@@ -494,6 +508,16 @@ model TuitionRefund {
   @@index([tenantId,paymentId])
 }
 
+model SavedQuestion {
+  id String @id @default(cuid())
+  memberId String
+  member Membership @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  prompt String @db.Text
+  question Json
+  createdAt DateTime @default(now())
+  @@index([memberId, createdAt])
+}
+
 model Paper {
  id String @id @default(uuid())
  tenantId String
@@ -507,8 +531,26 @@ model Paper {
  questions Json
  released Boolean @default(false)
  seats PaperSeat[]
+ keyRevision Int @default(0)
+ keyCorrections PaperKeyCorrection[]
  @@unique([tenantId,batchId,series,title])
 }
+model PaperKeyCorrection {
+  id String @id @default(cuid())
+  paperId String
+  paper Paper @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  revision Int
+  questionIndex Int
+  previousKey Json
+  newKey Json
+  reason String @db.VarChar(500)
+  actorId String
+  actorName String
+  changedCount Int
+  createdAt DateTime @default(now())
+  @@unique([paperId, revision])
+}
+
 model PaperSeat {
  paperId String
  studentId String

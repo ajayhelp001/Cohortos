@@ -1,4 +1,5 @@
-﻿import { QuestionEditor, readQuestion } from './question-editor';
+﻿import { QuestionBank } from './question-bank';
+import { QuestionEditor, readQuestion } from './question-editor';
 import { useState, useRef } from 'react';
 import { toast } from 'sonner';
 import { Checkbox } from '../shared/checkbox';
@@ -14,6 +15,8 @@ import type { Batch } from '../shared/types';
 
 export type Question = {
   prompt: string;
+  subject?: string;
+  topic?: string;
   type: string;
   options: string[];
   marks: number;
@@ -89,16 +92,31 @@ export function AccessDialog({ org, close, refresh }: Actions & { org: Organizat
   );
 }
 
+type EditablePaper = {
+  id: string;
+  batchId: string;
+  title: string;
+  series: string;
+  starts: string;
+  ends: string;
+  minutes: number;
+  questions?: Question[];
+};
+const ist = (iso: string) => new Date(Date.parse(iso) + 330 * 60000).toISOString();
+
 export function PaperBuilder({
+  editing,
   batches,
   school,
   kinds,
   close,
   refresh,
-}: Actions & { batches: Batch[]; kinds: string[]; school: boolean }) {
-  const [kind, setKind] = useState(kinds[0]);
-  const [ids, setIds] = useState([0]);
-  const nextId = useRef(1);
+}: Actions & { batches: Batch[]; kinds: string[]; school: boolean; editing?: EditablePaper }) {
+  const [kind, setKind] = useState(editing ? (editing.series ? 'Exam' : 'Test') : kinds[0]);
+  const [ids, setIds] = useState<{ id: number; initial?: Question }[]>(
+    () => editing?.questions?.map((initial, id) => ({ id, initial })) ?? [{ id: 0 }],
+  );
+  const nextId = useRef(ids.length);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -109,21 +127,30 @@ export function PaperBuilder({
         if (busy) return;
         const value = (name: string) => String(form.get(name) ?? '').trim();
         const time = (name: string) =>
-          new Date(value('day') + 'T' + value(name) + ':00+05:30').toISOString();
+          new Date(
+            (name === 'end' ? value('endDay') || value('day') : value('day')) +
+              'T' +
+              value(name) +
+              ':00+05:30',
+          ).toISOString();
         setBusy(true);
         setError('');
         try {
-          const questions = ids.map((id) => readQuestion(form, id));
-          const result = await api<{ count: number }>('papers/schedule', 'POST', {
-            title: value('title'),
-            series: kind === 'Exam' ? value('series') : '',
-            batchId: value('batch'),
-            starts: time('start'),
-            ends: time('end'),
-            minutes: Number(value('minutes')),
-            questions,
-          });
-          toast.success('Scheduled for ' + result.count + ' students');
+          const questions = ids.map(({ id }) => readQuestion(form, id));
+          const result = await api<{ count: number }>(
+            editing ? 'papers/' + editing.id : 'papers/schedule',
+            editing ? 'PATCH' : 'POST',
+            {
+              title: value('title'),
+              series: editing ? editing.series : kind === 'Exam' ? value('series') : '',
+              batchId: editing?.batchId ?? value('batch'),
+              starts: time('start'),
+              ends: time('end'),
+              minutes: Number(value('minutes')),
+              questions,
+            },
+          );
+          toast.success(editing ? 'Paper updated' : 'Scheduled for ' + result.count + ' students');
           close();
           refresh();
         } catch (e) {
@@ -136,29 +163,71 @@ export function PaperBuilder({
       <fieldset disabled={busy} className="min-w-0">
         <Panel title="Paper details" subtitle="Choose your group and set the exam window in IST.">
           <div className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <SelectField
-              label="Paper type"
-              name="kind"
-              options={choices(kinds)}
-              onValueChange={setKind}
-            />
-            {kind === 'Exam' && (
-              <Field name="series" label="Exam series" placeholder="Use the same name across subjects" />
+            {editing ? (
+              <div className="col-span-full rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+                {kind}
+                {editing.series && ' / ' + editing.series} ?{' '}
+                {batches.find((batch) => batch.id === editing.batchId)?.name ?? 'Assigned group'}
+                <p className="mt-1">Paper type, series and group are fixed after scheduling.</p>
+              </div>
+            ) : (
+              <>
+                <SelectField
+                  label="Paper type"
+                  name="kind"
+                  options={choices(kinds)}
+                  onValueChange={setKind}
+                />
+                {kind === 'Exam' && (
+                  <Field
+                    name="series"
+                    label="Exam series"
+                    placeholder="Use the same name across subjects"
+                  />
+                )}
+                <SelectField
+                  required
+                  label={school ? 'Class / section' : 'Batch'}
+                  name="batch"
+                  placeholder="Choose group"
+                  options={batches.map((b) => ({ value: b.id, label: b.name + ' · ' + b.program }))}
+                />
+              </>
             )}
-            <Field name="title" label="Paper title" />
-            <SelectField
-              required
-              label={school ? 'Class / section' : 'Batch'}
-              name="batch"
-              placeholder="Choose group"
-              options={batches.map((b) => ({ value: b.id, label: b.name + ' · ' + b.program }))}
+            <Field name="title" label="Paper title" defaultValue={editing?.title} />
+            <Field
+              name="day"
+              type="date"
+              label="Opening date (IST)"
+              defaultValue={editing && ist(editing.starts).slice(0, 10)}
             />
-            <Field name="day" type="date" label="Date (IST)" />
             <div className="grid grid-cols-2 gap-2">
-              <Field name="start" type="time" label="Opens" />
-              <Field name="end" type="time" label="Closes" />
+              <Field
+                name="start"
+                type="time"
+                label="Opens"
+                defaultValue={editing && ist(editing.starts).slice(11, 16)}
+              />
+              <Field
+                name="end"
+                type="time"
+                label="Closes"
+                defaultValue={editing && ist(editing.ends).slice(11, 16)}
+              />
             </div>
-            <Field name="minutes" type="number" label="Duration in minutes" defaultValue="60" />
+            <Field
+              name="endDay"
+              type="date"
+              label="Closing date (optional, IST)"
+              required={false}
+              defaultValue={editing && ist(editing.ends).slice(0, 10)}
+            />
+            <Field
+              name="minutes"
+              type="number"
+              label="Duration in minutes"
+              defaultValue={String(editing?.minutes ?? 60)}
+            />
           </div>
         </Panel>
         <Panel
@@ -166,13 +235,21 @@ export function PaperBuilder({
           subtitle="Include the correct answer and marking rules for each question."
         >
           <div className="grid gap-4">
-            {ids.map((id, i) => (
+            <QuestionBank
+              add={(initial) => {
+                const id = nextId.current++;
+                setIds((current) => (current.length >= 150 ? current : [...current, { id, initial }]));
+              }}
+              full={ids.length >= 150}
+            />
+            {ids.map(({ id, initial }, i) => (
               <QuestionEditor
                 key={id}
                 id={id}
+                initial={initial}
                 position={i + 1}
                 remove={() => {
-                  setIds(ids.filter((item) => item !== id));
+                  setIds(ids.filter((item) => item.id !== id));
                   setError('');
                   toast.success('Question deleted');
                 }}
@@ -186,7 +263,7 @@ export function PaperBuilder({
                 type="button"
                 className={subtle}
                 disabled={ids.length >= 150}
-                onClick={() => setIds([...ids, nextId.current++])}
+                onClick={() => setIds([...ids, { id: nextId.current++ }])}
               >
                 <Plus size={16} className="mr-1 inline" />
                 Add question
@@ -203,7 +280,7 @@ export function PaperBuilder({
         </button>
         <button className={primary} disabled={busy || !ids.length}>
           <CalendarPlus size={16} />
-          {busy ? 'Scheduling...' : 'Schedule paper'}
+          {busy ? 'Saving...' : editing ? 'Save changes' : 'Schedule paper'}
         </button>
       </div>
     </ValidatedForm>

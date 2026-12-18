@@ -7,12 +7,14 @@ import { date } from '../shared/date';
 import { Panel, Table } from '../shared/panel';
 export function RecordsPanel({
   data,
+  title,
   refresh,
   tab,
   query,
   setQuery,
 }: {
   data: Data;
+  title?: string;
   refresh: () => Promise<void>;
   tab: Tab;
   query: string;
@@ -41,7 +43,7 @@ export function RecordsPanel({
     ]);
   return (
     <Panel
-      title={tab}
+      title={title ?? tab}
       subtitle="Filter the records available to your account."
       action={
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-slate-500 focus-within:ring-2 focus-within:ring-[var(--brand)] [&_input]:w-32 [&_input]:bg-transparent [&_input]:text-sm [&_input]:outline-none">

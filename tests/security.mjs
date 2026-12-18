@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { examLoad } from './exam-load.mjs';
 import { run } from '../scripts/backup.mjs';
 
 // Called only by the disposable MariaDB harness. Never use the developer's API.
@@ -144,6 +145,17 @@ export async function testApi(database,port,dir){
     assert.equal((await call('academics',200,other)).data.assignments.length,0);
     console.log('Year, program, subject and batch assignment isolation passed');
     student.batchId=created.id;
+    const changeBatch=(cookie,id,method,body)=>fetch(origin+'/batches/'+id,{
+      method,headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:body&&JSON.stringify(body),
+    });
+    const renamed={name:'Renamed fixture batch',program:batch.program};
+    assert.equal((await changeBatch(other,created.id,'PATCH',{...renamed,previous:batch})).status,404);
+    assert.equal((await changeBatch(admin,created.id,'PATCH',{...renamed,previous:batch})).status,200);
+    assert.equal((await changeBatch(admin,created.id,'PATCH',{...renamed,previous:batch})).status,409);
+    assert.equal((await changeBatch(admin,created.id,'PATCH',{...batch,previous:renamed})).status,200);
+    assert.equal((await changeBatch(admin,created.id,'DELETE')).status,409);
+    assert(!(await call('batches/manage',200,other)).data.some(row=>row.id===created.id));
+    assert((await call('batches/manage',200,admin)).data.some(row=>row.id===created.id&&row.linked));
     await call('students',400,admin,{...student,enrollment:'MANUAL'});
     const result=(await call('students',201,admin,student)).data;
     assert.equal(result.enrollment,'DEMO-EID-0002');
@@ -181,7 +193,15 @@ export async function testApi(database,port,dir){
     await call('academics',201,admin,{...assignment,yearId:outside.id});
     await call(teachingPath,201,admin,{...teach,yearId:outside.id});
     assert.deepEqual(await roster(),[]);
+    const upcomingYear=(await call('academics',201,admin,{...year,name:'Future assignment fixture',startsOn:'2190-01-01',endsOn:'2190-12-31'})).data;
+    await call('academics',201,admin,{...assignment,yearId:upcomingYear.id});
+    await call(teachingPath,201,admin,{...teach,yearId:upcomingYear.id});
+    assert(!(await call('papers',200,teacherSession)).data.batches.some(batch=>batch.id===created.id));
     const link=(await call(teachingPath,201,admin,teach)).data;
+    const assignedWithoutPapers=(await call('papers',200,teacherSession)).data;
+    assert(assignedWithoutPapers.batches.some(batch=>batch.id===created.id));
+    assert.deepEqual(assignedWithoutPapers.papers,[]);
+
     await call(teachingPath,409,admin,teach);
     assert.deepEqual(await roster(),[result.id]);
     assert.equal((await call('workspace',200,teacherSession)).data.batches[0].id,created.id);
@@ -204,10 +224,41 @@ export async function testApi(database,port,dir){
     const parallelBatch=academics.batches.find(b=>b.id!==created.id);
     await call('academics',201,admin,{...assignment,batchId:parallelBatch.id});
     const parallelLink=(await call(teachingPath,201,admin,{...teach,batchId:parallelBatch.id})).data;
+    const preview=(cookie,expected,changes={})=>{
+      const { action, ...fields } = {...lesson,...changes};
+      return call('timetable/preview?'+new URLSearchParams(fields),expected,cookie);
+    };
+    await preview(teacherSession,403);
+    await preview(other,404);
+    const available=(await preview(admin,200,{lastDate:firstDate,startTime:'10:00',endTime:'10:30'})).data;
+    assert.deepEqual(available.conflicts,[]);
+    assert.deepEqual(available.suggestions,[]);
+    const blockedPreview=(await preview(admin,200,{assignmentId:parallelLink.id,firstDate:following})).data;
+    assert.deepEqual(blockedPreview.suggestions,[
+      {startTime:'08:00',endTime:'09:00'},
+      {startTime:'10:00',endTime:'11:00'},
+    ]);
+    const blocked=blockedPreview.conflicts[0];
+    assert.equal(blocked.reason,'Teacher');
+    assert.equal(blocked.date,following);
+    assert.equal(blocked.batch,created.name);
+    assert.equal(blocked.teacher,teacherInput.name);
+    assert.equal(blocked.subject,subject.name);
+    assert.equal(blocked.start,'09:00');
+    assert.equal(blocked.end,'10:00');
+    const combinedConflict=(await preview(admin,200)).data.conflicts[0];
+    assert.equal(combinedConflict.reason,'Teacher and batch');
     const teacherClash=await call('timetable',409,admin,{...lesson,assignmentId:parallelLink.id});
     assert.match(teacherClash.data.message,/Teacher/);
     await call(teachingPath,201,admin,{action:'remove',assignmentId:parallelLink.id,confirmed:true});
     await call('timetable',201,admin,{...lesson,lastDate:firstDate,startTime:'10:00',endTime:'10:30'});
+    const seriesPreview=(await preview(admin,200)).data;
+    assert.deepEqual(seriesPreview.suggestions,[
+      {startTime:'08:00',endTime:'09:00'},
+      {startTime:'10:30',endTime:'11:30'},
+    ]);
+    for (const slot of seriesPreview.suggestions)
+      assert.deepEqual((await preview(admin,200,slot)).data.conflicts,[]);
     assert.equal((await week(teacherSession)).lessons.length,2);
     assert.equal((await week(other)).lessons.length,0);
     const occurrence={action:'cancel',date:following,lessonId:scheduled.id,confirmed:true};
@@ -222,9 +273,21 @@ export async function testApi(database,port,dir){
     await call('timetable',201,admin,{action:'reopen',date:following,confirmed:true});
     await call('timetable',201,admin,{...occurrence,action:'stop'});
     assert.equal((await week(teacherSession,following)).lessons.length,0);
+    assert.deepEqual((await preview(admin,200,{firstDate:following})).data.conflicts,[]);
+
     // Backdate just this disposable fixture to exercise the class-start roster boundary.
     const {PrismaClient}=await import('@prisma/client');
     const isolated=new PrismaClient({datasourceUrl:database});
+    await call('batches/manage',403,teacherSession);
+    assert.equal((await changeBatch(teacherSession,created.id,'DELETE')).status,403);
+    const emptyBatch=await isolated.batch.create({data:{tenantId:created.tenantId,name:'Empty batch for deletion',program:batch.program}});
+    const standalonePaper=await isolated.paper.create({data:{tenantId:created.tenantId,batchId:emptyBatch.id,author:'fixture',
+       title:'Existing paper',series:'',starts:new Date(),ends:new Date(Date.now()+1000),minutes:1,questions:[]}});
+    assert.equal((await changeBatch(admin,emptyBatch.id,'DELETE')).status,409);
+    await isolated.paper.delete({where:{id:standalonePaper.id}});
+    assert.equal((await changeBatch(admin,emptyBatch.id,'DELETE')).status,200);
+    assert.equal((await changeBatch(admin,emptyBatch.id,'DELETE')).status,404);
+
     const dayIST=new Date(Date.now()+330*60000).toISOString().slice(0,10);
     const daily=async cookie=>(await call('class-attendance?date='+dayIST,200,cookie)).data.classes;
     const period=(await call('timetable',201,admin,{...lesson,firstDate:dayIST,lastDate:dayIST,startTime:'00:00',endTime:'00:30'})).data;
@@ -253,22 +316,40 @@ export async function testApi(database,port,dir){
     await call('class-attendance',201,admin,{...fix,reason:'Checked register'});
     assert.equal((await readPeriod(admin)).rows[0].history.length,2);
     await call('timetable',409,admin,{action:'holiday',date:dayIST,name:'Closed'});
+    await call('timetable',409,admin,{...lesson,action:'reschedule',lessonId:period.id,fromDate:dayIST});
     const demoOrg=(await call('workspace',200,owner.cookie)).data.tenants.find(t=>t.slug==='demo');
-    const enable={id:demoOrg.id,school:false,examsEnabled:true,testsEnabled:true,gift:2};
+    const enable={id:demoOrg.id,school:false,examsEnabled:true,testsEnabled:true,gift:3};
     await call('papers/settings',403,admin,enable);
     await call('papers/settings',201,owner.cookie,enable);
     await call('papers/settings',409,owner.cookie,enable);
     const paperInput={title:'Physics',batchId:created.id,series:'',starts:new Date(Date.now()-60000).toISOString(),ends:new Date(Date.now()+600000).toISOString(),minutes:10,
-      questions:[{type:'Single',prompt:'One plus one',options:['1','2'],key:['2'],marks:4,penalty:1}]};
+      questions:[{type:'Single',prompt:'One plus one',subject:'Mathematics',topic:'Arithmetic',options:['1','2'],key:['2'],marks:4,penalty:1}]};
+    await call('papers/bank',403,admin);
+    await call('papers/bank',400,teacherSession,{...paperInput.questions[0],key:['invalid']});
+    const savedQuestion=(await call('papers/bank',201,teacherSession,paperInput.questions[0])).data;
+    assert.deepEqual((await call('papers/bank?search=plus',200,teacherSession)).data,[{id:savedQuestion.id,question:paperInput.questions[0]}]);
+    assert.deepEqual((await call('papers/bank?search=unmatched',200,teacherSession)).data,[]);
     await call('papers/schedule',403,admin,paperInput);
     const testPaper=(await call('papers/schedule',201,teacherSession,paperInput)).data;
+    const futurePaper={...paperInput,title:'Physics revised',starts:new Date(Date.now()+10*60000).toISOString(),ends:new Date(Date.now()+30*60000).toISOString()};
+    const revise=(cookie,body)=>fetch(origin+'/papers/'+testPaper.id,{method:'PATCH',body:JSON.stringify(body),headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'}});
+    assert.equal((await revise(admin,futurePaper)).status,403);
+    assert.equal((await revise(teacherSession,futurePaper)).status,409);
+    await isolated.paper.update({where:{id:testPaper.id},data:{starts:new Date(futurePaper.starts),ends:new Date(futurePaper.ends)}});
+    assert.equal((await revise(teacherSession,{...futurePaper,batchId:'different-group'})).status,409);
+    assert.equal((await revise(teacherSession,{...futurePaper,starts:new Date(Date.now()+4*60000).toISOString()})).status,409);
+    assert.equal((await revise(teacherSession,futurePaper)).status,200);
+    assert.equal((await isolated.paper.findUniqueOrThrow({where:{id:testPaper.id}})).title,futurePaper.title);
+    assert.equal(await isolated.paperSeat.count({where:{paperId:testPaper.id}}),1);
+    await isolated.paper.update({where:{id:testPaper.id},data:{starts:new Date(paperInput.starts),ends:new Date(paperInput.ends)}});
     const examPaper=(await call('papers/schedule',201,teacherSession,{...paperInput,series:'Term'})).data;
-    await call('papers/schedule',409,teacherSession,{...paperInput,title:'Third'});
+    const secondPaper=(await call('papers/schedule',201,teacherSession,{...paperInput,title:'Chemistry',series:'Term'})).data;
+    await call('papers/schedule',409,teacherSession,{...paperInput,title:'Fourth'});
     assert.equal((await call('papers',200,other)).data.papers.length,0);
     for(const [examsEnabled,testsEnabled] of [[true,false],[false,true],[false,false],[true,true]]){
       await call('papers/settings',201,owner.cookie,{id:demoOrg.id,school:false,examsEnabled,testsEnabled});
       const visible=(await call('papers',200,admin)).data.papers;
-      assert.equal(visible.length,Number(examsEnabled)+Number(testsEnabled));
+      assert.equal(visible.length,2*Number(examsEnabled)+Number(testsEnabled));
       assert.equal(visible.some(p=>p.id===testPaper.id),testsEnabled);
       assert.equal(visible.some(p=>p.id===examPaper.id),examsEnabled);
       if(!testsEnabled)await call('papers/schedule',403,teacherSession,paperInput);
@@ -278,10 +359,16 @@ export async function testApi(database,port,dir){
     await call(teachingPath,400,admin,{...revoke,confirmed:false});
     await call(teachingPath,201,admin,revoke);
     assert.deepEqual(await roster(),[]);
+    assert(!(await call('papers',200,teacherSession)).data.batches.some(batch=>batch.id===created.id));
     await call('students/'+result.id,404,teacherSession);
     assert.equal((await call('workspace',200,teacherSession)).data.counts.students,0);
     const replacement=(await call('faculty',201,admin,{...teacherInput,email:'new-teacher@demo.test',mobile:'9865412233'})).data;
     assert.equal(replacement.code,'DEMO-FID-0003');
+    await call('papers/bank',403,await login('demo','student'));
+    const deleteQuestion=await fetch(origin+'/papers/bank/'+savedQuestion.id,{method:'DELETE',headers:{Origin:origin,Cookie:teacherSession}});
+    assert.equal(deleteQuestion.status,200);
+    assert.deepEqual((await call('papers/bank',200,teacherSession)).data,[]);
+
     assert.equal((await week(teacherSession)).lessons.length,0);
     const nextLink=(await call('faculty/'+replacement.id+'/assignments',201,admin,teach)).data;
     const newLesson={...lesson,assignmentId:nextLink.id};
@@ -296,13 +383,44 @@ export async function testApi(database,port,dir){
     await verify(result.enrollment,student.mobile,pass);
     await verify(result.guardianId,student.guardianMobile,guardianPass);
     const signedIn=await byId('demo',student.mobile,pass);
-    assert.equal((await week(signedIn.cookie)).lessons[0].subject,'Physics');
-    assert.equal((await week(await login('demo','student'))).lessons.length,0);
     const familyLogin=await byId('demo',result.guardianId,guardianPass);
+    assert.equal((await week(signedIn.cookie)).lessons[0].subject,'Physics');
+    const timetableAlerts=async cookie=>(await call('timetable/notices',200,cookie)).data;
+    await call('timetable/notices',403,teacherSession);
+    const newClass={...newLesson,firstDate:'2090-04-03',lastDate:'2090-04-24',startTime:'14:00',endTime:'15:00'};
+    const originalClass=(await call('timetable',201,admin,newClass)).data;
+    const scheduleNotice=(await timetableAlerts(signedIn.cookie)).find(n=>n.startTime==='14:00');
+    assert.equal(scheduleNotice.kind,'scheduled');
+    assert(!(await timetableAlerts(await login('demo','student'))).some(n=>n.id===scheduleNotice.id));
+    const parentNotice=(await timetableAlerts(familyLogin.cookie)).find(n=>n.startTime==='14:00');
+    assert.equal(parentNotice.childId,result.id);
+    await call('timetable/notices/read',201,signedIn.cookie,{ids:[scheduleNotice.id,scheduleNotice.id]});
+    assert((await timetableAlerts(signedIn.cookie)).find(n=>n.id===scheduleNotice.id).read);
+    assert(!(await timetableAlerts(familyLogin.cookie)).find(n=>n.id===parentNotice.id).read);
+    const reschedule={...newClass,action:'reschedule',lessonId:originalClass.id,fromDate:'2090-04-10',
+      firstDate:'2090-04-09',startTime:'13:00',endTime:'14:00'};
+    const {action:rescheduleAction,...rescheduleQuery}=reschedule;
+    await call('timetable',403,teacherSession,reschedule);
+    await call('timetable',404,other,reschedule);
+    assert.deepEqual((await call('timetable/preview?'+new URLSearchParams(rescheduleQuery),200,admin)).data.conflicts,[]);
+    const revised=(await call('timetable',201,admin,reschedule)).data;
+    assert((await week(admin,newClass.firstDate)).lessons.some(l=>l.id===originalClass.id));
+    assert(!(await week(admin,reschedule.fromDate)).lessons.some(l=>l.id===originalClass.id));
+    assert((await week(admin,reschedule.firstDate)).lessons.some(l=>l.id===revised.id&&l.start==='13:00'));
+    await call('timetable',404,admin,reschedule);
+    for(const cookie of [signedIn.cookie,familyLogin.cookie]){
+      const updates=(await timetableAlerts(cookie)).filter(n=>n.kind==='updated'&&n.startTime==='13:00');
+      assert.equal(updates.length,1);
+      assert.equal(updates[0].date,reschedule.firstDate);
+    }
+    const untouched=(await call('timetable',201,admin,{...reschedule,lessonId:revised.id,fromDate:reschedule.firstDate})).data;
+    assert.equal(untouched.changed,false);
+    console.log('Timetable reschedule, historical sessions, notices and read scopes passed');
+    assert.equal((await week(await login('demo','student'))).lessons.length,0);
     const alerts=async cookie=>(await call('exam-notices',200,cookie)).data;
     await call('exam-notices',403,admin);
     const pendingAlerts=await alerts(signedIn.cookie);
-    assert.equal(pendingAlerts.length,2);
+    assert.equal(pendingAlerts.length,3);
     assert(pendingAlerts.every(n=>!n.read&&n.kind==='schedule'));
     await call('exam-notices/read',201,signedIn.cookie,{ids:pendingAlerts.map(n=>n.id)});
     assert((await alerts(signedIn.cookie)).every(n=>n.read));
@@ -310,10 +428,51 @@ export async function testApi(database,port,dir){
     const attempt={id:testPaper.id,action:'start'};
     await call('papers/attempt',403,familyLogin.cookie,attempt);
     const started=(await call('papers/attempt',201,signedIn.cookie,attempt)).data;
-    assert(!('key' in started.questions[0]));
+    assert(!('key' in started.questions[0])&&!('subject' in started.questions[0])&&!('topic' in started.questions[0]));
+    const reviewPath='papers/'+testPaper.id+'/submissions/'+result.id;
+    await call(reviewPath,404,admin);
+    await call(reviewPath,404,signedIn.cookie);
+    await call(reviewPath,403,familyLogin.cookie);
     const submit={...attempt,action:'submit',answers:[['2']]};
     await call('papers/attempt',201,signedIn.cookie,submit);
     await call('papers/attempt',201,signedIn.cookie,submit);
+    await call(reviewPath,403,signedIn.cookie);
+    await call(reviewPath,404,other);
+    for(const cookie of [signedIn.cookie,familyLogin.cookie]){
+      const visible=(await call('papers',200,cookie)).data.papers.find(p=>p.id===testPaper.id);
+      assert.equal(visible.seats[0].score,null);
+      assert(!((await call('papers/results',200,cookie)).data.papers.some(p=>p.id===testPaper.id)));
+      assert(!(await alerts(cookie)).some(n=>n.paperId===testPaper.id&&n.kind==='result'));
+    }
+
+    await isolated.paper.update({where:{id:testPaper.id},data:{ends:new Date(Date.now()-1000)}});
+    const ownReview=(await call(reviewPath,200,signedIn.cookie)).data;
+    assert.deepEqual(ownReview.questions[0].key,['2']);
+    assert.deepEqual(ownReview.questions[0].response,['2']);
+    for(const cookie of [signedIn.cookie,familyLogin.cookie]){
+      const result=(await call('papers/results',200,cookie)).data.papers.find(p=>p.id===testPaper.id);
+      assert.equal(result.seats[0].score,4);
+      assert.equal(result.questions,undefined);
+      assert((await alerts(cookie)).some(n=>n.paperId===testPaper.id&&n.kind==='result'&&!n.read));
+    }
+    assert.equal(ownReview.questions[0].status,'Correct');
+    await call('papers/'+testPaper.id+'/submissions/not-my-student',404,signedIn.cookie);
+    await call(reviewPath,404,teacherSession);
+    const reviewAssignment=(await call(teachingPath,201,admin,teach)).data;
+    for(const cookie of [admin,teacherSession]){
+      const {data}=await call(reviewPath,200,cookie);
+      assert.equal(data.score,4);
+      assert.deepEqual(data.questions[0].response,['2']);
+      assert.equal(data.questions[0].status,'Correct');
+      assert.equal(data.questions[0].points,4);
+    }
+    assert((await call('papers/results',200,teacherSession)).data.papers.some(p=>p.id===testPaper.id));
+    await isolated.paper.update({where:{id:testPaper.id},data:{author:'another-author-fixture'}});
+    assert(!((await call('papers/results',200,teacherSession)).data.papers.some(p=>p.id===testPaper.id)));
+    await call(reviewPath,404,teacherSession);
+    await isolated.paper.update({where:{id:testPaper.id},data:{author:(await isolated.user.findUniqueOrThrow({where:{email:teacherInput.email}})).id}});
+    await call(teachingPath,201,admin,{...revoke,assignmentId:reviewAssignment.id});
+
     await call('papers/attempt',201,signedIn.cookie,{...attempt,id:examPaper.id});
     const camera={paperId:examPaper.id,studentId:result.id,action:'poll'};
     await call('papers/camera',403,familyLogin.cookie,camera);
@@ -328,20 +487,106 @@ export async function testApi(database,port,dir){
       await wait(250);
     }
     assert.equal((await isolated.paperSeat.findFirstOrThrow({where:{paperId:examPaper.id}})).score,-1);
-    assert.deepEqual((await alerts(signedIn.cookie)).map(n=>n.paperId),[testPaper.id]);
+    assert.deepEqual(new Set((await alerts(signedIn.cookie)).map(n=>n.paperId)),new Set([testPaper.id,secondPaper.id]));
     const displayed=(await call('papers',200,familyLogin.cookie)).data.papers;
     assert.equal(displayed.find(p=>p.id===testPaper.id).seats[0].score,4);
     assert.equal(displayed.find(p=>p.id===examPaper.id).seats[0].score,null);
     assert.equal((await call('papers',200,admin)).data.available,0);
+    await call('papers/'+examPaper.id+'/key-corrections',409,admin,{revision:0,questionIndex:0,key:['1'],reason:'Attempt window still open'});
     await call('papers/release',409,admin,{id:examPaper.id});
     await isolated.paper.update({where:{id:examPaper.id},data:{ends:new Date(Date.now()-1000)}});
+    await call('papers/release',409,admin,{id:examPaper.id});
+    await isolated.paper.update({where:{id:secondPaper.id},data:{ends:new Date(Date.now()-1000)}});
     await isolated.$disconnect();
-    assert.equal((await call('papers/release',201,admin,{id:examPaper.id})).data.count,1);
+    const examReview='papers/'+examPaper.id+'/submissions/'+result.id;
+    await call(examReview,403,signedIn.cookie);
+    assert(!((await call('papers/results',200,signedIn.cookie)).data.papers.some(p=>p.id===examPaper.id)));
+    const staffResults=(await call('papers/results',200,admin)).data.papers;
+    assert(staffResults.find(p=>p.id===examPaper.id).seats[0].submitted);
+    assert.equal(staffResults.find(p=>p.id===secondPaper.id).seats[0].submitted,null);
+    assert.equal(staffResults.find(p=>p.id===secondPaper.id).seats[0].deadline,null);
+    const unreleasedProgress=(await call('papers/progress',200,signedIn.cookie)).data;
+    assert.deepEqual(unreleasedProgress.map(row=>row.id),[result.id]);
+    assert.deepEqual(unreleasedProgress[0].recent.map(point=>point.id),[testPaper.id]);
+    assert.deepEqual(unreleasedProgress[0].tests.map(point=>point.id),[testPaper.id]);
+    assert.deepEqual(unreleasedProgress[0].exams,[]);
+    for(const cookie of [signedIn.cookie,familyLogin.cookie,teacherSession]) await call('papers/rankings',403,cookie);
+    await call('papers/progress',403,teacherSession);
+    assert(!(await call('papers/rankings',200,other)).data.some(row=>row.id===result.id));
+    assert.equal((await call('papers/release',201,admin,{id:examPaper.id})).data.count,2);
+    const reviewedExamAnswer=(await call(examReview,200,signedIn.cookie)).data.questions[0];
+    assert.equal(reviewedExamAnswer.status,'Incorrect');
+    const examTopic=(await call('papers/progress',200,signedIn.cookie)).data[0].exams[0].subjects.find(row=>row.id===examPaper.id).topics[0];
+    assert.deepEqual(examTopic,{subject:'Mathematics',topic:'Arithmetic',score:-1,maximum:4,correct:0,incorrect:1,unanswered:0});
+    assert.equal(reviewedExamAnswer.points,-1);
+    assert.deepEqual(reviewedExamAnswer.response,['1']);
+    assert.deepEqual(reviewedExamAnswer.key,['2']);
+    for(const cookie of [familyLogin.cookie,signedIn.cookie,admin]){
+      const term=(await call('papers',200,cookie)).data.papers.filter(p=>p.series==='Term');
+      assert.equal(term.length,2);
+      assert(term.every(p=>p.released));
+      assert.equal(term.find(p=>p.id===secondPaper.id).seats[0].score,null);
+    }
     assert.equal((await call('papers/release',201,admin,{id:examPaper.id})).data.count,0);
     assert.equal((await call('papers',200,familyLogin.cookie)).data.papers.find(p=>p.id===examPaper.id).seats[0].score,-1);
     const notices=await alerts(familyLogin.cookie);
     assert.equal(notices.length,2);
     assert(notices.every(n=>n.kind==='result'&&!n.read));
+    const correctionPath='papers/'+examPaper.id+'/key-corrections';
+    const keyCorrection={revision:0,questionIndex:0,key:['1'],reason:'Verified against the original assessment.'};
+    await call(correctionPath,403,signedIn.cookie,keyCorrection);
+    await call(correctionPath,403,familyLogin.cookie);
+    await call(correctionPath,404,other,keyCorrection);
+    await call(correctionPath,404,teacherSession,keyCorrection);
+    await call(correctionPath,400,admin,{...keyCorrection,key:['missing option']});
+    await call(correctionPath,409,admin,{...keyCorrection,key:['2']});
+    const newAssignmentForCorrection=(await call(teachingPath,201,admin,teach)).data;
+    const correctionAttempts=await Promise.all([admin,teacherSession].map(Cookie=>fetch(origin+'/'+correctionPath,{
+      method:'POST',headers:{Origin:origin,Cookie,'Content-Type':'application/json'},body:JSON.stringify(keyCorrection),
+    })));
+    assert.deepEqual(correctionAttempts.map(r=>r.status).sort(),[201,409]);
+    const history=(await call(correctionPath,200,teacherSession)).data;
+    assert.equal(history.length,1);
+    assert.deepEqual(history[0].previousKey,['2']);
+    assert.deepEqual(history[0].newKey,['1']);
+    assert.equal(history[0].reason,keyCorrection.reason);
+    assert.equal(history[0].changedCount,1);
+    await call(correctionPath,403,signedIn.cookie);
+    const updatedReview=(await call(examReview,200,signedIn.cookie)).data;
+    assert.equal(updatedReview.score,4);
+    assert.equal(updatedReview.questions[0].status,'Correct');
+    const updatedForParent=(await call('papers',200,familyLogin.cookie)).data.papers.find(p=>p.id===examPaper.id);
+    assert.equal(updatedForParent.seats[0].score,4);
+    assert.equal(updatedForParent.questions,undefined);
+    for(const cookie of [signedIn.cookie,familyLogin.cookie]){
+      const progress=(await call('papers/progress',200,cookie)).data;
+      assert.deepEqual(progress.map(row=>row.id),[result.id]);
+      assert.equal(progress[0].score,8);
+      assert.equal(progress[0].maximum,8);
+      assert.equal(progress[0].attempted,2);
+      assert(!('rank' in progress[0]));
+      assert(progress[0].recent.every(point=>!('questions' in point)));
+      assert.deepEqual(progress[0].tests.map(point=>point.id),[testPaper.id]);
+      assert.equal(progress[0].exams.length,1);
+      const combined=progress[0].exams[0];
+      assert.equal(combined.title,'Term');
+      assert.equal(combined.score,4);
+      assert.equal(combined.maximum,8);
+      assert.equal(combined.subjects.length,2);
+      assert.deepEqual(combined.subjects.find(point=>point.id===examPaper.id).topics[0],{subject:'Mathematics',topic:'Arithmetic',score:4,maximum:4,correct:1,incorrect:0,unanswered:0});
+      assert.deepEqual(combined.subjects.find(point=>point.absent).topics,[]);
+      assert.equal(progress[0].tests[0].topics[0].topic,'Arithmetic');
+      assert.equal(combined.subjects.find(point=>point.id===examPaper.id).score,4);
+      assert.deepEqual(combined.subjects.filter(point=>point.absent).map(point=>[point.id,point.score,point.maximum]),[[secondPaper.id,0,4]]);
+      assert(combined.subjects.every(point=>!('questions' in point)));
+    }
+    const leaderboard=(await call('papers/rankings',200,admin)).data;
+    assert.equal(leaderboard.find(row=>row.id===result.id).rank,1);
+    assert(leaderboard.some(row=>row.rank===null));
+    assert(!('recent' in leaderboard[0])&&!('tests' in leaderboard[0])&&!('exams' in leaderboard[0]));
+    assert.equal((await call('papers/credits',200,admin)).data.balance,1);
+    await call(teachingPath,201,admin,{...revoke,assignmentId:newAssignmentForCorrection.id});
+    console.log('Exam answer key correction, audit history, race handling and credit preservation passed');
     console.log('Exam roles, reservations, grading, replay and release visibility passed');
     assert.equal(await readPeriod(teacherSession),undefined);
     for(const cookie of [signedIn.cookie,familyLogin.cookie]){
@@ -740,6 +985,9 @@ export async function testApi(database,port,dir){
     console.log('Staff activation, scoped enquiries, follow-up history and single conversion passed');
     console.log('Integration metadata and tenant boundaries passed');
     console.log('Origin, strict inputs, duplicate batch, scoped admission, password and unrelated-user checks passed');
+    try {
+      await examLoad({ db: isolated, call, admin });
+    } finally { await isolated.$disconnect(); }
   }finally{
     if(server.pid&&server.exitCode===null){
       const stopped=once(server,'exit');

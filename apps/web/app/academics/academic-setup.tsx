@@ -4,7 +4,7 @@ import { Plus, CalendarDays, BookOpen, Layers, GraduationCap } from 'lucide-reac
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Notice, Input } from '../shared/feedback';
-import { SetupDialog, type Kind, type Setup } from './setup-dialog';
+import { SetupForm, type Kind, type Setup } from './setup-dialog';
 
 const button =
   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold transition hover:bg-slate-50';
@@ -121,6 +121,20 @@ export default function AcademicSetup({
       return [{ key, year: y.name, batch: b.name, program: b.program, subjects: subjects.sort() }];
     }),
   );
+  if (kind)
+    return (
+      <SetupForm
+        kind={kind}
+        data={data}
+        close={() => setKind(undefined)}
+        saved={() => {
+          setKind(undefined);
+          setRetry((v) => v + 1);
+          if (kind === 'program')
+            void refresh().catch(() => toast.warning('Program saved. Refresh before creating a batch.'));
+        }}
+      />
+    );
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
       <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-3">
@@ -221,21 +235,6 @@ export default function AcademicSetup({
           </>
         )}
       </section>
-      {kind && (
-        <SetupDialog
-          kind={kind}
-          data={data}
-          close={() => setKind(undefined)}
-          saved={() => {
-            setKind(undefined);
-            setRetry((v) => v + 1);
-            if (kind === 'program')
-              void refresh().catch(() =>
-                toast.warning('Program saved. Refresh before creating a batch.'),
-              );
-          }}
-        />
-      )}
     </div>
   );
 }

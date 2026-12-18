@@ -272,3 +272,135 @@ Final npm.cmd run check passed including schema validation, API types and isolat
 Student registration stacks student details, guardian and fees vertically with responsive fields inside each section. Use centered confirmation dialogs for decisions, including activation/deactivation, question deletion and saved configuration removal. This supersedes the inline academy confirmation. The editor accepts multiline prompts, separate choices with radio or checkbox keys, True/False as single choice, typed and numeric answers with acceptable alternatives. Delete targets an individual question and preserves remaining draft fields. No schema or grading changes.
 
 npm.cmd run check passed. Headless Chrome component checks with mocked data at 320/375/768/1024/1440 px covered registration order, guardian switch, adding an installment, popup centering/cancel/confirm, deleting a question while retaining another, missing answer key and all five formats. Two tablet widths were rechecked separately using the compiled bundle after host memory pressure. Authenticated end-to-end scheduling and physical devices were not tested in this slice.
+
+## Consolidated exam marksheets
+
+Students, linked parents and institute administrators can download a student's consolidated PDF from a released Exam series. The PDF uses the existing scoped results, lists subject marks and maximums, and includes the series total and percentage. Absent papers count as zero. PDF generation runs in the browser and paginates long series.
+Production build and isolated security suite passed. The two-paper fixture confirms timer auto-submission, release blocked while one paper is open, atomic release of both papers, repeat release and visibility for authorized roles. A headless Chrome test generated and parsed a two-page PDF with 25 papers. Signed-in download clicks were not tested in the browser.
+The formal A4 marksheet layout groups student and exam details, separates the maximum, obtained and status columns, and prints the consolidated result on the final page. Browser checks generated valid one-page and two-page PDFs from the same generator. The dummy PDF is available in docs/sample-consolidated-marksheet.pdf.
+
+## Faculty question bank
+
+Faculty can save an editor question, search their personal bank, copy a saved question into a draft and remove saved entries through a confirmation dialog. A copy includes the answer key and marking rules and can be edited independently. Search shows up to 50 recent matches. The bank is scoped to the authenticated faculty membership.
+
+Production build, isolated security suite, migration replay and Chrome component copy/save checks passed. Local migration 202612180001_question_bank was deployed after an encrypted backup and drift check passed. The component test used mocked API responses.
+
+## Exam workspace and submission review
+
+Students open attempts as a full workspace page with a timer, question navigation and a confirmation before final submission. Faculty can update the title, timing and questions of their scheduled paper before the five-minute cutoff. Group, paper type and exam series remain fixed. The API shares its grading rules with the question-by-question submission review, scoped to institute administrators and faculty assigned to the student.
+
+Production build and isolated security tests passed, including allowed edits, rejected edits inside the cutoff, unchanged seats, and blocked review for students, parents, other tenants and faculty whose assignment was removed. Headless Chrome with mocked responses verified full-page attempt and confirmation, prefilled editing and answer review. No database migration was needed.
+
+## Exam catalog and performance layout
+
+Exams opens a searchable, paginated list. Faculty and administrators can filter by group, status and paper type. Students see search, status and type for their scoped papers. Paper details contain a paginated performance table and spaced answer key. Series results have their own view. The production build and mock Chrome checks passed for pagination, filters, back navigation and details at mobile and desktop widths. No API behavior changed.
+
+## Student answer sheets and paper detail dividers
+
+Students can view only their own submitted answer sheet after Test close. Exam answer sheets also require series release. The page shows the submitted response, correct answer, outcome and awarded marks per question. Build and isolated security suite passed. Mock Chrome checks passed for student access, answer states, and one-, two-, and four-column metadata at 320, 768, and 1280 px.
+
+## Full-width paper answer key
+
+Paper details use the available workspace width. The answer key shows 10 questions per page with a range selector, one column on mobile and two on desktop. Chrome checked previous, next, range jump, continuous numbering and page overflow with 100 mock questions at 320 and 1280 px.
+
+## Answer key correction and regrading
+
+The institute administrator and the currently assigned paper author can correct an answer key after window close and attempt finalization. A revision check prevents concurrent overwrites. Each transaction saves key history, recalculates submitted scores, and leaves credits and result release unchanged. Published results and newly generated marksheets reflect the new scores.
+
+Production build, isolated security suite, and mocked Chrome dialogs at 320 and 1280 px passed. Isolated tests covered invalid and stale keys, role and tenant scope, concurrent corrections, score changes for the student and parent, audit history, and unchanged credit balance. The local migration was deployed after encrypted backup and drift passed. Prisma generation encountered an in-use Windows engine file, whose existing binary matched the staged binary. API type checks and isolated tests used the updated client.
+
+## Exam reconnect and concurrent attempts
+
+Student autosave now debounces edits and keeps at most one save request in flight. Pending edits stay in the open tab and are retried after reconnect or a transient request failure. Back to exams waits for a save and leaves the attempt visible when answers remain pending. The server deadline still applies to every request.
+
+The disposable MariaDB suite passed with 40 concurrent starts, saves and resumes, 20 manually submitted attempts with duplicate requests, and 20 timer finalizations. Late replays preserved the recorded answers, all 40 seats were scored, and exactly 40 credits were consumed. Mocked Chrome verified coalescing, offline status, reconnect retry after a failed request and final submission. These fixtures do not establish production capacity. Pending answers do not persist after closing the tab.
+
+## Student mistake review
+
+Students can open Mistake review from Exams and select an eligible paper. The view uses the existing authorized submission endpoint, filters out correct responses, and supports wrong/unanswered filters, question search, pagination and per-question answer reveal. Unreleased exams, open Tests and absent students are excluded from the paper picker. Regrading revisions refresh the selected paper on the next workspace poll. No migration was required.
+
+Mocked Chrome verified role entry via the student exam catalog, eligible paper requests, correct-response exclusion, status filtering, answer reveal, paper switching and back navigation at 320 and 1280 px.
+
+## Practice recommendations
+
+Recommendations reuse the authorized submission review endpoint and rank up to eight questions from the five most recent eligible submitted papers. The UI groups repeated questions with matching prompts, options, and keys, explains mark loss, and shows partial-load warnings when applicable. Mock Chrome checks at 320 and 1280 px verified ranking, eligibility, answer reveal, and navigation. No database changes were needed.
+
+## Assessment progress, institute rankings and all-paper review
+
+Student and Parent dashboards show up to 12 recent eligible online assessments, selectable scores, and the three lowest-scoring recent papers. Parents can switch between linked students. Institute Super Admin sees all active students with a campus-wide rank calculated from total earned marks over total possible marks for submitted eligible papers. Equal exact ratios tie, and zero eligible submissions are unranked. Group filters preserve the institute rank. Students and parents receive no ranking data, and faculty rank requests are denied. Assessments can differ by batch and difficulty, so this is a cumulative score comparison. Subject and topic analysis requires question tags.
+
+Mistake Review can combine all eligible submitted papers, loading sheets in groups of five and keeping answers keyed by paper and question. The isolated tests verified permissions, tenant boundaries, unreleased result visibility, regraded progress and ties across different batches. Mock Chrome verified child switching, All papers, independent answer reveal and rank preservation at 320, 768 and 1280 px. No schema changes were needed.
+
+## Assessment results, dashboard chart and schedule indicator
+
+Student and Parent dashboards chart recent assessment percentages with selectable points. The Revision priorities section highlights only papers below full marks, and parents with two to four children can switch using visible child buttons. Larger families use a dropdown.
+
+The Results workspace now separates Tests and Exams. Students and parents receive only their own or linked students' closed Test results and released Exams. Faculty can see their authored papers and currently scoped students; institute administrators can see all scoped batches. Closed-paper performance shows submitted, absent and finalizing students. Imported marks remain in the Exam section.
+
+For students and parents, Test marks and in-app result notifications appear only after the Test window closes. Results use the same backend gate as progress, answer sheets and the Exams list. Unread schedules show an indicator in the Exams sidebar. Opening Exams marks schedule notices read while leaving result notices unread.
+
+Production build and isolated security suite passed. Tests confirmed Test scores and notices are hidden until close, Exam results wait for release, and faculty cannot list or review another author's result. Mock Chrome verified child switching, trend chart, sidebar notice clearing, separate tabs, and performance rows at 320, 768, and 1280 px. No schema changes were needed.
+
+## Separate Test and Exam progress
+
+The dashboard now has Test and Exam tabs. Tests chart individual scored attempts after close. Exams chart released series totals grouped by batch and series, with a subject paper breakdown for the selected series. Absent assigned subjects count as zero for series progress, matching the consolidated marksheet. Rankings keep their existing submitted-paper scoring basis.
+
+The chart labels percentages and dates and shows up to 12 points at a time. The full marks list scrolls alongside the chart at desktop widths and stacks beneath it on mobile. Selecting an older mark shifts the chart to that range. Linked-child switching preserves the active Test or Exam tab. Chrome component checks passed at 320, 768, and 1280 px with 30 Test results and mixed Exam series data. No migration is required.
+
+Production build and isolated security suite passed. API assertions cover separate Test and Exam payloads, unopened series exclusion, consolidated marks with an absent paper, regraded marks, and unchanged rankings.
+
+## Assessment score-change candles and marks list
+
+Test and Exam trends use one candle-style mark per result. Its body spans the previous and current percentage, with a short line for the first result or no change. The previous score is retained at the start of each visible range. Chart marks use the academy primary and secondary theme variables and do not imply intrapaper highs or lows. The selected summary states the change in percentage points.
+
+The marks list keeps scores and percentages in a separate aligned column, highlights the selected result with the academy theme, and retains independent scrolling. Mock Chrome checks with 30 Test results passed at 320, 768, and 1280 px. They covered rising and falling candle colors, older result selection, single-result views, tab changes, and parent child selection.
+
+The candle chart now shows score percentages directly beside the plotted marks and earned/maximum marks where there is space. Dense charts prioritize selected labels and retain complete marks in the side list. The selection highlight is limited to the candle. Mock Chrome checks for labels, theme colors and responsive navigation passed at 320, 768 and 1280 px.
+
+## Question subject and topic tags
+
+Faculty can add optional subject and topic labels when authoring or editing questions. The tags survive Question Bank copies and appear in answer keys, submission review, mistake review and practice recommendations. Student and linked-parent progress shows a breakdown for the selected Test or released Exam series using only tagged questions in submitted papers. The report groups labels case-insensitively and shows correct, incorrect and unanswered counts plus net marks. Absent papers and untagged questions do not imply topic mastery. No database migration was needed because the tags live in the question JSON.
+
+## Topic practice from progress
+
+Students can use Practice topic beside a topic needing revision. The shortcut matches both subject and topic case-insensitively and stays within the selected Test or released series. It loads only the student's eligible submitted papers through the existing authorized review endpoint. Correct responses are excluded and answer reveal shows the correct and previous answers. This is review practice and does not change grades or consume credits. Parent progress remains a reporting view.
+
+Mock Chrome passed at 320, 768 and 1280 px for Test and Exam entry, exact topic matching, scoped requests, answer reveal, back navigation and hidden parent actions. No API or database changes were needed.
+
+## Faculty batch visibility
+
+Faculty lists distinguish currently accessible batches from batches with upcoming subject assignments. Assignment rows show effective dates and status. The academic-year picker places current years first and warns when access will start later.
+
+The Faculty Exams response includes current assigned batches independently of the paper list. The catalog and builder receive these batches during their regular refresh. The filter includes assigned batches with no papers and shows a batch-specific empty state. Future assignments do not grant early access. No assignments or academic dates in the local database changed.
+
+## Batch management and creation pages
+
+New batch opens a workspace page from the sidebar, Batches header, dashboard, Academic setup and command menu. The institute administrator can edit names and programs and filter the directory by program and linked records. Empty-batch deletion requires confirmation. The API checks tenant ownership and linked data, including papers without a foreign key. Updates and deletions are audited. Faculty creation, subject assignment and Academic setup creation forms also use workspace pages.
+
+Mocked browser checks at 320 and 1280 px covered batch creation, prefilled edit, filtering and delete confirmation plus faculty and year creation pages. No schema changes were required.
+
+Aligned the New and Edit batch fields and made the program-entry switch a compact action. Chrome verified desktop alignment and that toggling between program entry modes preserves the batch name at 320 and 1280 px.
+
+## Timetable availability preview
+
+Schedule class and Add holiday open as workspace pages. The scheduling page checks availability before save and shows each conflicting booking with the first overlapping date, IST time, teacher, subject, batch and reason. Changing a schedule field invalidates the preview. The admin-only preview is read-only and uses the same conflict rules as saving. Save repeats the checks inside the calendar lock. Cancellation and restore remain confirmation dialogs.
+
+Mock Chrome checks passed at 320 and 1280 px for the page flow, conflict details, invalidation, and saving a free slot. No database migration was needed.
+
+Prisma validation, API type checks and the isolated web production build passed. Controller checks with a stubbed database passed for role and tenant scoping, adjacent slots and stopped series. The full security suite reached its first demo login, which returned HTTP 500 before it could run the timetable scenarios.
+
+## Timetable free-time suggestions
+
+When a class overlaps an existing booking, the preview finds up to three nearby times between 07:00 and 21:00 IST. It keeps the date range, weekday, duration and teaching assignment. Times must be free for both the teacher and batch across the entire repeat range. Applying a suggestion immediately rechecks availability, and saving still checks under the calendar lock.
+
+The full isolated MariaDB security suite passed on rerun, including role and tenant scope, adjacent slots, recurrence, stopped series, suggested times and concurrent saves. npm.cmd run check passed. Mock Chrome checks at 320 and 1280 px verified applying a time, automatic rechecking, resetting the preview after changes and saving the applied time. No database migration was needed.
+
+## Upcoming timetable editing and family notices
+
+Institute Super Admins can edit teaching assignment, dates, times and weekly recurrence from a workspace page. An edit replaces the planned part of the series from the selected session onward. Earlier sessions and attendance stay attached to the original record. Availability excludes the replaced dates and is rechecked under the calendar lock when saving. A stale edit or a change to an already started session is rejected.
+
+Scheduling and editing write durable batch notifications in the same database transaction. The existing family bell shows them during its normal refresh cycle, with read status, IST times and links to the affected date and child. The current batch and guardian scope control access. When a class moves to a different batch, the previous batch receives a move-out notice. This uses in-app delivery.
+
+The additive timetable notices migration was rehearsed against an encrypted copy and a clean database, then applied to local XAMPP MariaDB. Schema drift check passed. Mock Chrome checks at 320 and 1280 px verified the edit page, prefilled fields, moving the start earlier with the time picker, checking availability, saving, and the notification read and navigation flow.
+
+The complete isolated MariaDB security suite and production build passed. Timetable tests covered early rescheduling, earlier session retention, tenant and faculty restrictions, an already started class, duplicate edit rejection, and read status for student and parent accounts.

@@ -1,12 +1,11 @@
 'use client';
 import { Checkbox } from '../shared/checkbox';
 import { ArrowLeft, Gift, Wallet, Check, UserPlus, Link2 } from 'lucide-react';
-import { useDialogMotion } from '../shared/use-dialog-motion';
 import { toast } from 'sonner';
 import { ValidatedForm, Notice } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Users, GraduationCap, X, Building2, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Users, GraduationCap, Building2, ShieldCheck } from 'lucide-react';
 import { type Lead } from './intake';
 import { Portrait } from '../students/portrait';
 import { ParentFields, Fees, payload as formPayload } from '../students/admission-fields';
@@ -19,53 +18,34 @@ export function RecordForm({
   batches,
   onDone,
   onClose,
-  programs = [],
   lead,
 }: {
   onAcademyLock?: (locked: boolean) => void;
-  programs?: { name: string }[];
   lead?: Lead;
-  kind: 'academy' | 'student' | 'batch';
+  kind: 'academy' | 'student';
   batches: Batch[];
   onDone: () => Promise<void>;
   onClose: () => void;
 }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [customProgram, setCustomProgram] = useState(false);
   const [gift, setGift] = useState(true);
-  const page = kind !== 'batch';
   const [saved, setSaved] = useState(false);
   const [setup, setSetup] = useState<string>();
   const issued = useRef<string | undefined>(undefined);
-  const { dialog, closing, dismiss, motion } = useDialogMotion();
-  const body = useRef<HTMLDivElement>(null);
   const student = kind === 'student';
   const [existing, setExisting] = useState(false);
-  const title = student ? 'Register student' : kind === 'academy' ? 'Create academy' : 'Create batch';
-  const Icon = student ? Users : kind === 'academy' ? Building2 : GraduationCap;
+  const title = student ? 'Register student' : 'Create academy';
+  const Icon = student ? Users : Building2;
   const missing = student && !batches.length;
+  useEffect(() => window.scrollTo(0, 0), []);
   useEffect(() => {
-    if (page) {
-      window.scrollTo(0, 0);
-      return;
-    }
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, [page]);
-  useEffect(() => {
-    if (page) {
-      if (error || setup) window.scrollTo(0, 0);
-      return;
-    }
-    body.current?.scrollTo(0, 0);
-    body.current?.focus({ preventScroll: true });
-  }, [page, setup, error]);
-  const finish = () => (page ? onClose() : dismiss(onClose));
+    if (error || setup) window.scrollTo(0, 0);
+  }, [setup, error]);
+  const finish = onClose;
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || missing || closing) return;
+    if (busy || missing) return;
     if (e.currentTarget.querySelector('[data-photo-busy]')) {
       setError('Please wait for the photo preview.');
       return;
@@ -90,7 +70,7 @@ export function RecordForm({
           guardianId?: string;
           adminId?: string;
           setupCode?: string;
-        }>(kind === 'academy' ? 'academies' : student ? 'students' : 'batches', 'POST', payload);
+        }>(student ? 'students' : 'academies', 'POST', payload);
         issued.current = result.enrollment
           ? 'Student ' + result.enrollment + ' / Guardian ' + result.guardianId
           : result.adminId
@@ -103,10 +83,10 @@ export function RecordForm({
         }
       }
       await onDone();
-      toast.success(
-        student ? 'Student registered' : kind === 'academy' ? 'Academy created' : 'Batch created',
-        { description: issued.current, duration: issued.current ? 12000 : 4500 },
-      );
+      toast.success(student ? 'Student registered' : 'Academy created', {
+        description: issued.current,
+        duration: issued.current ? 12000 : 4500,
+      });
       finish();
     } catch (e) {
       if (kind === 'academy') onAcademyLock?.(false);
@@ -140,11 +120,7 @@ export function RecordForm({
       </button>
     </section>
   ) : (
-    <ValidatedForm
-      noValidate
-      onSubmit={submit}
-      className={page ? 'flex flex-col' : 'flex max-h-[min(90dvh,calc(100dvh-2rem))] flex-col'}
-    >
+    <ValidatedForm noValidate onSubmit={submit} className="flex flex-col">
       <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 p-4 sm:px-6">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-[var(--brand)]">
           <Icon size={21} />
@@ -154,11 +130,7 @@ export function RecordForm({
             {title}
           </h2>
           <p aria-live="polite" className="text-xs text-slate-500">
-            {student
-              ? 'Enrollment, family and fees'
-              : page
-                ? 'Organization, administrator and access'
-                : 'Batch details'}
+            {student ? 'Enrollment, family and fees' : 'Organization, administrator and access'}
           </p>
         </div>
         <button
@@ -166,25 +138,13 @@ export function RecordForm({
           disabled={busy}
           className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100"
           onClick={() => finish()}
-          aria-label={page ? 'Back' : 'Close'}
+          aria-label="Back"
         >
-          {page ? (
-            <>
-              <ArrowLeft size={16} />
-              Back
-            </>
-          ) : (
-            <X size={19} />
-          )}
+          <ArrowLeft size={16} />
+          Back
         </button>
       </header>
-      <div
-        ref={body}
-        tabIndex={-1}
-        className={
-          page ? 'p-4 sm:p-6' : 'min-h-0 overflow-y-auto overscroll-contain p-4 outline-none sm:p-6'
-        }
-      >
+      <div className="p-4 sm:p-6">
         {error && (
           <Notice>
             {saved ? 'Saved. Retry loading the workspace. ' : ''}
@@ -195,40 +155,14 @@ export function RecordForm({
           <Notice warning>Create a batch before registering a student.</Notice>
         ) : (
           <fieldset
-            disabled={busy || saved || closing}
+            disabled={busy || saved}
             className={
               student
                 ? 'grid min-w-0 gap-6 divide-y divide-slate-200 [&>section+section]:pt-6'
-                : page
-                  ? 'grid min-w-0 items-start gap-6 lg:grid-cols-2'
-                  : 'min-w-0'
+                : 'grid min-w-0 items-start gap-6 lg:grid-cols-2'
             }
           >
-            {kind === 'batch' ? (
-              <div className="grid gap-4">
-                <Field name="name" label="Batch name" />
-                {programs.length && !customProgram ? (
-                  <SelectField
-                    name="program"
-                    label="Program"
-                    required
-                    placeholder="Choose a program"
-                    options={programs.map((p) => ({ label: p.name, value: p.name }))}
-                  />
-                ) : (
-                  <Field name="program" label="Program" />
-                )}
-                {programs.length > 0 && (
-                  <button
-                    type="button"
-                    className="min-h-10 text-left text-sm font-semibold text-[var(--brand)]"
-                    onClick={() => setCustomProgram(!customProgram)}
-                  >
-                    {customProgram ? 'Choose an existing program' : '+ Create a new program'}
-                  </button>
-                )}
-              </div>
-            ) : kind === 'academy' ? (
+            {kind === 'academy' ? (
               <>
                 <div className="grid min-w-0 gap-4">
                   <h3 className="border-b pb-3 text-sm font-semibold">Academy details</h3>
@@ -402,26 +336,9 @@ export function RecordForm({
       </footer>
     </ValidatedForm>
   );
-  if (page)
-    return (
-      <div className="mx-auto max-w-6xl rounded-[20px] border border-black/5 bg-white shadow-sm motion-safe:animate-reveal">
-        {content}
-      </div>
-    );
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="record-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy && !setup) finish();
-      }}
-      className={
-        motion +
-        'fixed inset-0 m-auto max-h-none w-[min(92vw,34rem)] max-w-none overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/45 backdrop:backdrop-blur-sm'
-      }
-    >
+    <div className="mx-auto max-w-6xl rounded-[20px] border border-black/5 bg-white shadow-sm motion-safe:animate-reveal">
       {content}
-    </dialog>
+    </div>
   );
 }

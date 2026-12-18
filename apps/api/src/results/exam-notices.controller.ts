@@ -22,17 +22,18 @@ async function feed(req:Request) {
     orderBy:[{paper:{ends:'desc'}},{paperId:'asc'}]
   });
   const notices=new Map<string,Notice>();
+  const now=Date.now();
   for(const {studentId,submitted,paper} of seats){
     const student=roster.get(studentId)!;
     const child=role==='PARENT'?student.member.user.name:'';
     const series=Boolean(paper.series);
-    const result=series?paper.released:Boolean(submitted);
-    if(!result&&(submitted||paper.ends.getTime()<=Date.now()||student.batchId!==paper.batchId))continue;
+    const result=series?paper.released:Boolean(submitted && +paper.ends<=now);
+    if(!result&&(submitted||paper.ends.getTime()<=now||student.batchId!==paper.batchId))continue;
     const kind=result?'result':'schedule';
     const key=result&&series?[paper.batchId,paper.series]:[paper.id];
     const id=createHash('sha256').update(JSON.stringify([role,studentId,kind,...key])).digest('hex');
     if(!notices.has(id))notices.set(id,{id,paperId:paper.id,child,kind,series,
-      title:result&&series?paper.series:paper.title,date:result?(series?paper.ends:submitted!):paper.starts});
+      title:result&&series?paper.series:paper.title,date:result?paper.ends:paper.starts});
   }
   return {tenantId,memberId,notices};
 }

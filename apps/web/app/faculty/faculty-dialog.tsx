@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Field } from '../shared/field';
+import { termDate, termStatus } from './types';
 import { ValidatedForm, Notice } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
 import { useDialogMotion } from '../shared/use-dialog-motion';
@@ -19,7 +20,11 @@ function TeachingFields({ person, data }: { person: Teacher; data: Setup }) {
         (a) => a.year.id === x.yearId && a.batch.id === x.batchId && a.subject.id === x.subjectId,
       ),
   );
-  const years = data.years.filter((y) => available.some((x) => x.yearId === y.id));
+  const statusOrder = { Current: 0, Upcoming: 1, Ended: 2 };
+  const years = data.years
+    .filter((y) => available.some((x) => x.yearId === y.id))
+    .sort((a, b) => statusOrder[termStatus(a)] - statusOrder[termStatus(b)]);
+  const selectedYear = years.find((item) => item.id === year);
   const batches = data.batches.filter((b) =>
     available.some((x) => x.yearId === year && x.batchId === b.id),
   );
@@ -32,13 +37,19 @@ function TeachingFields({ person, data }: { person: Teacher; data: Setup }) {
         name="yearId"
         label="Academic year"
         placeholder="Select year"
-        options={years.map((y) => ({ value: y.id, label: y.name }))}
+        options={years.map((y) => ({ value: y.id, label: y.name + ' / ' + termStatus(y) }))}
         required
         onValueChange={(v) => {
           if (v !== year) setBatch('');
           setYear(v);
         }}
       />
+      {selectedYear && termStatus(selectedYear) === 'Upcoming' && (
+        <Notice warning>
+          Access starts on {termDate(selectedYear.startsOn)}. For access today, choose a current academic
+          year.
+        </Notice>
+      )}
       {year && (
         <SelectField
           key={year}
@@ -80,6 +91,7 @@ export function FacultyDialog({
   openSetup: () => void;
 }) {
   const { dialog, motion, dismiss, closing } = useDialogMotion();
+  const confirmation = action.kind === 'remove';
   const [data, setData] = useState<Setup>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -87,8 +99,8 @@ export function FacultyDialog({
     action.kind
   ];
   useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
+    const node = dialog.current;
+    if (confirmation) node?.showModal();
     let active = true;
     if (action.kind === 'assign')
       api<Setup>('academics')
@@ -100,11 +112,14 @@ export function FacultyDialog({
         });
     return () => {
       active = false;
-      node.close();
+      node?.close();
     };
-  }, [dialog, action]);
+  }, [dialog, action, confirmation]);
   function cancel() {
-    if (!busy) dismiss(close);
+    if (!busy) {
+      if (confirmation) dismiss(close);
+      else close();
+    }
   }
   const empty =
     action.kind === 'assign' &&
@@ -128,7 +143,7 @@ export function FacultyDialog({
           description: 'Share this ID and the academy code. The teacher can now create a password.',
           duration: 10000,
         });
-        dismiss(() => saved(result.id));
+        saved(result.id);
       } else {
         const body =
           action.kind === 'assign'
@@ -138,7 +153,9 @@ export function FacultyDialog({
               : { action: 'remove-batch', batchId: action.target.id, confirmed: true };
         await api('faculty/' + action.person.id + '/assignments', 'POST', body);
         toast.success(action.kind === 'assign' ? 'Subject assigned' : 'Assignment removed');
-        dismiss(() => saved(action.person.id));
+        const id = action.person.id;
+        if (confirmation) dismiss(() => saved(id));
+        else saved(id);
       }
     } catch (e) {
       const message = (e as Error).message;
@@ -147,6 +164,110 @@ export function FacultyDialog({
       setBusy(false);
     }
   }
+  const form = (
+    <ValidatedForm
+      className={confirmation ? 'flex max-h-[88dvh] flex-col' : 'flex flex-col'}
+      onSubmit={submit}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
+        <h2 id="faculty-title" className="font-display text-lg font-semibold">
+          {title}
+        </h2>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={cancel}
+          className="grid size-10 place-items-center rounded-xl hover:bg-slate-50"
+          aria-label="Close"
+        >
+          <X size={18} />
+        </button>
+      </header>
+      <div
+        className={
+          confirmation
+            ? 'grid min-h-0 gap-4 overflow-y-auto p-5 text-sm'
+            : 'grid min-w-0 gap-4 p-5 text-sm'
+        }
+      >
+        {action.kind === 'register' ? (
+          <>
+            <Field name="name" label="Full name" />
+            <Field name="email" label="Email address" type="email" />
+            <Field
+              name="mobile"
+              label="Registered mobile"
+              placeholder="10-digit mobile number"
+              type="tel"
+            />
+            <p className="text-xs leading-5 text-slate-600">
+              A faculty ID is created on save. The teacher verifies this number once using Create
+              password on the login screen.
+            </p>
+          </>
+        ) : (
+          <>
+            <strong className="break-words">
+              {action.person.name} · {action.person.code || 'Additional role'}
+            </strong>
+            {action.kind === 'remove' ? (
+              <Notice warning>
+                Remove{' '}
+                {'year' in action.target
+                  ? action.target.subject.name +
+                    ' · ' +
+                    action.target.batch.name +
+                    ' · ' +
+                    action.target.year.name
+                  : 'batch access for ' + action.target.name}
+                ? Other assignments remain in effect.
+              </Notice>
+            ) : empty ? (
+              <Notice warning>
+                No more subjects available. Link a subject to a batch in Academic setup.
+              </Notice>
+            ) : data ? (
+              <TeachingFields person={action.person} data={data} />
+            ) : (
+              !error && <p role="status">Loading subjects…</p>
+            )}
+          </>
+        )}
+        {error && <Notice>{error}</Notice>}
+      </div>
+      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-slate-50 p-4">
+        <button type="button" className={secondary} onClick={cancel} disabled={busy}>
+          Cancel
+        </button>
+        {empty ? (
+          <button type="button" className={primary} onClick={() => dismiss(openSetup)}>
+            Academic setup
+          </button>
+        ) : (
+          <button
+            className={
+              action.kind === 'remove'
+                ? 'min-h-11 rounded-xl bg-rose-700 px-3 text-sm font-semibold text-white'
+                : primary
+            }
+            disabled={busy || (action.kind === 'assign' && !data)}
+          >
+            {busy
+              ? 'Saving…'
+              : action.kind === 'register'
+                ? 'Create faculty ID'
+                : action.kind === 'remove'
+                  ? 'Remove'
+                  : title}
+          </button>
+        )}
+      </footer>
+    </ValidatedForm>
+  );
+  if (!confirmation)
+    return (
+      <section className="min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm">{form}</section>
+    );
   return (
     <dialog
       ref={dialog}
@@ -160,95 +281,7 @@ export function FacultyDialog({
         cancel();
       }}
     >
-      <ValidatedForm className="flex max-h-[88dvh] flex-col" onSubmit={submit}>
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
-          <h2 id="faculty-title" className="font-display text-lg font-semibold">
-            {title}
-          </h2>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={cancel}
-            className="grid size-10 place-items-center rounded-xl hover:bg-slate-50"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-        </header>
-        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5 text-sm">
-          {action.kind === 'register' ? (
-            <>
-              <Field name="name" label="Full name" />
-              <Field name="email" label="Email address" type="email" />
-              <Field
-                name="mobile"
-                label="Registered mobile"
-                placeholder="10-digit mobile number"
-                type="tel"
-              />
-              <p className="text-xs leading-5 text-slate-600">
-                A faculty ID is created on save. The teacher verifies this number once using Create
-                password on the login screen.
-              </p>
-            </>
-          ) : (
-            <>
-              <strong className="break-words">
-                {action.person.name} · {action.person.code || 'Additional role'}
-              </strong>
-              {action.kind === 'remove' ? (
-                <Notice warning>
-                  Remove{' '}
-                  {'year' in action.target
-                    ? action.target.subject.name +
-                      ' · ' +
-                      action.target.batch.name +
-                      ' · ' +
-                      action.target.year.name
-                    : 'batch access for ' + action.target.name}
-                  ? Other assignments remain in effect.
-                </Notice>
-              ) : empty ? (
-                <Notice warning>
-                  No more subjects available. Link a subject to a batch in Academic setup.
-                </Notice>
-              ) : data ? (
-                <TeachingFields person={action.person} data={data} />
-              ) : (
-                !error && <p role="status">Loading subjects…</p>
-              )}
-            </>
-          )}
-          {error && <Notice>{error}</Notice>}
-        </div>
-        <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-slate-50 p-4">
-          <button type="button" className={secondary} onClick={cancel} disabled={busy}>
-            Cancel
-          </button>
-          {empty ? (
-            <button type="button" className={primary} onClick={() => dismiss(openSetup)}>
-              Academic setup
-            </button>
-          ) : (
-            <button
-              className={
-                action.kind === 'remove'
-                  ? 'min-h-11 rounded-xl bg-rose-700 px-3 text-sm font-semibold text-white'
-                  : primary
-              }
-              disabled={busy || (action.kind === 'assign' && !data)}
-            >
-              {busy
-                ? 'Saving…'
-                : action.kind === 'register'
-                  ? 'Create faculty ID'
-                  : action.kind === 'remove'
-                    ? 'Remove'
-                    : title}
-            </button>
-          )}
-        </footer>
-      </ValidatedForm>
+      {form}
     </dialog>
   );
 }

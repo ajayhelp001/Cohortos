@@ -1,14 +1,16 @@
-﻿import { Body, ConflictException, Controller, ForbiddenException, Get, Post, Req, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Body, ConflictException, Controller, Patch, Delete, Param, Query, NotFoundException, ForbiddenException, Get, Post, Req, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Request } from 'express';
 import { z } from 'zod';
 import { auth, db } from '../access';
-import { scope } from '../admissions';
+import { facultyBatches, scope } from '../admissions';
 import { audit, parse } from '../controller-utils';
 
 const label = z.string().trim().min(1).max(100);
 const question = z.strictObject({
   prompt: z.string().trim().min(1).max(1500),
+  subject: z.string().trim().min(1).max(80).optional(),
+  topic: z.string().trim().min(1).max(80).optional(),
   type: z.enum(['Single','Multiple','Text','Number']),
   options: z.array(z.string().trim().min(1).max(250)).max(8),
   key: z.array(z.string().trim().min(1).max(250)).min(1).max(8),
@@ -29,6 +31,26 @@ const schedule = z.strictObject({
 const answers = z.array(z.array(z.string().max(250)).max(8)).max(150);
 const attempt = z.strictObject({id:label,action:z.enum(['start','save','submit']),answers:answers.optional()});
 const setting = z.strictObject({id:label,school:z.boolean(),examsEnabled:z.boolean(),testsEnabled:z.boolean(),gift:z.number().int().min(0).max(1000000).optional()});
+type TopicResult = { subject: string; topic: string; score: number; maximum: number; correct: number; incorrect: number; unanswered: number };
+function topicResults(questions: Questions, answers: string[][]) {
+  const tags = new Map<string, TopicResult>();
+  questions.forEach((question, index) => {
+    if (!question.subject && !question.topic) return;
+    const subject = question.subject ?? '';
+    const topic = question.topic ?? '';
+    const key = JSON.stringify([subject.toLowerCase(), topic.toLowerCase()]);
+    const row = tags.get(key) ?? { subject, topic, score: 0, maximum: 0, correct: 0, incorrect: 0, unanswered: 0 };
+    const result = scoreQuestion(question, answers[index]);
+    row.score += result.points;
+    row.maximum += question.marks;
+    if (result.status === 'Correct') row.correct++;
+    else if (result.status === 'Incorrect') row.incorrect++;
+    else row.unanswered++;
+    tags.set(key, row);
+  });
+  return [...tags.values()];
+}
+
 type Tx = Prisma.TransactionClient;
 type Questions = z.infer<typeof question>[];
 type Paper = Prisma.PaperGetPayload<{}>;
@@ -39,15 +61,19 @@ async function lock(tx:Tx,id:string){
 async function reserved(tx:Tx,tenantId:string){
   return tx.paperSeat.count({where:{submitted:null,paper:{tenantId},OR:[{deadline:{not:null}},{paper:{ends:{gt:new Date()}}}]}});
 }
-function grade(questions:Questions,values:string[][]){
-  return questions.reduce((total,q,index)=>{
-    const response=(values[index]??[]).map(v=>v.trim()).filter(Boolean);
-    if(!response.length)return total;
-    const correct=q.type==='Text'?response.length===1&&q.key.some(v=>v.toLowerCase()===response[0].toLowerCase()):
-      q.type==='Number'?response.length===1&&q.key.some(v=>Number(v)===Number(response[0])):
-      response.length===q.key.length&&q.key.every(v=>response.includes(v));
-    return total+(correct?q.marks:-q.penalty);
-  },0);
+const editLeadMs = 5 * 60 * 1000;
+function scoreQuestion(q: Questions[number], values: string[] = []) {
+  const response = values.map(v => v.trim()).filter(Boolean);
+  if (!response.length) return { response, status: 'Unanswered', points: 0 };
+  const correct = q.type === 'Text'
+    ? response.length === 1 && q.key.some(v => v.toLowerCase() === response[0].toLowerCase())
+    : q.type === 'Number'
+      ? response.length === 1 && q.key.some(v => Number(v) === Number(response[0]))
+      : response.length === q.key.length && q.key.every(v => response.includes(v));
+  return { response, status: correct ? 'Correct' : 'Incorrect', points: correct ? q.marks : -q.penalty };
+}
+function grade(questions: Questions, values: string[][]) {
+  return questions.reduce((total, question, index) => total + scoreQuestion(question, values[index]).points, 0);
 }
 async function finish(tx:Tx,paper:Paper,studentId:string,values:string[][]){
   const score=grade(paper.questions as Questions,values);
@@ -76,6 +102,44 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       });
     }finally{this.running=false;}
   }
+  private async bankAccess(req: Request) {
+    const actor = await auth(req);
+    if (actor.role !== 'FACULTY' || !actor.memberId || !actor.tenantId) throw new ForbiddenException();
+    const org = await db.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
+    if (!org.testsEnabled && !org.examsEnabled) throw new ForbiddenException();
+    return actor.memberId;
+  }
+
+  @Get('bank')
+  async bank(@Req() req: Request, @Query('search') search: unknown) {
+    const memberId = await this.bankAccess(req);
+    const term = parse(z.string().trim().max(100).optional(), search);
+    return db.savedQuestion.findMany({
+      where: { memberId, ...(term ? { prompt: { contains: term } } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, question: true },
+      take: 50,
+    });
+  }
+
+  @Post('bank')
+  async saveToBank(@Req() req: Request, @Body() body: unknown) {
+    const memberId = await this.bankAccess(req);
+    const item = parse(question, body);
+    return db.savedQuestion.create({
+      data: { memberId, prompt: item.prompt, question: item },
+      select: { id: true },
+    });
+  }
+
+  @Delete('bank/:id')
+  async removeFromBank(@Req() req: Request, @Param('id') id: string) {
+    const memberId = await this.bankAccess(req);
+    const removed = await db.savedQuestion.deleteMany({ where: { id, memberId } });
+    if (!removed.count) throw new NotFoundException('Saved question not found.');
+    return { removed: true };
+  }
+
   @Get('credits')
   async credits(@Req() req:Request){
     const {tenantId,role}=await auth(req);
@@ -125,23 +189,302 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       return {id:paper.id,count:roster.length};
     });
   }
+  @Patch(':id')
+  async edit(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    const { tenantId, memberId } = actor;
+    if (!tenantId || !memberId || actor.role !== 'FACULTY') throw new ForbiddenException();
+    const x = parse(schedule, body);
+    return db.$transaction(async tx => {
+      const org = await lock(tx, tenantId);
+      const paper = await tx.paper.findFirst({ where: {
+        id, tenantId, author: actor.userId,
+      } });
+      if (!paper || !(paper.series ? org.examsEnabled : org.testsEnabled) ||
+          !await tx.batch.findFirst({ where: { AND: [{ id: paper.batchId }, facultyBatches(tenantId, memberId)] }, select: { id: true } }))
+        throw new ForbiddenException();
+      if (x.batchId !== paper.batchId || x.series !== paper.series)
+        throw new ConflictException('The group and exam series are fixed once scheduled.');
+      if (paper.released || await tx.paperSeat.count({ where: { paperId: id, OR: [{ deadline: { not: null } }, { submitted: { not: null } }] } }))
+        throw new ConflictException('A paper with an attempt or a released result cannot be edited.');
+      const now = Date.now();
+      if (Math.min(+paper.starts, Date.parse(x.starts)) - now <= editLeadMs)
+        throw new ConflictException('Editing closes 5 minutes before the scheduled start. A new start time must also be more than 5 minutes away.');
+      const group = { tenantId, batchId: paper.batchId, series: paper.series };
+      if (await tx.paper.findFirst({ where: { ...group, id: { not: id }, OR: [{ title: x.title }, ...(x.series ? [{ released: true }] : [])] } }))
+        throw new ConflictException('The paper title is already in use or the series has been released.');
+      await tx.paper.update({ where: { id }, data: {
+        title: x.title, minutes: x.minutes, questions: x.questions,
+        starts: new Date(x.starts), ends: new Date(x.ends),
+      } });
+      await audit(tx, actor, tenantId, 'PAPER_EDITED:' + id);
+      return { id };
+    });
+  }
+
+  private async correctionPaper(tx: Tx, actor: Awaited<ReturnType<typeof auth>>, id: string) {
+    const { tenantId, memberId, role } = actor;
+    if (!tenantId || !memberId || !['ADMIN', 'FACULTY'].includes(role)) throw new ForbiddenException();
+    const paper = await tx.paper.findFirst({ where: { id, tenantId } });
+    if (!paper || (role === 'FACULTY' && (paper.author !== actor.userId ||
+      !await tx.batch.findFirst({ where: { AND: [{ id: paper.batchId }, facultyBatches(tenantId, memberId)] }, select: { id: true } }))))
+      throw new NotFoundException('Paper not found.');
+    return paper;
+  }
+
+  @Get(':id/key-corrections')
+  async correctionHistory(@Req() req: Request, @Param('id') id: string) {
+    const actor = await auth(req);
+    const paper = await this.correctionPaper(db, actor, id);
+    const org = await db.tenant.findUniqueOrThrow({ where: { id: paper.tenantId } });
+    if (!(paper.series ? org.examsEnabled : org.testsEnabled)) throw new ForbiddenException();
+    return db.paperKeyCorrection.findMany({
+      where: { paperId: id }, orderBy: { revision: 'desc' }, take: 50,
+      select: { revision: true, questionIndex: true, previousKey: true, newKey: true, reason: true, actorName: true, changedCount: true, createdAt: true },
+    });
+  }
+
+  @Post(':id/key-corrections')
+  async correctKey(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    if (!actor.tenantId || !['ADMIN', 'FACULTY'].includes(actor.role)) throw new ForbiddenException();
+    const tenantId = actor.tenantId;
+    const input = parse(z.strictObject({
+      revision: z.number().int().nonnegative(),
+      questionIndex: z.number().int().min(0).max(149),
+      key: z.array(z.string().trim().min(1).max(250)).min(1).max(8),
+      reason: z.string().trim().min(5).max(500),
+    }), body);
+
+    return db.$transaction(async tx => {
+      const org = await lock(tx, tenantId);
+      const paper = await this.correctionPaper(tx, actor, id);
+      if (!(paper.series ? org.examsEnabled : org.testsEnabled)) throw new ForbiddenException();
+      if (paper.keyRevision !== input.revision) throw new ConflictException('The answer key changed. Reload the paper and review the latest key.');
+      if (+paper.ends > Date.now() || await tx.paperSeat.count({ where: { paperId: id, deadline: { not: null }, submitted: null } }))
+        throw new ConflictException('Wait for the paper window to close and all active attempts to finish.');
+
+      const questions = paper.questions as Questions;
+      const original = questions[input.questionIndex];
+      if (!original) throw new NotFoundException('Question not found.');
+      const updated = parse(question, { ...original, key: input.key });
+      const normalized = (key: string[]) => key.map(value =>
+        original.type === 'Number' ? String(Number(value)) : original.type === 'Text' ? value.toLowerCase() : value
+      ).sort();
+      const keys = normalized(updated.key);
+      if (new Set(keys).size !== keys.length) throw new ConflictException('Enter distinct correct answers.');
+      if (JSON.stringify(keys) === JSON.stringify(normalized(original.key))) throw new ConflictException('Choose a different answer key.');
+
+      questions[input.questionIndex] = updated;
+      const seats = await tx.paperSeat.findMany({
+        where: { paperId: id, submitted: { not: null } }, select: { studentId: true, answers: true, score: true },
+      });
+      const byScore = new Map<number, string[]>();
+      let changedCount = 0;
+      for (const seat of seats) {
+        const score = grade(questions, (seat.answers ?? []) as string[][]);
+        if (score === seat.score) continue;
+        const ids = byScore.get(score) ?? [];
+        ids.push(seat.studentId);
+        byScore.set(score, ids);
+        changedCount++;
+      }
+      for (const [score, ids] of byScore) {
+        for (let offset = 0; offset < ids.length; offset += 250) {
+          await tx.paperSeat.updateMany({ where: { paperId: id, studentId: { in: ids.slice(offset, offset + 250) } }, data: { score } });
+        }
+      }
+      const revision = paper.keyRevision + 1;
+      await tx.paper.update({ where: { id }, data: { questions, keyRevision: revision } });
+      await tx.paperKeyCorrection.create({ data: {
+        paperId: id, revision, questionIndex: input.questionIndex, previousKey: original.key,
+        newKey: updated.key, reason: input.reason, actorId: actor.userId, actorName: actor.name, changedCount,
+      } });
+      await audit(tx, actor, tenantId, 'PAPER_KEY_CORRECTED:' + id + ':' + revision);
+      return { changedCount, revision };
+    }, { timeout: 30000 });
+  }
+
+  @Get(':id/submissions/:studentId')
+  async review(@Req() req: Request, @Param('id') id: string, @Param('studentId') studentId: string) {
+    const actor = await auth(req);
+    if (!actor.tenantId || !['ADMIN', 'FACULTY', 'STUDENT'].includes(actor.role)) throw new ForbiddenException();
+    const student = await db.student.findFirst({ where: { AND: [scope(actor), { id: studentId }] },
+      select: { member: { select: { user: { select: { name: true } } } } } });
+    if (!student) throw new NotFoundException('Submitted attempt not found.');
+    const org = await db.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
+    const seat = await db.paperSeat.findFirst({
+      where: { paperId: id, studentId, submitted: { not: null }, paper: { tenantId: actor.tenantId, ...(actor.role === 'FACULTY' ? { author: actor.userId } : {}) } },
+      select: {
+        submitted: true, score: true, answers: true,
+        paper: { select: { title: true, questions: true, series: true, ends: true, released: true } },
+      },
+    });
+    if (!seat || !(seat.paper.series ? org.examsEnabled : org.testsEnabled))
+      throw new NotFoundException('Submitted attempt not found.');
+    if (actor.role === 'STUDENT' && (Date.now() < +seat.paper.ends || (seat.paper.series && !seat.paper.released)))
+      throw new ForbiddenException('Answer sheet is available after the paper closes and its results are released.');
+    const values = (seat.answers ?? []) as string[][];
+    return {
+      title: seat.paper.title, name: student.member.user.name, submitted: seat.submitted, score: seat.score,
+      questions: (seat.paper.questions as Questions).map((question, index) => ({ ...question, ...scoreQuestion(question, values[index]) })),
+    };
+  }
+
+  private async performanceRows(actor: Awaited<ReturnType<typeof auth>>, detailed = false) {
+    const tenantId = actor.tenantId!;
+    const org = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+    const students = await db.student.findMany({
+      where: scope(actor),
+      select: { id: true, enrollment: true, batch: { select: { id: true, name: true, program: true } },
+        member: { select: { user: { select: { name: true } } } } },
+    });
+    const ids = students.map(student => student.id);
+    const submitted = { submitted: { not: null }, score: { not: null } };
+    const closed = { ends: { lte: new Date() } };
+    const seatScope = { studentId: { in: ids } };
+    const submittedSeats = { ...seatScope, ...submitted };
+    const papers = ids.length ? await db.paper.findMany({
+      where: { tenantId, ...closed, OR: [
+        ...(org.testsEnabled ? [{ series: '', seats: { some: submittedSeats } }] : []),
+        ...(org.examsEnabled ? [{ series: { not: '' }, released: true,
+          seats: { some: detailed ? seatScope : submittedSeats } }] : []),
+      ] },
+      select: { id: true, batchId: true, title: true, series: true, ends: true, questions: true,
+        seats: { where: detailed ? seatScope : submittedSeats, select: { studentId: true, score: true, submitted: true, ...(detailed ? { answers: true } : {}) } } },
+      orderBy: [{ ends: 'asc' }, { id: 'asc' }],
+    }) : [];
+
+    type Point = { id: string; title: string; series: string; date: Date; score: number; maximum: number; topics?: TopicResult[] };
+    type ExamSeries = Point & { subjects: (Point & { absent: boolean })[] };
+    const byStudent = new Map(students.map(student => [student.id, { submitted: [] as Point[],
+      tests: [] as Point[], exams: new Map<string, ExamSeries>() }]));
+    for (const paper of papers) {
+      const maximum = (paper.questions as Questions).reduce((sum, question) => sum + question.marks, 0);
+      for (const seat of paper.seats) {
+        const records = byStudent.get(seat.studentId);
+        if (!records) continue;
+        const absent = seat.submitted === null || seat.score === null;
+        const point = { id: paper.id, title: paper.title, series: paper.series, date: paper.ends,
+          score: seat.score ?? 0, maximum };
+        if (!absent) records.submitted.push(point);
+        if (!detailed) continue;
+        const withTopics = { ...point, topics: absent ? [] : topicResults(paper.questions as Questions, (seat.answers ?? []) as string[][]) };
+        if (!paper.series) {
+          if (!absent) records.tests.push(withTopics);
+          continue;
+        }
+        const key = JSON.stringify([paper.batchId, paper.series]);
+        const series = records.exams.get(key) ?? {
+          id: paper.id, title: paper.series, series: paper.series, date: paper.ends, score: 0, maximum: 0, subjects: [],
+        };
+        series.score += point.score;
+        series.maximum += point.maximum;
+        series.date = paper.ends;
+        series.subjects.push({ ...withTopics, absent });
+        records.exams.set(key, series);
+      }
+    }
+    return students.map(student => {
+      const records = byStudent.get(student.id)!;
+      const points = records.submitted;
+      return {
+        id: student.id, name: student.member.user.name, enrollment: student.enrollment, batch: student.batch,
+        attempted: points.length, score: points.reduce((sum, point) => sum + point.score, 0),
+        maximum: points.reduce((sum, point) => sum + point.maximum, 0), recent: points.slice(-12),
+        ...(detailed ? {
+          tests: records.tests,
+          exams: [...records.exams.values()].sort((a,b) => +a.date - +b.date || a.id.localeCompare(b.id)),
+        } : {}),
+      };
+    });
+  }
+
+  @Get('progress')
+  async progress(@Req() req: Request) {
+    const actor = await auth(req);
+    if (!actor.tenantId || !['STUDENT', 'PARENT'].includes(actor.role)) throw new ForbiddenException();
+    return this.performanceRows(actor, true);
+  }
+
+  @Get('rankings')
+  async rankings(@Req() req: Request) {
+    const actor = await auth(req);
+    if (!actor.tenantId || actor.role !== 'ADMIN') throw new ForbiddenException();
+    const rows = await this.performanceRows(actor);
+    const compare = (left: {score: number; maximum: number}, right: {score: number; maximum: number}) => {
+      if (!left.maximum || !right.maximum) return Number(!left.maximum) - Number(!right.maximum);
+      const diff = BigInt(right.score) * BigInt(left.maximum) - BigInt(left.score) * BigInt(right.maximum);
+      return diff > BigInt(0) ? 1 : diff < BigInt(0) ? -1 : 0;
+    };
+    rows.sort((a, b) => compare(a, b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    let rank = 0;
+    return rows.map(({ recent, ...row }, index) => {
+      if (row.maximum && (!index || compare(row, rows[index - 1]) !== 0)) rank = index + 1;
+      return { ...row, rank: row.maximum ? rank : null };
+    });
+  }
+
+  @Get('results')
+  async results(@Req() req: Request) {
+    return this.readPapers(await auth(req), true);
+  }
+
   @Get()
-  async list(@Req() req:Request){
-    const actor=await auth(req),tenantId=actor.tenantId;
-    if(!tenantId)throw new ForbiddenException();
+  async list(@Req() req: Request) {
+    return this.readPapers(await auth(req), false);
+  }
+
+  private async readPapers(actor: Awaited<ReturnType<typeof auth>>, results: boolean) {
+    const tenantId=actor.tenantId;
+    const now = new Date();
+    if(!tenantId || !['ADMIN','FACULTY','STUDENT','PARENT'].includes(actor.role))throw new ForbiddenException();
     const org=await db.tenant.findUniqueOrThrow({where:{id:tenantId}});
     const staff=['FACULTY','ADMIN'].includes(actor.role);
     const students=await db.student.findMany({where:scope(actor),select:{id:true,batchId:true,member:{select:{user:{select:{name:true}}}}}});
     const names=new Map(students.map(s=>[s.id,s.member.user.name]));
     const ids=students.map(s=>s.id);
-    const papers=await db.paper.findMany({where:{tenantId,OR:[...(org.examsEnabled?[{series:{not:''}}]:[]),...(org.testsEnabled?[{series:''}]:[])],...(actor.role==='ADMIN'?{}:{seats:{some:{studentId:{in:ids}}}})},
-      orderBy:{starts:'desc'},include:{seats:{where:{studentId:{in:ids}},select:{studentId:true,submitted:true,deadline:true,score:true}}}});
-    return {enabled:org.examsEnabled||org.testsEnabled,examsEnabled:org.examsEnabled,testsEnabled:org.testsEnabled,school:org.school,gift:staff?org.examGift:undefined,balance:staff?org.examCredits:undefined,available:staff?org.examCredits-await reserved(db,tenantId):undefined,
-      papers:papers.map(({questions,seats,...p})=>({
-        ...p,questions:staff?questions:undefined,maximum:(questions as Questions).reduce((n,q)=>n+q.marks,0),
-        seats:seats.map(s=>({...s,name:names.get(s.studentId),score:staff||!p.series||p.released?s.score:null}))
-      }))};
+    const publishedOnly = results && !staff;
+    const papers = await db.paper.findMany({
+      where: {
+        tenantId,
+        ...(actor.role === 'FACULTY' ? { author: actor.userId } : {}),
+        ...(results ? { ends: { lte: now } } : {}),
+        OR: [
+          ...(org.examsEnabled ? [{ series: { not: '' }, ...(publishedOnly ? { released: true } : {}) }] : []),
+          ...(org.testsEnabled ? [{ series: '' }] : []),
+        ],
+        ...(actor.role === 'ADMIN' ? {} : { seats: { some: { studentId: { in: ids } } } }),
+      },
+      orderBy: [{ starts: 'desc' }, { id: 'asc' }],
+      include: { seats: { where: { studentId: { in: ids } }, select: { studentId: true, submitted: true, deadline: true, score: true } } },
+    });
+    const batches = actor.role === 'FACULTY' && !results && actor.memberId
+      ? await db.batch.findMany({
+          where: facultyBatches(tenantId, actor.memberId),
+          select: { id: true, name: true, program: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        })
+      : undefined;
+    return {
+      batches,
+      enabled: org.examsEnabled || org.testsEnabled, examsEnabled: org.examsEnabled, testsEnabled: org.testsEnabled, school: org.school,
+      gift: staff && !results ? org.examGift : undefined, balance: staff && !results ? org.examCredits : undefined,
+      available: staff && !results ? org.examCredits - await reserved(db, tenantId) : undefined,
+      papers: papers.map(({questions, seats, ...paper}) => ({
+        ...paper,
+        canCorrectKey: !results && staff,
+        editUntil: !results && actor.role === 'FACULTY' && !paper.released ? new Date(+paper.starts - editLeadMs) : undefined,
+        questions: staff && !results ? questions : undefined,
+        maximum: (questions as Questions).reduce((sum, question) => sum + question.marks, 0),
+        seats: seats.map(seat => ({
+          ...seat, name: names.get(seat.studentId),
+          score: staff || (+paper.ends <= +now && (!paper.series || paper.released)) ? seat.score : null,
+        })),
+      })),
+    };
   }
+
   @Post('attempt')
   async answer(@Req() req:Request,@Body() body:unknown){
     const actor=await auth(req),tenantId=actor.tenantId;
@@ -170,7 +513,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       }
       await tx.paperSeat.update({where,data:{deadline,answers:values}});
       if(x.action==='save')return {saved:true};
-      return {deadline,answers:values,questions:(paper.questions as Questions).map(({key,...q})=>q)};
+      return {deadline,answers:values,questions:(paper.questions as Questions).map(({key,subject,topic,...q})=>q)};
     });
   }
   @Post('release')

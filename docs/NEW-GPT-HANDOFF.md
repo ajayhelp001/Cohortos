@@ -91,7 +91,7 @@ Phase 1.10 has CSV preview and atomic publish for up to 500 rows using studentId
 ## Approved online exam behavior
 
 Faculty creates papers for assigned groups and supplies answer keys at authoring time. Paper type is Test or Exam.
-- Test scores release automatically after submission or timer auto-submit and scoring.
+- Scored Test results become visible to students and linked parents after the Test window closes. In-app result notices follow the same rule.
 - Exam papers belong to a multi-subject series. Institute Super Admin releases the combined series for the roster after readiness checks.
 - Students and linked parents see released papers, totals, percentage and longitudinal performance.
 - Faculty sees assigned student performance. Institute Super Admin can inspect all institute papers and results.

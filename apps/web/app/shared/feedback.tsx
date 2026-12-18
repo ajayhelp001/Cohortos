@@ -147,6 +147,7 @@ function issue(input: HTMLInputElement | HTMLTextAreaElement) {
     return 'Use 3–50 lowercase letters, numbers or internal hyphens. “platform” is reserved.';
   if (name === 'logoUrl' && (input.validity.typeMismatch || !value.startsWith('https://')))
     return 'Use a secure logo URL starting with https://.';
+  if (/^(subjectTag|topicTag)\d+$/.test(name) && value.trim().length > 80) return 'Use up to 80 characters for a tag.';
   if (/^prompt\d+$/.test(name)) return value.length > 1500 ? 'Use up to 1,500 characters.' : '';
   if (/^correct\d+$/.test(name) && form) {
     const group = form.elements.namedItem(name) as RadioNodeList;

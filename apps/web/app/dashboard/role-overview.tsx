@@ -14,6 +14,8 @@ import { type Branding, type Role, type Data } from '../shared/types';
 import { type Tab } from '../workspace/navigation';
 import { date } from '../shared/date';
 import dynamic from 'next/dynamic';
+import { topicPracticeSection } from '../results/topic-practice';
+import { AssessmentProgress } from '../results/assessment-reports';
 import { Panel, Table } from '../shared/panel';
 const Teaching = dynamic(() => import('../faculty/faculty'));
 export function RoleOverview({
@@ -26,7 +28,7 @@ export function RoleOverview({
   data: Data;
   role: Role;
   brand: Branding;
-  navigate: (tab: Tab) => void;
+  navigate: (tab: Tab, section?: string) => void;
   query: string;
 }) {
   return (
@@ -56,6 +58,14 @@ export function RoleOverview({
           <Layers size={125} strokeWidth={0.65} />
         </div>
       </section>
+      {(role === 'STUDENT' || role === 'PARENT') && (
+        <AssessmentProgress
+          revision={data}
+          practice={
+            role === 'STUDENT' ? (target) => navigate('Exams', topicPracticeSection(target)) : undefined
+          }
+        />
+      )}
       <div className="mb-4 grid grid-cols-2 gap-4 xl:grid-cols-4">
         {Object.entries(data.counts).map(([k, v], i) => {
           const I = [Users, GraduationCap, ClipboardList, Fingerprint][i % 4];

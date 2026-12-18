@@ -1,11 +1,10 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Field } from '../shared/field';
 import { ValidatedForm, Notice } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
-import { useDialogMotion } from '../shared/use-dialog-motion';
 import { api } from '../shared/request';
 import type { Batch } from '../shared/types';
 
@@ -26,7 +25,7 @@ const titles = {
 export type Kind = keyof typeof titles;
 const options = (rows: Item[]) => rows.map((row) => ({ value: row.id, label: row.name }));
 
-export function SetupDialog({
+export function SetupForm({
   kind,
   data,
   close,
@@ -37,20 +36,14 @@ export function SetupDialog({
   close: () => void;
   saved: () => void;
 }) {
-  const { dialog, dismiss, motion, closing } = useDialogMotion();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, [dialog]);
-  function cancel() {
-    if (!busy) dismiss(close);
-  }
+  const cancel = () => {
+    if (!busy) close();
+  };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || closing) return;
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -64,7 +57,7 @@ export function SetupDialog({
               ? 'Program added'
               : 'Subject added',
       );
-      dismiss(saved);
+      saved();
     } catch (e) {
       const message = (e as Error).message;
       setError(message);
@@ -73,19 +66,11 @@ export function SetupDialog({
     }
   }
   return (
-    <dialog
-      ref={dialog}
+    <section
+      className="min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm"
       aria-labelledby="setup-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        cancel();
-      }}
-      className={
-        motion +
-        'm-auto w-[min(92vw,30rem)] max-w-none overflow-hidden rounded-3xl bg-white shadow-2xl backdrop:bg-slate-950/35 backdrop:backdrop-blur-sm'
-      }
     >
-      <ValidatedForm className="flex max-h-[88dvh] min-w-0 flex-col" onSubmit={submit}>
+      <ValidatedForm className="flex min-w-0 flex-col" onSubmit={submit}>
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-5 py-3">
           <h2 id="setup-title" className="font-display text-lg font-semibold">
             {titles[kind]}
@@ -100,7 +85,7 @@ export function SetupDialog({
             <X size={18} />
           </button>
         </header>
-        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
+        <div className="grid min-w-0 grid-cols-1 gap-4 p-5">
           {kind === 'assignment' ? (
             <>
               <SelectField
@@ -167,6 +152,6 @@ export function SetupDialog({
           </button>
         </footer>
       </ValidatedForm>
-    </dialog>
+    </section>
   );
 }

@@ -233,3 +233,85 @@ Platform can choose school/institute, independent Test and Exam access and an op
 ## 2026-12-17 | Registration and question editor UX revision
 
 Student registration stacks student details, guardian and fees vertically with responsive fields inside each section. Use centered confirmation dialogs for decisions, including activation/deactivation, question deletion and saved configuration removal. This supersedes the inline academy confirmation. The editor accepts multiline prompts, separate choices with radio or checkbox keys, True/False as single choice, typed and numeric answers with acceptable alternatives. Delete targets an individual question and preserves remaining draft fields. No schema or grading changes.
+
+## Consolidated exam marksheets
+
+Added a downloadable PDF for each student in a released Exam series, with subject marks, absences, total and percentage.
+
+## Faculty question bank
+
+Added private faculty question storage, search, draft insertion and confirmed removal in Create paper.
+
+## Exam workspace
+
+Added a full-page student attempt, a five-minute edit cutoff for scheduled papers, and question-by-question review for faculty and institute administrators.
+
+## Exam catalog
+
+Added paper filters and pagination, status badges, a dedicated paper details view, and a compact performance table.
+
+## Student answer sheets
+
+Students can review their own submitted answers after the Test window closes or the closed Exam series is released. Paper metadata now uses visible dividers across stacked and multi-column layouts.
+
+## Paper answer key layout
+
+Expanded paper details to the workspace width and paginated the answer key in a responsive question grid.
+
+## Exam answer key corrections
+
+Added answer key correction and automatic regrading after the paper window closes. Institute administrators and paper authors with current group access can review recent correction history. Regrading updates submitted scores without changing the credit ledger or release status.
+
+## Exam reconnect
+
+Autosave now sends the latest answers after reconnect and retries transient failures. Added a concurrent attempt and timer finalization fixture to the isolated security suite.
+
+## Student mistake review
+
+Added revision cards for incorrect and unanswered questions in a student's eligible papers.
+
+## Practice recommendations
+
+Students can open a ranked revision list from Mistake review. Up to five eligible recent submissions inform the list. Repeated mistakes and marks missed determine priority, with answers revealed on demand.
+
+## Assessment progress and institute rankings
+
+Student and linked-parent dashboards show their recent assessment scores and lowest-scoring papers. Institute Super Admin can open the tenant-wide ranking and filter by batch while preserving overall rank. Student Mistake Review includes an All papers option.
+
+## Results and dashboard revision
+
+Added a progress trend, linked-child buttons, Test and Exam result tabs, and unread schedule indicators. Test score visibility and in-app result notices now wait for the window to close.
+
+## Tabbed assessment progress
+
+Separated individual Test scores from consolidated Exam series trends. Added scrollable marks history, a full-width responsive chart and selected-series paper marks.
+
+## Assessment candle chart
+
+Added themed score-change candles and refined the scrollable Test and Exam marks lists.
+
+## Question subject and topic tags
+
+Added optional question tags and scoped topic breakdowns in assessment progress.
+
+## Practice by topic
+
+Students can open missed questions for an exact subject and topic directly from their selected assessment progress report.
+
+## Faculty batch visibility
+
+Clarified active and upcoming teaching assignments, and included active batches without papers in the Exams filter.
+
+## Batch management
+
+Added dedicated batch create and edit pages, linked-record filters and confirmed deletion of unused batches. Faculty and Academic setup creation forms use workspace pages.
+
+## Timetable availability
+
+Added an admin-only schedule preview with detailed booking clashes and a final server-side check. Class and holiday creation use workspace pages.
+
+When a slot clashes, the preview offers up to three nearby times that keep the same duration and dates. Applying a suggestion fills both time fields and checks the slot again.
+
+## Timetable editing and family notifications
+
+Institute administrators can edit an upcoming class from its calendar entry or the Upcoming classes list. Edits apply from the selected session onward. The existing notification bell delivers class scheduling and updates to students and their linked parents.

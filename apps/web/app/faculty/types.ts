@@ -19,6 +19,14 @@ export type Action =
   | { kind: 'register' }
   | { kind: 'assign'; person: Teacher }
   | { kind: 'remove'; person: Teacher; target: Assignment | Batch };
+export function termDate(value: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(value));
+}
 export function termStatus(year: Assignment['year']) {
   const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
   return today < year.startsOn.slice(0, 10)

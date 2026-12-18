@@ -5,7 +5,7 @@ import { api } from '../shared/request';
 import { Input, Notice } from '../shared/feedback';
 import { control } from '../shared/field';
 import { FacultyDialog } from './faculty-dialog';
-import { type Teacher, type Action, termStatus, primary, secondary } from './types';
+import { type Teacher, type Action, termStatus, termDate, primary, secondary } from './types';
 
 function Profile({ person, self, edit }: { person: Teacher; self: boolean; edit: (a: Action) => void }) {
   return (
@@ -24,6 +24,11 @@ function Profile({ person, self, edit }: { person: Teacher; self: boolean; edit:
           </button>
         )}
       </div>
+      {person.assignments.some((a) => termStatus(a.year) === 'Upcoming') && (
+        <p className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-xs text-sky-900">
+          Upcoming subject assignments give access from their academic year start date.
+        </p>
+      )}
       {!person.assignments.length && !person.batches.length && (
         <p className="text-slate-500">
           {self ? 'Your institute has not assigned any classes yet.' : 'No teaching assignments yet.'}
@@ -32,6 +37,7 @@ function Profile({ person, self, edit }: { person: Teacher; self: boolean; edit:
       {[...person.assignments, ...person.batches].map((target) => {
         const linked = 'year' in target;
         const batch = linked ? target.batch : target;
+        const status = linked ? termStatus(target.year) : 'Current';
         return (
           <div key={target.id} className="flex flex-wrap items-center gap-3 border-t pt-3">
             <BookOpen className="shrink-0 text-[var(--brand)]" size={18} />
@@ -42,10 +48,28 @@ function Profile({ person, self, edit }: { person: Teacher; self: boolean; edit:
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {linked
-                  ? target.year.name + ' · ' + termStatus(target.year)
+                  ? target.year.name +
+                    ' / ' +
+                    (status === 'Upcoming'
+                      ? 'Starts ' + termDate(target.year.startsOn)
+                      : status === 'Ended'
+                        ? 'Ended ' + termDate(target.year.endsOn)
+                        : 'Through ' + termDate(target.year.endsOn))
                   : 'All subjects · No year limit'}
               </p>
             </div>
+            <span
+              className={
+                'rounded-full px-2.5 py-1 text-xs font-semibold ' +
+                (status === 'Current'
+                  ? 'bg-emerald-50 text-emerald-800'
+                  : status === 'Upcoming'
+                    ? 'bg-sky-50 text-sky-800'
+                    : 'bg-slate-100 text-slate-700')
+              }
+            >
+              {status === 'Current' ? 'Active now' : status}
+            </span>
             {!self && (
               <button
                 className="min-h-10 rounded-lg px-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
@@ -95,6 +119,22 @@ export default function Faculty({ revision, self = false, openSetup, openRoster 
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  const form =
+    !self && action && openSetup ? (
+      <FacultyDialog
+        action={action}
+        close={() => setAction(undefined)}
+        openSetup={openSetup}
+        saved={(id) => {
+          setAction(undefined);
+          setExpanded(id);
+          setQuery('');
+          setReload((v) => v + 1);
+        }}
+      />
+    ) : null;
+  if (action && action.kind !== 'remove') return form;
+  const removal = form;
   return (
     <section className="mb-4 min-w-0 rounded-2xl border border-black/5 bg-white shadow-sm">
       <header className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -146,6 +186,9 @@ export default function Faculty({ revision, self = false, openSetup, openRoster 
             ...p.batches.map((b) => b.id),
             ...p.assignments.filter((a) => termStatus(a.year) === 'Current').map((a) => a.batch.id),
           ]).size;
+          const upcoming = new Set(
+            p.assignments.filter((a) => termStatus(a.year) === 'Upcoming').map((a) => a.batch.id),
+          ).size;
           const heading = (
             <>
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--brand)] text-[var(--ink)]">
@@ -154,7 +197,8 @@ export default function Faculty({ revision, self = false, openSetup, openRoster 
               <span className="min-w-0 flex-1 break-words">
                 <strong className="block">{p.name}</strong>
                 <span className="text-xs text-slate-500">
-                  {p.code || 'Additional role'} · {batches} {batches === 1 ? 'batch' : 'batches'}
+                  {p.code || 'Additional role'} / {batches} active {batches === 1 ? 'batch' : 'batches'}
+                  {upcoming > 0 ? ' / ' + upcoming + ' upcoming' : ''}
                 </span>
               </span>
               {!self && (
@@ -188,19 +232,7 @@ export default function Faculty({ revision, self = false, openSetup, openRoster 
           );
         })
       )}
-      {!self && action && openSetup && (
-        <FacultyDialog
-          action={action}
-          close={() => setAction(undefined)}
-          openSetup={openSetup}
-          saved={(id) => {
-            setAction(undefined);
-            setExpanded(id);
-            setQuery('');
-            setReload((v) => v + 1);
-          }}
-        />
-      )}
+      {removal}
     </section>
   );
 }

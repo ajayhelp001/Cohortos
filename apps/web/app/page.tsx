@@ -9,12 +9,14 @@ import { api } from './shared/request';
 import { type Session, type Data } from './shared/types';
 import { type Tab, menus } from './workspace/navigation';
 import { base } from './shared/theme';
+import { BatchWorkspace } from './batches/batch-workspace';
 import { RecordForm } from './admissions/record-dialog';
 import { SettingsPage } from './settings/settings-page';
 import { AcademyOverview } from './dashboard/academy-overview';
 import { QuickMenu } from './workspace/quick-menu';
 import { WorkspaceFrame } from './workspace/workspace-frame';
 import { Login } from './auth/login';
+import { AssessmentResults } from './results/assessment-results';
 import { Exams } from './results/exams';
 import { ResultImport } from './results/result-import';
 import { RecordsPanel } from './workspace/records-panel';
@@ -43,7 +45,7 @@ export default function Home() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('Overview');
   const [query, setQuery] = useState('');
-  const [recordForm, setRecordForm] = useState<'academy' | 'student' | 'batch' | null>(null);
+  const [recordForm, setRecordForm] = useState<'academy' | 'student' | null>(null);
   const [creatingAcademy, setCreatingAcademy] = useState(false);
   const [section, setSection] = useState('Branding');
   async function load() {
@@ -100,11 +102,28 @@ export default function Home() {
         : tab === 'Overview'
           ? `Good to see you, ${session.user.name.split(' ')[0]}.`
           : tab;
+  function createRecord(kind: 'academy' | 'student' | 'batch') {
+    if (kind === 'batch') navigate('Batches', 'New batch');
+    else setRecordForm(kind);
+  }
+  const batchForm = tab === 'Batches' && (section === 'New batch' || section.startsWith('edit-batch:'));
   const renderTab = () => {
+    if (tab === 'Batches' && admin)
+      return (
+        <BatchWorkspace
+          section={section}
+          initialQuery={query}
+          programs={data.programs ?? []}
+          refresh={refresh}
+          open={(part) => navigate('Batches', part, query)}
+        />
+      );
     if (tab === 'Exams')
       return (
         <Exams
+          academy={brand.displayName}
           open={(part) => navigate('Exams', part)}
+          backToProgress={() => navigate('Overview')}
           target={section}
           key={role + section}
           role={role}
@@ -122,14 +141,17 @@ export default function Home() {
           revision={data}
         />
       );
-    if (tab === 'Timetable')
-      return <Timetable role={role} revision={data} faculty={() => navigate('Faculty')} />;
+    if (tab === 'Timetable') {
+      const [type, date, child] = section.split(':');
+      return <Timetable key={section} role={role} revision={data} faculty={() => navigate('Faculty')}
+        initialDate={type === 'notice' ? date : undefined} initialChild={child || undefined} />;
+    }
     if (tab === 'Inactive students' && role === 'PLATFORM')
       return <InactiveStudents revision={data} refresh={refresh} />;
     if (tab === 'Faculty' && admin)
       return <Faculty revision={data} openSetup={() => navigate('Academic setup')} />;
     if (tab === 'Academic setup' && admin)
-      return <AcademicSetup revision={data} refresh={refresh} newBatch={() => setRecordForm('batch')} />;
+      return <AcademicSetup revision={data} refresh={refresh} newBatch={() => createRecord('batch')} />;
     if (tab === 'Students')
       return (
         <Directory
@@ -162,7 +184,7 @@ export default function Home() {
             counts={data.counts}
             refreshKey={data}
             navigate={navigate}
-            newBatch={() => setRecordForm('batch')}
+            newBatch={() => createRecord('batch')}
           />
           <Fees
             brand={brand}
@@ -172,6 +194,13 @@ export default function Home() {
             dashboard={(id) => navigate('Fees', undefined, id)}
           />
           <AcademyOverview data={data} navigate={navigate} />
+          <button
+            type="button"
+            className="mt-4 rounded-xl border bg-white px-4 py-2 text-sm font-semibold hover:bg-slate-50"
+            onClick={() => navigate('Exams', 'Rankings')}
+          >
+            View institute rankings
+          </button>
         </>
       );
     if (tab === 'Overview')
@@ -194,14 +223,34 @@ export default function Home() {
     const records = (
       <RecordsPanel refresh={refresh} tab={tab} data={data} query={query} setQuery={setQuery} />
     );
-    if (tab === 'Results' && role === 'ADMIN')
+    if (tab === 'Results' && ['ADMIN', 'FACULTY', 'STUDENT', 'PARENT'].includes(role))
       return (
-        <>
-          <div className="mb-3 flex justify-end">
-            <ResultImport refresh={refresh} />
-          </div>
-          {records}
-        </>
+        <AssessmentResults
+          key={role + section}
+          role={role}
+          target={section}
+          batches={data.batches ?? []}
+          openSeries={() => navigate('Exams', 'Series results')}
+          imports={
+            (admin || !!data.results?.length) && (
+              <>
+                {admin && (
+                  <div className="mb-3 flex justify-end">
+                    <ResultImport refresh={refresh} />
+                  </div>
+                )}
+                <RecordsPanel
+                  title="Imported exam results"
+                  refresh={refresh}
+                  tab="Results"
+                  data={data}
+                  query={query}
+                  setQuery={setQuery}
+                />
+              </>
+            )
+          }
+        />
       );
     return tab === 'Attendance' ? <Attendance>{records}</Attendance> : records;
   };
@@ -213,13 +262,13 @@ export default function Home() {
       brand={brand}
       tab={recordForm === 'student' ? 'Students' : recordForm === 'academy' ? 'Academies' : tab}
       navigate={navigate}
-      create={setRecordForm}
+      create={createRecord}
       refresh={refresh}
       search={
         creatingAcademy ? (
           <span className="mr-auto pl-2 text-sm">Academy setup</span>
         ) : (
-          <QuickMenu navigate={navigate} create={setRecordForm} data={data} role={role} />
+          <QuickMenu navigate={navigate} create={createRecord} data={data} role={role} />
         )
       }
       logout={async () => {
@@ -245,11 +294,11 @@ export default function Home() {
         key={tab}
         className="motion-safe:animate-reveal mx-auto max-w-[1680px] pb-6 [&>footer]:py-4 [&>footer]:text-xs [&>footer]:text-slate-500"
       >
-        {(!recordForm || recordForm === 'batch') && !overview && section !== 'Create paper' && (
-          <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={setRecordForm} />
+        {!recordForm && !batchForm && !overview && section !== 'Create paper' && (
+          <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={createRecord} />
         )}
         {error && <Notice>{error}</Notice>}
-        {(!recordForm || recordForm === 'batch') && renderTab()}
+        {!recordForm && renderTab()}
         {!admin && !recordForm && (
           <footer>
             Development foundation · Demo seed data is illustrative · Integrations are not connected
@@ -260,7 +309,6 @@ export default function Home() {
         <RecordForm
           key={recordForm}
           onAcademyLock={setCreatingAcademy}
-          programs={data.programs}
           kind={recordForm}
           batches={data.batches || []}
           onDone={refresh}
