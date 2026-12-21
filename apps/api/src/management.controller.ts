@@ -32,6 +32,7 @@ const slug = z
   .refine((x) => x !== 'platform');
 const batchFields = z.strictObject({ name: label, program: label });
 const batchLinks = {
+  terms: true,
   students: true,
   teachers: true,
   resources: true,

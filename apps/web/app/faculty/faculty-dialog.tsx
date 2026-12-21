@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type SubmitEvent } from 'react';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
@@ -130,7 +130,7 @@ export function FacultyDialog({
           (a) => a.year.id === x.yearId && a.batch.id === x.batchId && a.subject.id === x.subjectId,
         ),
     );
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || closing || empty || (action.kind === 'assign' && !data)) return;
     const values = Object.fromEntries(new FormData(e.currentTarget));

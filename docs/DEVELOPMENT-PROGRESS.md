@@ -404,3 +404,32 @@ Scheduling and editing write durable batch notifications in the same database tr
 The additive timetable notices migration was rehearsed against an encrypted copy and a clean database, then applied to local XAMPP MariaDB. Schema drift check passed. Mock Chrome checks at 320 and 1280 px verified the edit page, prefilled fields, moving the start earlier with the time picker, checking availability, saving, and the notification read and navigation flow.
 
 The complete isolated MariaDB security suite and production build passed. Timetable tests covered early rescheduling, earlier session retention, tenant and faculty restrictions, an already started class, duplicate edit rejection, and read status for student and parent accounts.
+
+## 2026-12-21 - Faculty form maintenance
+Replaced deprecated React FormEvent with SubmitEvent in FacultyDialog. Web type check, isolated build validation and mocked create-page checks at 320 and 1280 px passed. Restarted local development services; web and API health returned HTTP 200. The originally reported console message was not supplied, so its cause remains unconfirmed.
+
+## 2026-12-21 - Batch-centric academic setup
+
+Academic setup now opens with batch teaching plans. Creating a batch opens its teaching plan. The institute administrator selects the academic year, custom batch start/end dates, multiple subjects and a teacher per subject in one form. Existing curriculum and teacher assignments remain linked, and additional teachers can be added. The directory shows each subject, assigned teachers and their scheduled weekly times. The Schedule class button prefills the existing timetable form. Faculty assignment removal continues through the existing Faculty workflow.
+
+An additive BatchTerm migration stores dates per academy, year and batch. Legacy batches use academic-year bounds until a term is configured. Batch plan writes are scoped and transactional under the calendar lock, preserve existing subjects and teaching assignments, and reject dates excluding existing scheduled sessions. Timetable preview and save enforce the batch dates. Existing role access continues to use academic-year and membership rules. Applied the reviewed migration to local XAMPP after an encrypted snapshot and restored upgrade rehearsal. Schema drift passed. Mock Chrome tests at 320 and 1280 px verified five-subject selection, teacher selection, date prefills, save payload, schedule navigation and layout.
+
+Full isolated security suite passed on rerun, including five subject mappings, distinct faculty assignments, duplicate submission, foreign scope and class date bounds. Production build and final separate API/web type checks passed. Local web and API returned HTTP 200.
+
+## 2026-12-21 - Academic planning usability
+
+Added current active-student counts, subject/teacher totals, batch period status and incomplete-plan indicators. Copy setup imports subjects and optionally assigned teachers into an editable draft. Saving uses tenant-scoped validation, calendar locking and idempotent bulk records; dates and existing schedule history are preserved. Scheduling several weekdays uses a single transaction and checks all selected days for conflicts. Free-time suggestions must work across every selected day. The read-only weekly timetable and faculty availability view use the already scoped calendar response. Cancelled classes retain their reserved slots.
+
+Added Phase 1 basic syllabus tracking with named topics, completion counts and percentages. Institute Super Admin can add/rename topics, remove unused topics with confirmation and mark completion. Assigned faculty can update completion during the active batch period. Other roles and other academies are denied. Version checks prevent stale changes, and completion/reopening and admin edits are audited. Advanced visual scheduling, temporary substitute teacher workflow and detailed learning automation remain in Phase 2 after Gate 1. Applied the additive syllabus migration after an encrypted local backup and successful restored upgrade rehearsal. Local Prisma drift check and mocked Chrome checks at 320 and 1280 px passed for copy, multi-day scheduling, weekly availability and syllabus completion.
+
+Production build, full isolated MariaDB security suite and migration replay passed on rerun. Tests covered copied multiple faculty, cross-tenant denial, atomic rollback of a multi-day clash, duplicate booking rejection, syllabus topic creation/rename/removal, stale progress version, assigned faculty completion, revocation and student/parent denial. Local web and API returned HTTP 200.
+
+## 2026-12-21 - Faculty-owned syllabus planning
+Owner clarified that faculty should plan the syllabus. Assigned faculty can add, rename and remove unused topics in their own batch/subject before or during the batch period, and mark completion during the active period. Institute Super Admin monitors progress and retains correction access. Calendar locking, assignment checks, stale-write guards, history and tenant permissions remain enforced. No migration required.
+
+Super Admin syllabus defaults to monitoring, with a separate Manage corrections action. Production build, final web type check, isolated API security suite and mocked Chrome workflow checks at 320 and 1280 px passed, including upcoming faculty planning, active completion, expired term denial, revocation and admin monitor/correction UI. Local web and API returned HTTP 200.
+
+## 2026-12-21 - Registration console fix
+Reproduced a React effect-cleanup warning in the shared student/academy RecordForm development bundle. The mount effect implicitly returned window.scrollTo(). Changed it to a block-bodied effect with no return and updated the submit event to SubmitEvent. Both mock registration payloads and the success flow passed with no captured console errors. No schema or registration permission changes.
+
+Verified both registration success paths through component unmount, including academy setup-code acknowledgement, with zero captured React console errors at 320 and 1280 px. Full isolated security suite and production build passed. Local web and API returned HTTP 200.

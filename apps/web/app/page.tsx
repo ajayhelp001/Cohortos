@@ -23,6 +23,7 @@ import { RecordsPanel } from './workspace/records-panel';
 import { RoleOverview } from './dashboard/role-overview';
 import { PageHeader } from './workspace/page-header';
 const AcademicSetup = dynamic(() => import('./academics/academic-setup'));
+const FacultySyllabus = dynamic(() => import('./academics/syllabus').then(module => module.FacultySyllabus));
 const InactiveStudents = dynamic(() => import('./students/inactive-students'));
 const Faculty = dynamic(() => import('./faculty/faculty'));
 const Fees = dynamic(() => import('./tuition/fees'));
@@ -115,6 +116,7 @@ export default function Home() {
           initialQuery={query}
           programs={data.programs ?? []}
           refresh={refresh}
+          configure={(id) => navigate('Academic setup', 'batch-plan:' + id)}
           open={(part) => navigate('Batches', part, query)}
         />
       );
@@ -144,14 +146,14 @@ export default function Home() {
     if (tab === 'Timetable') {
       const [type, date, child] = section.split(':');
       return <Timetable key={section} role={role} revision={data} faculty={() => navigate('Faculty')}
-        initialDate={type === 'notice' ? date : undefined} initialChild={child || undefined} />;
+        initialDate={type === 'notice' || type === 'schedule' ? date : undefined} initialChild={type === 'notice' ? child || undefined : undefined} initialAssignment={type === 'schedule' ? child : undefined} backToPlan={type === 'schedule' ? () => navigate('Academic setup') : undefined} />;
     }
     if (tab === 'Inactive students' && role === 'PLATFORM')
       return <InactiveStudents revision={data} refresh={refresh} />;
     if (tab === 'Faculty' && admin)
       return <Faculty revision={data} openSetup={() => navigate('Academic setup')} />;
     if (tab === 'Academic setup' && admin)
-      return <AcademicSetup revision={data} refresh={refresh} newBatch={() => createRecord('batch')} />;
+      return <AcademicSetup key={section} initialBatch={section.startsWith('batch-plan:') ? section.slice(11) : undefined} revision={data} refresh={refresh} newBatch={() => createRecord('batch')} scheduleClass={(assignment, date) => navigate('Timetable', `schedule:${date}:${assignment}`)} />;
     if (tab === 'Students')
       return (
         <Directory
@@ -223,6 +225,7 @@ export default function Home() {
     const records = (
       <RecordsPanel refresh={refresh} tab={tab} data={data} query={query} setQuery={setQuery} />
     );
+    if (tab === 'Batches' && role === 'FACULTY') return <>{records}<FacultySyllabus /></>;
     if (tab === 'Results' && ['ADMIN', 'FACULTY', 'STUDENT', 'PARENT'].includes(role))
       return (
         <AssessmentResults

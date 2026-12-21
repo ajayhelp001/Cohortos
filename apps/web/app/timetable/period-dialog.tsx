@@ -67,9 +67,15 @@ export function PeriodDialog({
   const original = edit.kind === 'reschedule' ? edit.lesson : undefined;
   const [teachers, setTeachers] = useState<Teacher[]>();
   const [first, setFirst] = useState(edit.date);
-  const [times, setTimes] = useState<TimeSlot>({ startTime: original?.start ?? '09:00', endTime: original?.end ?? '10:00' });
-  const [assignment, setAssignment] = useState(original?.assignmentId ?? '');
+  const [times, setTimes] = useState<TimeSlot>({
+    startTime: original?.start ?? '09:00',
+    endTime: original?.end ?? '10:00',
+  });
+  const [assignment, setAssignment] = useState(
+    original?.assignmentId ?? ('assignmentId' in edit ? edit.assignmentId : undefined) ?? '',
+  );
   const [weekly, setWeekly] = useState(original?.continues ?? true);
+  const [weekdays, setWeekdays] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { kind } = edit;
@@ -85,20 +91,33 @@ export function PeriodDialog({
     setError('');
   }
   function currentSchedule(form: HTMLFormElement) {
-    return { ...scheduleFields(form, weekly), ...(original ? { lessonId: original.id, fromDate: edit.date } : {}) };
+    return {
+      ...scheduleFields(form, weekly),
+      ...(original ? { lessonId: original.id, fromDate: edit.date } : {}),
+      ...(kind === 'schedule' && weekly && weekdays !== null ? { weekdays } : {}),
+    };
   }
   async function checkAvailability(fields: ReturnType<typeof currentSchedule>) {
     resetPreview();
-    if (Object.values(fields).some((value) => !value)) {
+    if (
+      Object.values(fields).some((value) => !value) ||
+      ('weekdays' in fields && !fields.weekdays?.length)
+    ) {
       setError('Choose a teaching assignment, dates and times before checking availability.');
       return;
     }
     const request = sequence.current;
     setChecking(true);
     try {
-      const result = await api<Availability>(
-        'timetable/preview?' + new URLSearchParams(Object.entries(fields)),
-      );
+      const result =
+        'weekdays' in fields
+          ? await api<Availability>('timetable/preview-weekly', 'POST', fields)
+          : await api<Availability>(
+              'timetable/preview?' +
+                new URLSearchParams(
+                  Object.entries(fields).map(([key, value]) => [key, String(value)]),
+                ),
+            );
       if (request === sequence.current)
         setPreview({ ...result, signature: JSON.stringify(fields) });
     } catch (error) {
@@ -129,8 +148,8 @@ export function PeriodDialog({
   }, [dialog, scheduling, isFormPage]);
   const choices = teachers?.flatMap((t) =>
     t.assignments
-      .filter((a) => a.year.endsOn.slice(0, 10) >= today())
-      .map((a) => ({ ...a, teacher: t.name })),
+      .filter((a) => (a.term ?? a.year).endsOn.slice(0, 10) >= today())
+      .map((a) => ({ ...a, bounds: a.term ?? a.year, teacher: t.name })),
   );
   const current = choices?.find((a) => a.id === assignment);
   const empty = scheduling && choices?.length === 0;
@@ -144,16 +163,15 @@ export function PeriodDialog({
     e.preventDefault();
     if (closing || busy || empty) return;
     const values = Object.fromEntries(new FormData(e.currentTarget));
-    const payload =
-      scheduling
-        ? currentSchedule(e.currentTarget)
-        : kind === 'holiday'
-          ? values
-          : {
-              date: edit.date,
-              confirmed: true,
-              ...('lesson' in edit ? { lessonId: edit.lesson.id } : {}),
-            };
+    const payload = scheduling
+      ? currentSchedule(e.currentTarget)
+      : kind === 'holiday'
+        ? values
+        : {
+            date: edit.date,
+            confirmed: true,
+            ...('lesson' in edit ? { lessonId: edit.lesson.id } : {}),
+          };
     if (
       scheduling &&
       (!preview || preview.conflicts.length || preview.signature !== JSON.stringify(payload))
@@ -164,10 +182,20 @@ export function PeriodDialog({
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ changed?: boolean }>('timetable', 'POST', { action: kind, ...payload });
+      const result =
+        'weekdays' in payload
+          ? await api<{ changed?: boolean; firstDate?: string }>(
+              'timetable/schedule-weekly',
+              'POST',
+              payload,
+            )
+          : await api<{ changed?: boolean; firstDate?: string }>('timetable', 'POST', {
+              action: kind,
+              ...payload,
+            });
       if (result.changed === false) toast.info('Schedule already matches these details');
       else toast.success(messages[kind]);
-      const date = String(values.firstDate || values.date || edit.date);
+      const date = result.firstDate ?? String(values.firstDate || values.date || edit.date);
       if (isFormPage) saved(date);
       else dismiss(() => saved(date));
     } catch (e) {
@@ -218,8 +246,9 @@ export function PeriodDialog({
             <>
               {original && (
                 <p className="rounded-xl border bg-slate-50 p-3 text-slate-700">
-                  Editing {original.subject} for {original.batch} from {dateLabel(edit.date)} onward.
-                  Earlier sessions and attendance are preserved. Students and linked parents will receive an in-app update.
+                  Editing {original.subject} for {original.batch} from {dateLabel(edit.date)}{' '}
+                  onward. Earlier sessions and attendance are preserved. Students and linked parents
+                  will receive an in-app update.
                 </p>
               )}
               <SelectField
@@ -235,7 +264,7 @@ export function PeriodDialog({
                 onValueChange={(v) => {
                   resetPreview();
                   setAssignment(v);
-                  const y = choices.find((a) => a.id === v)?.year;
+                  const y = choices.find((a) => a.id === v)?.bounds;
                   if (y && (first < y.startsOn.slice(0, 10) || first > y.endsOn.slice(0, 10)))
                     setFirst([today(), y.startsOn.slice(0, 10)].sort()[1]);
                 }}
@@ -244,7 +273,7 @@ export function PeriodDialog({
                 <p className="break-words text-xs text-slate-600">
                   {current.subject.name} · {current.teacher} · {current.batch.name}
                   <br />
-                  {dateLabel(current.year.startsOn)} – {dateLabel(current.year.endsOn)}
+                  {dateLabel(current.bounds.startsOn)} – {dateLabel(current.bounds.endsOn)}
                 </p>
               )}
               <label className={labelStyle}>
@@ -255,7 +284,8 @@ export function PeriodDialog({
                   name="firstDate"
                   value={first}
                   required
-                  min={today()}
+                  min={[today(), current?.bounds.startsOn.slice(0, 10) ?? today()].sort()[1]}
+                  max={current?.bounds.endsOn.slice(0, 10)}
                   onChange={(e) => setFirst(e.target.value)}
                 />
                 <Hint name="firstDate" />
@@ -286,16 +316,53 @@ export function PeriodDialog({
                   }}
                   className="size-4 accent-[var(--brand)]"
                 />
-                Repeat every {first ? dayName(first) : 'week'}
+                {kind === 'schedule'
+                  ? 'Repeat weekly'
+                  : `Repeat every ${first ? dayName(first) : 'week'}`}
               </label>
+              {kind === 'schedule' && weekly && (
+                <fieldset className="grid gap-2">
+                  <legend className="mb-1 font-medium">Teaching days</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {[1, 2, 3, 4, 5, 6, 0].map((dow) => {
+                      const selected = weekdays ?? [new Date(first || edit.date).getUTCDay()];
+                      const active = selected.includes(dow);
+                      return (
+                        <button
+                          key={dow}
+                          type="button"
+                          aria-pressed={active}
+                          className={active ? primary : secondary}
+                          onClick={() => {
+                            setWeekdays(
+                              active
+                                ? selected.filter((day) => day !== dow)
+                                : [...selected, dow].sort((a, b) => a - b),
+                            );
+                            resetPreview();
+                          }}
+                        >
+                          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dow]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    All chosen days use the same time and are checked together.
+                  </p>
+                </fieldset>
+              )}
               {weekly && (
                 <Field
                   key={assignment}
                   type="date"
                   name="lastDate"
                   label="Repeat through"
-                  defaultValue={current?.id === original?.assignmentId && original?.continues
-                    ? original.lastDate : current?.year.endsOn.slice(0, 10)}
+                  defaultValue={
+                    current?.id === original?.assignmentId && original?.continues
+                      ? original.lastDate
+                      : current?.bounds.endsOn.slice(0, 10)
+                  }
                 />
               )}
               <section
@@ -347,7 +414,8 @@ export function PeriodDialog({
                               {slot.reason} booked
                             </span>
                             <p className="mt-2 font-semibold">
-                              {dayName(slot.date)}, {dateLabel(slot.date)} / {slot.start}?{slot.end} IST
+                              {dayName(slot.date)}, {dateLabel(slot.date)} / {slot.start}?{slot.end}{' '}
+                              IST
                             </p>
                             <p className="mt-1 break-words text-sm">
                               {slot.batch} / {slot.subject} / {slot.teacher}
@@ -396,7 +464,9 @@ export function PeriodDialog({
           <>
             <Field name="name" label="Holiday name" placeholder="Institute holiday" />
             <Field type="date" name="date" label="Date" defaultValue={edit.date} />
-            <p>All batches will show this holiday. Scheduled classes on this date will be paused.</p>
+            <p>
+              All batches will show this holiday. Scheduled classes on this date will be paused.
+            </p>
           </>
         ) : (
           <>
@@ -448,7 +518,9 @@ export function PeriodDialog({
   );
   if (isFormPage)
     return (
-      <section className="min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm">{form}</section>
+      <section className="min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm">
+        {form}
+      </section>
     );
   return (
     <dialog

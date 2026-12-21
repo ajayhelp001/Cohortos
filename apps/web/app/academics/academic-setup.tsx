@@ -1,10 +1,13 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { Plus, CalendarDays, BookOpen, Layers, GraduationCap } from 'lucide-react';
+import { Plus, CalendarDays, BookOpen, Layers, GraduationCap, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Notice, Input } from '../shared/feedback';
 import { SetupForm, type Kind, type Setup } from './setup-dialog';
+import { BatchPlan } from './batch-plan';
+import { Progress, SyllabusTracker, type SyllabusTarget } from './syllabus';
+import { today, shift } from '../timetable/calendar';
 
 const button =
   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold transition hover:bg-slate-50';
@@ -57,16 +60,25 @@ export default function AcademicSetup({
   revision,
   refresh,
   newBatch,
+  scheduleClass,
+  initialBatch,
 }: {
   revision: unknown;
   refresh: () => Promise<void>;
   newBatch: () => void;
+  scheduleClass: (assignmentId: string, date: string) => void;
+  initialBatch?: string;
 }) {
   const [data, setData] = useState<Setup>();
   const [kind, setKind] = useState<Kind>();
+  const [plan, setPlan] = useState<{ yearId?: string; batchId?: string } | undefined>(() =>
+    initialBatch ? { batchId: initialBatch } : undefined,
+  );
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
+  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
+  const [syllabusTarget, setSyllabusTarget] = useState<SyllabusTarget>();
   useEffect(() => {
     let active = true;
     setError('');
@@ -102,25 +114,93 @@ export default function AcademicSetup({
   for (const row of assignments) {
     const key = row.yearId + '/' + row.batchId;
     const list = groups.get(key) ?? [];
-    list.push(names.get(row.subjectId) ?? 'Unknown subject');
+    list.push(row.subjectId);
     groups.set(key, list);
   }
   const ready = years.length && batches.length && subjects.length;
-  const rows = years.flatMap((y) =>
-    batches.flatMap((b) => {
-      const key = y.id + '/' + b.id;
-      const subjects = groups.get(key);
-      if (
-        !subjects ||
-        ![y.name, b.name, b.program, ...subjects]
+  const assignedTeachers = data.teaching ?? [];
+  const scheduled = new Set(
+    (data.lessons ?? [])
+      .filter((l) => {
+        const next =
+          l.firstDate > today()
+            ? l.firstDate
+            : shift(today(), (l.weekday - new Date(today()).getUTCDay() + 7) % 7);
+        return next <= l.lastDate && (!l.stoppedOn || next < l.stoppedOn);
+      })
+      .map((l) => l.assignmentId),
+  );
+  const rows = batches
+    .flatMap((batch) => {
+      const configured = years.filter((y) => groups.has(y.id + '/' + batch.id));
+      return (configured.length ? configured : [undefined]).map((year) => ({
+        batch,
+        year,
+        subjects: year ? (groups.get(year.id + '/' + batch.id) ?? []) : [],
+        term:
+          year &&
+          ((data.terms ?? []).find((t) => t.yearId === year.id && t.batchId === batch.id) ?? year),
+      }));
+    })
+    .map((r) => {
+      const teachers = assignedTeachers.filter(
+        (t) => t.yearId === r.year?.id && t.batchId === r.batch.id,
+      );
+      const missing = r.subjects.filter((id) => !teachers.some((t) => t.subjectId === id)).length;
+      const unscheduled = r.subjects.filter(
+        (id) =>
+          teachers.some((t) => t.subjectId === id) &&
+          !teachers.some((t) => t.subjectId === id && scheduled.has(t.id)),
+      ).length;
+      return {
+        ...r,
+        teachers,
+        missing,
+        unscheduled,
+        incomplete:
+          (!r.term || r.term.endsOn.slice(0, 10) >= today()) &&
+          (!r.subjects.length || missing > 0 || unscheduled > 0),
+      };
+    })
+    .filter(
+      (r) =>
+        (!onlyIncomplete || r.incomplete) &&
+        [
+          r.batch.name,
+          r.batch.program,
+          r.year?.name,
+          ...r.subjects.map((id) => names.get(id)),
+          ...(data.teaching ?? [])
+            .filter((t) => t.yearId === r.year?.id && t.batchId === r.batch.id)
+            .map((t) => t.teacher),
+        ]
           .join(' ')
           .toLowerCase()
-          .includes(query.trim().toLowerCase())
-      )
-        return [];
-      return [{ key, year: y.name, batch: b.name, program: b.program, subjects: subjects.sort() }];
-    }),
-  );
+          .includes(query.trim().toLowerCase()),
+    );
+  if (syllabusTarget)
+    return (
+      <SyllabusTracker
+        target={syllabusTarget}
+        admin
+        back={() => {
+          setSyllabusTarget(undefined);
+          setRetry((v) => v + 1);
+        }}
+      />
+    );
+  if (plan)
+    return (
+      <BatchPlan
+        data={data}
+        initial={plan}
+        close={() => setPlan(undefined)}
+        saved={() => {
+          setPlan(undefined);
+          setRetry((v) => v + 1);
+        }}
+      />
+    );
   if (kind)
     return (
       <SetupForm
@@ -131,13 +211,15 @@ export default function AcademicSetup({
           setKind(undefined);
           setRetry((v) => v + 1);
           if (kind === 'program')
-            void refresh().catch(() => toast.warning('Program saved. Refresh before creating a batch.'));
+            void refresh().catch(() =>
+              toast.warning('Program saved. Refresh before creating a batch.'),
+            );
         }}
       />
     );
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-3">
+      <div className="order-2 grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-3">
         <Catalogue
           title="Academic years"
           icon={CalendarDays}
@@ -166,11 +248,11 @@ export default function AcademicSetup({
           add={() => setKind('subject')}
         />
       </div>
-      <section className="min-w-0 rounded-2xl border border-black/5 bg-white p-4 shadow-sm sm:p-5">
+      <section className="order-1 min-w-0 rounded-2xl border border-black/5 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="mr-auto flex items-center gap-2 font-semibold">
             <GraduationCap size={20} />
-            Batch subjects
+            Batch teaching plans
           </h2>
           <button className={button} onClick={newBatch}>
             <Plus size={16} />
@@ -179,12 +261,12 @@ export default function AcademicSetup({
           <button
             className="min-h-11 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] disabled:opacity-50"
             disabled={!ready}
-            onClick={() => setKind('assignment')}
+            onClick={() => setPlan({})}
           >
-            Assign subject
+            Configure batch
           </button>
         </div>
-        {!ready ? (
+        {!ready && (
           <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
             To assign a subject, add{' '}
             {[
@@ -196,41 +278,205 @@ export default function AcademicSetup({
               .join(' and ')}
             .
           </p>
-        ) : !assignments.length ? (
-          <p className="py-8 text-center text-sm text-slate-500">
-            Choose Assign subject to link your first class to an academic year.
-          </p>
-        ) : (
+        )}
+        {batches.length > 0 && (
           <>
             <Input
               aria-label="Filter batch subjects"
-              placeholder="Filter by year, program, batch or subject"
+              placeholder="Search batch, subject or teacher"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="my-4 h-11 w-full rounded-xl border px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--brand)] sm:max-w-sm"
             />
-            {rows.map((r) => (
-              <div
-                key={r.key}
-                className="grid min-w-0 gap-2 break-words border-t py-4 text-sm md:grid-cols-[1fr_2fr_3fr]"
-              >
-                <span className="text-slate-600">{r.year}</span>
-                <div className="font-semibold">
-                  {r.batch}
-                  <div className="text-xs font-normal text-slate-500">{r.program}</div>
-                </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  {r.subjects.map((name) => (
-                    <span
-                      key={name}
-                      className="min-w-0 rounded-lg bg-[color-mix(in_srgb,var(--brand)_9%,white)] px-3 py-1.5"
+            <label className="mb-4 flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={onlyIncomplete}
+                onChange={(e) => setOnlyIncomplete(e.target.checked)}
+                className="size-4 accent-[var(--brand)]"
+              />{' '}
+              Show incomplete plans only
+            </label>
+            <div className="grid gap-3">
+              {rows.map((r) => (
+                <article
+                  key={r.batch.id + '/' + (r.year?.id ?? '')}
+                  className="min-w-0 rounded-xl border p-4 text-sm"
+                >
+                  <header className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 break-words">
+                      <h3 className="font-semibold">{r.batch.name}</h3>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {r.batch.program}
+                        {r.year && ' · ' + r.year.name}
+                      </p>
+                      {r.term && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          {formatDate(r.term.startsOn)} – {formatDate(r.term.endsOn)}
+                          {!data.terms?.some(
+                            (t) => t.yearId === r.year?.id && t.batchId === r.batch.id,
+                          ) && ' · academic year dates'}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      className={button}
+                      onClick={() => setPlan({ batchId: r.batch.id, yearId: r.year?.id })}
                     >
-                      {name}
+                      <Pencil size={15} /> {r.year ? 'Edit plan' : 'Set up batch'}
+                    </button>
+                  </header>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                    {r.batch.activeStudents !== undefined && (
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1.5">
+                        {r.batch.activeStudents} active students
+                      </span>
+                    )}
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1.5">
+                      {r.subjects.length} subjects
                     </span>
-                  ))}
-                </div>
-              </div>
-            ))}
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1.5">
+                      {new Set(r.teachers.map((t) => t.memberId)).size} teachers
+                    </span>
+                    {r.term && (
+                      <span className="rounded-lg bg-slate-100 px-2.5 py-1.5">
+                        {r.term.endsOn.slice(0, 10) < today()
+                          ? 'Ended'
+                          : r.term.startsOn.slice(0, 10) > today()
+                            ? 'Upcoming'
+                            : 'Active'}
+                      </span>
+                    )}
+                    {r.term && r.term.endsOn.slice(0, 10) >= today() && (
+                      <span
+                        className={
+                          'rounded-lg px-2.5 py-1.5 font-medium ' +
+                          (r.incomplete
+                            ? 'bg-amber-50 text-amber-900'
+                            : 'bg-emerald-50 text-emerald-800')
+                        }
+                      >
+                        {r.incomplete
+                          ? [
+                              r.missing ? `${r.missing} missing teachers` : '',
+                              r.unscheduled ? `${r.unscheduled} unscheduled subjects` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : 'Schedule configured'}
+                      </span>
+                    )}
+                  </div>
+                  {r.subjects.length ? (
+                    <div className="mt-3 divide-y rounded-lg border">
+                      <div className="grid grid-cols-[1fr_1fr] gap-2 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+                        <span>{r.subjects.length} subjects</span>
+                        <span>Teaching faculty / timetable</span>
+                      </div>
+                      {r.subjects.map((id) => {
+                        const teachers = (data.teaching ?? []).filter(
+                          (t) =>
+                            t.yearId === r.year?.id &&
+                            t.batchId === r.batch.id &&
+                            t.subjectId === id,
+                        );
+                        return (
+                          <div
+                            key={id}
+                            className="grid min-w-0 gap-2 px-3 py-3 sm:grid-cols-[1fr_2fr]"
+                          >
+                            <div className="min-w-0 space-y-2">
+                              <strong className="break-words">{names.get(id)}</strong>
+                              {r.year && (
+                                <>
+                                  <Progress
+                                    total={
+                                      data.syllabus?.find(
+                                        (s) =>
+                                          s.yearId === r.year?.id &&
+                                          s.batchId === r.batch.id &&
+                                          s.subjectId === id,
+                                      )?.total ?? 0
+                                    }
+                                    completed={
+                                      data.syllabus?.find(
+                                        (s) =>
+                                          s.yearId === r.year?.id &&
+                                          s.batchId === r.batch.id &&
+                                          s.subjectId === id,
+                                      )?.completed ?? 0
+                                    }
+                                  />
+                                  <button
+                                    className={button}
+                                    onClick={() =>
+                                      setSyllabusTarget({
+                                        yearId: r.year!.id,
+                                        batchId: r.batch.id,
+                                        subjectId: id,
+                                      })
+                                    }
+                                  >
+                                    <BookOpen size={14} /> Syllabus
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                            <div className="grid min-w-0 gap-2">
+                              {teachers.length ? (
+                                teachers.map((t) => (
+                                  <div
+                                    key={t.id}
+                                    className="flex min-w-0 flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0 break-words">
+                                      <span>{t.teacher}</span>
+                                      {(data.lessons ?? [])
+                                        .filter((l) => l.assignmentId === t.id)
+                                        .map((l) => (
+                                          <p key={l.id} className="mt-1 text-xs text-slate-600">
+                                            {
+                                              ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][
+                                                l.weekday
+                                              ]
+                                            }{' '}
+                                            · {l.startTime}–{l.endTime} IST · from{' '}
+                                            {formatDate(l.firstDate)}
+                                          </p>
+                                        ))}
+                                    </div>
+                                    {r.term &&
+                                      r.term.endsOn.slice(0, 10) >=
+                                        new Date(Date.now() + 330 * 60000)
+                                          .toISOString()
+                                          .slice(0, 10) && (
+                                        <button
+                                          className={button}
+                                          onClick={() =>
+                                            scheduleClass(t.id, r.term!.startsOn.slice(0, 10))
+                                          }
+                                        >
+                                          <CalendarDays size={15} /> Schedule class
+                                        </button>
+                                      )}
+                                  </div>
+                                ))
+                              ) : (
+                                <span className="text-amber-800">Teacher not assigned</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="mt-3 rounded-lg bg-slate-50 p-3 text-slate-600">
+                      Choose an academic year, subjects and teachers to set up this batch.
+                    </p>
+                  )}
+                </article>
+              ))}
+            </div>
             {!rows.length && <p className="text-sm text-slate-500">No matching assignments.</p>}
           </>
         )}

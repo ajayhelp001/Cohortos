@@ -18,9 +18,9 @@ Use the 19-page v2 PDF with v2.1 amendments. Estimates are planning ranges. Revi
 | 1.4 | Database and security | Partial | Complete verified host routing, membership and file checks, automated backup schedule, restore timing and CI. Git intentionally absent in this workspace. |
 | 1.5 | IDs and login | Local flow tested | Confirm SMS delivery, owner access, migration and first sign-in expiry/reissue before production. |
 | 1.6 | Admissions and student records | Core flows tested | Review remaining pilot cases for imports, guardians, staff access, transfers and ID cards. |
-| 1.7A | Academic setup | Local creation and linking tested | Create academic year, programs, subjects and batch relationships. Reject duplicates and foreign academy references. |
+| 1.7A | Academic setup | Batch teaching plans, setup indicators and basic syllabus implemented | Configure batch dates, multiple subjects, subject-wise faculty and copied curriculum. Assigned teachers plan syllabus topics before or during their batch period and mark completion during the active period. Institute Super Admin monitors and can correct records. Verify linked history and foreign academy denial. |
 | 1.7B | Faculty | Local registration, assignment and access tested | Issue FID, assign faculty by subject and batch, restrict rosters, verify reassignment and revocation. |
-| 1.7C | Weekly timetable | Verified locally | Handle recurring periods, holidays and overlapping teacher or batch slots. Allow administrators to edit upcoming sessions and send scoped in-app family updates. Verify faculty, child and parent views. |
+| 1.7C | Weekly timetable | Multi-day scheduling and weekly availability implemented | Handle recurring periods, holidays and overlapping teacher or batch slots, including atomic multi-day saves. Preserve scoped editing and family notices. |
 | 1.8 | Attendance | Verified locally | Add class roster, manual and file entry, corrections and history. Check pending marks, transfer dates and parent totals. |
 | 1.9 | Tuition and gateways | 1.9A locally tested, 1.9B fixture tests passed | Implement dues, partial payments, receipts, refunds and sandbox webhook replay. Only the Institute Super Admin confirms direct receipts. No tuition AutoPay or partner split. See the payment checks below. |
 | 1.10 | Results and communication | Published views available | Preview CSV/OMR, approve, publish once, correct with history and verify recipient deduplication. |
@@ -33,7 +33,7 @@ Use the 19-page v2 PDF with v2.1 amendments. Estimates are planning ranges. Revi
 | --- | --- | --- |
 | 2.1 | Device attendance and automation | Validate supported models at two academies, deduplicate punches, exclude biometric templates. |
 | 2.2 | Brevo mail, alerts and messaging | Verify templates, consent, retries and delivery failures. |
-| 2.3 | Faculty tools | Visual scheduling, assignments, DPP sharing and doubts within the faculty time target. |
+| 2.3 | Faculty tools | Advanced visual scheduling and temporary substitute teachers, assignments, DPP sharing and doubts within the faculty time target. Preserve original lesson/attendance history during substitution. |
 | 2.4 | JEE assessment | Reviewed question bank, timed attempts, reconnect, autosave, scoring and regrading under concurrent load. |
 | 2.5 | Learning | Mistake review, practice recommendations and scoped progress reports. Evaluate local Ask CohortOS only after register and load checks. |
 | 2.6 | Academy operations | CRM, finance extensions, branch controls, custom domains and printable branding. Review Gate 2. |

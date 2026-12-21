@@ -39,6 +39,8 @@ export class FacultyController {
     if (!a.tenantId || !a.memberId || !['ADMIN', 'FACULTY'].includes(a.role))
       throw new ForbiddenException();
     const tenantId = a.tenantId;
+    const terms = await db.batchTerm.findMany({ where: { tenantId } });
+    const periods = new Map(terms.map(term => [term.yearId + '/' + term.batchId, { startsOn: term.startsOn, endsOn: term.endsOn }]));
     const people = await db.membership.findMany({
       where: { ...teacher, tenantId, ...(a.role === 'FACULTY' ? { id: a.memberId } : {}) },
       orderBy: [{ user: { name: 'asc' } }, { id: 'asc' }],
@@ -67,7 +69,7 @@ export class FacultyController {
       code: p.identities[0]?.code ?? null,
       ...p.user,
       batches: p.facultyBatches.map((r) => r.batch),
-      assignments: p.teaching.map((r) => ({ id: r.id, ...r.curriculum })),
+      assignments: p.teaching.map((r) => ({ id: r.id, ...r.curriculum, term: periods.get(r.curriculum.year.id + '/' + r.curriculum.batch.id) })),
     }));
   }
   @Post()

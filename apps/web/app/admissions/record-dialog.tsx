@@ -4,7 +4,7 @@ import { ArrowLeft, Gift, Wallet, Check, UserPlus, Link2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ValidatedForm, Notice } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { ArrowRight, Users, GraduationCap, Building2, ShieldCheck } from 'lucide-react';
 import { type Lead } from './intake';
 import { Portrait } from '../students/portrait';
@@ -38,12 +38,14 @@ export function RecordForm({
   const title = student ? 'Register student' : 'Create academy';
   const Icon = student ? Users : Building2;
   const missing = student && !batches.length;
-  useEffect(() => window.scrollTo(0, 0), []);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
   useEffect(() => {
     if (error || setup) window.scrollTo(0, 0);
   }, [setup, error]);
   const finish = onClose;
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || missing) return;
     if (e.currentTarget.querySelector('[data-photo-busy]')) {

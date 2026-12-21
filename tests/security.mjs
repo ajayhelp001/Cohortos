@@ -198,6 +198,33 @@ export async function testApi(database,port,dir){
     await call(teachingPath,201,admin,{...teach,yearId:upcomingYear.id});
     assert(!(await call('papers',200,teacherSession)).data.batches.some(batch=>batch.id===created.id));
     const link=(await call(teachingPath,201,admin,teach)).data;
+    const syllabusTarget={yearId:teach.yearId,batchId:teach.batchId,subjectId:teach.subjectId};
+    const syllabusPath='syllabus/topics?'+new URLSearchParams(syllabusTarget);
+    const topicInput={...syllabusTarget,action:'add',titles:['Units and dimensions','Kinematics']};
+    await call('syllabus',403,teacherSession,{...topicInput,yearId:outside.id});
+    const futureSyllabus={...syllabusTarget,yearId:upcomingYear.id};
+    await call('syllabus',201,teacherSession,{...futureSyllabus,action:'add',titles:['Future topic']});
+    const futureTopics=(await call('syllabus/topics?'+new URLSearchParams(futureSyllabus),200,teacherSession)).data;
+    assert.equal(futureTopics.canPlan,true);
+    assert.equal(futureTopics.canEdit,false);
+    await call('syllabus',403,teacherSession,{...futureSyllabus,action:'complete',topicId:futureTopics.topics[0].id,version:0,completed:true});
+    await call('syllabus',201,teacherSession,topicInput);
+    await call('syllabus',404,other,topicInput);
+    await call('syllabus',409,admin,topicInput);
+    const syllabus=(await call(syllabusPath,200,teacherSession)).data;
+    const topic=syllabus.topics[0];
+    await call(syllabusPath,404,other);
+    const markTopic={...syllabusTarget,action:'complete',topicId:topic.id,version:topic.version,completed:true};
+    await call('syllabus',201,teacherSession,markTopic);
+    await call('syllabus',409,teacherSession,markTopic);
+    assert.equal((await call('syllabus',200,admin)).data.find(row=>row.subjectId===teach.subjectId&&row.yearId===teach.yearId&&row.batchId===teach.batchId).completed,1);
+    await call('syllabus',409,admin,{...syllabusTarget,action:'remove',topicId:topic.id,version:1,confirmed:true});
+    const unused=syllabus.topics[1];
+    await call('syllabus',201,teacherSession,{...syllabusTarget,action:'rename',topicId:unused.id,version:0,title:'Mechanics'});
+    await call('syllabus',409,admin,{...syllabusTarget,action:'rename',topicId:unused.id,version:0,title:'Mechanics'});
+    await call('syllabus',201,teacherSession,{...syllabusTarget,action:'add',titles:['Unused topic']});
+    const freshTopic=(await call(syllabusPath,200,admin)).data.topics.find(t=>t.title==='Unused topic');
+    await call('syllabus',201,teacherSession,{...syllabusTarget,action:'remove',topicId:freshTopic.id,version:0,confirmed:true});
     const assignedWithoutPapers=(await call('papers',200,teacherSession)).data;
     assert(assignedWithoutPapers.batches.some(batch=>batch.id===created.id));
     assert.deepEqual(assignedWithoutPapers.papers,[]);
@@ -358,6 +385,9 @@ export async function testApi(database,port,dir){
     const revoke={action:'remove',assignmentId:link.id,confirmed:true};
     await call(teachingPath,400,admin,{...revoke,confirmed:false});
     await call(teachingPath,201,admin,revoke);
+    await call(syllabusPath,404,teacherSession);
+    await call('syllabus',404,teacherSession,{...topicInput,titles:['Revoked teacher topic']});
+    await call('syllabus',404,teacherSession,{...markTopic,version:1,completed:false});
     assert.deepEqual(await roster(),[]);
     assert(!(await call('papers',200,teacherSession)).data.batches.some(batch=>batch.id===created.id));
     await call('students/'+result.id,404,teacherSession);
@@ -384,6 +414,8 @@ export async function testApi(database,port,dir){
     await verify(result.guardianId,student.guardianMobile,guardianPass);
     const signedIn=await byId('demo',student.mobile,pass);
     const familyLogin=await byId('demo',result.guardianId,guardianPass);
+    await call('syllabus',403,signedIn.cookie);
+    await call('syllabus',403,familyLogin.cookie);
     assert.equal((await week(signedIn.cookie)).lessons[0].subject,'Physics');
     const timetableAlerts=async cookie=>(await call('timetable/notices',200,cookie)).data;
     await call('timetable/notices',403,teacherSession);
@@ -985,6 +1017,49 @@ export async function testApi(database,port,dir){
     console.log('Staff activation, scoped enquiries, follow-up history and single conversion passed');
     console.log('Integration metadata and tenant boundaries passed');
     console.log('Origin, strict inputs, duplicate batch, scoped admission, password and unrelated-user checks passed');
+    const additionalSubjects = [];
+    for (const name of ['Chemistry plan', 'Math plan', 'Biology plan', 'English plan']) {
+      additionalSubjects.push((await call('academics',201,admin,{kind:'subject',name})).data.id);
+    }
+    const plan = {yearId:upcomingYear.id,batchId:created.id,startsOn:'2190-01-10',endsOn:'2190-03-31',subjects:[
+      {subjectId:assignment.subjectId,memberId:teacher.id},
+      {subjectId:additionalSubjects[0],memberId:replacement.id},
+      {subjectId:additionalSubjects[1],memberIds:[teacher.id,replacement.id]},
+      ...additionalSubjects.slice(2).map(subjectId=>({subjectId})),
+    ]};
+    await call('academics/batch-plan',403,teacherSession,plan);
+    await call('academics/batch-plan',400,other,plan);
+    await call('academics/batch-plan',400,admin,{...plan,subjects:[...plan.subjects,{subjectId:foreign.subjects[0].id}]});
+    await call('academics/batch-plan',201,admin,plan);
+    await call('academics/batch-plan',201,admin,plan);
+    const batchPlan=(await call('academics',200,admin)).data;
+    assert.equal(batchPlan.assignments.filter(a=>a.yearId===plan.yearId&&a.batchId===plan.batchId).length,5);
+    const teachers=batchPlan.teaching.filter(a=>a.yearId===plan.yearId&&a.batchId===plan.batchId);
+    assert(teachers.some(t=>t.memberId===teacher.id)&&teachers.some(t=>t.memberId===replacement.id));
+    assert.equal(teachers.filter(t=>t.subjectId===additionalSubjects[1]).length,2);
+    assert.equal(typeof batchPlan.batches.find(b=>b.id===created.id).activeStudents,'number');
+    const slot={action:'schedule',assignmentId:teachers.find(t=>t.memberId===replacement.id).id,firstDate:'2190-01-11',lastDate:'2190-01-11',startTime:'11:00',endTime:'12:00'};
+    await call('timetable',400,admin,{...slot,firstDate:'2190-01-09',lastDate:'2190-01-09'});
+    await call('timetable',201,admin,slot);
+    await call('academics/batch-plan',409,admin,{...plan,startsOn:'2190-01-12'});
+    const {action:_,...single}=slot;
+    const weeklyPlan={...single,firstDate:'2190-01-10',lastDate:'2190-01-17',weekdays:[new Date('2190-01-10').getUTCDay(),new Date('2190-01-11').getUTCDay()]};
+    await call('timetable/preview-weekly',400,admin,{...weeklyPlan,weekdays:[1,1]});
+    await call('timetable/preview-weekly',403,teacherSession,weeklyPlan);
+    await call('timetable/schedule-weekly',404,other,weeklyPlan);
+    const previewWeekly=(await call('timetable/preview-weekly',201,admin,weeklyPlan)).data;
+    assert(previewWeekly.conflicts.some(c=>c.date==='2190-01-11'));
+    assert(previewWeekly.suggestions.length>0);
+    const beforeWeekly=await isolated.weeklyLesson.count({where:{assignmentId:slot.assignmentId}});
+    await call('timetable/schedule-weekly',409,admin,weeklyPlan);
+    assert.equal(await isolated.weeklyLesson.count({where:{assignmentId:slot.assignmentId}}),beforeWeekly);
+    const freeWeekly={...weeklyPlan,startTime:'12:00',endTime:'13:00'};
+    assert.deepEqual((await call('timetable/preview-weekly',201,admin,freeWeekly)).data.conflicts,[]);
+    const booked=(await call('timetable/schedule-weekly',201,admin,freeWeekly)).data;
+    assert.equal(booked.ids.length,2);
+    await call('timetable/schedule-weekly',409,admin,freeWeekly);
+    assert.equal(await isolated.weeklyLesson.count({where:{assignmentId:slot.assignmentId}}),beforeWeekly+2);
+    console.log('Batch plan multi-subject, faculty, idempotency, date boundaries and isolation passed');
     try {
       await examLoad({ db: isolated, call, admin });
     } finally { await isolated.$disconnect(); }

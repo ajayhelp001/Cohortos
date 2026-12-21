@@ -9,6 +9,7 @@ import { TuitionController } from './tuition/tuition.controller';
 import { AttendanceController } from './attendance/attendance.controller';
 import { StudentStatusController } from './student-status.controller';
 import { AcademicsController } from './academics.controller';
+import { SyllabusController } from './syllabus.controller';
 import { TimetableController } from './timetable.controller';
 import { FacultyController } from './faculty.controller';
 import { Module } from '@nestjs/common';
@@ -49,6 +50,7 @@ const origin = approvedOrigin(process.env.APP_ORIGIN, secure);
     CheckoutController,
     ManagementController,
     AcademicsController,
+    SyllabusController,
     FacultyController,
     TimetableController,
     AttendanceController,

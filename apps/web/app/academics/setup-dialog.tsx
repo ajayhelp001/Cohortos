@@ -13,8 +13,12 @@ export type Setup = {
   years: (Item & { startsOn: string; endsOn: string })[];
   programs: (Item & { _count: { batches: number } })[];
   subjects: Item[];
-  batches: Batch[];
+  batches: (Batch & { activeStudents?: number })[];
   assignments: { yearId: string; batchId: string; subjectId: string }[];
+  terms?: { yearId: string; batchId: string; startsOn: string; endsOn: string }[];
+  teaching?: { id: string; yearId: string; batchId: string; subjectId: string; memberId: string; teacher: string }[];
+  lessons?: { id: string; assignmentId: string; weekday: number; startTime: string; endTime: string; firstDate: string; lastDate: string; stoppedOn: string | null }[];
+  syllabus?: { yearId: string; batchId: string; subjectId: string; total: number; completed: number }[];
 };
 const titles = {
   year: 'Add academic year',

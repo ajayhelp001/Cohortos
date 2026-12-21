@@ -82,6 +82,7 @@ model Membership {
   @@unique([tenantId,id])
 }
 model Batch {
+  terms BatchTerm[]
   curriculum BatchSubject[]
   course Program @relation(fields:[tenantId, program], references:[tenantId,name], onDelete:Restrict, onUpdate:Restrict)
   periods EnrollmentPeriod[]
@@ -300,6 +301,7 @@ model Installment {
 }
 
 model AcademicYear {
+  batchTerms BatchTerm[]
   id String @id @default(uuid())
   tenantId String
   tenant Tenant @relation(fields:[tenantId], references:[id])
@@ -331,7 +333,20 @@ model Subject {
   @@unique([tenantId,name])
 }
 
+model BatchTerm {
+  tenantId String
+  yearId String
+  batchId String
+  startsOn DateTime @db.Date
+  endsOn DateTime @db.Date
+  year AcademicYear @relation(fields:[tenantId,yearId], references:[tenantId,id], onDelete:Restrict)
+  batch Batch @relation(fields:[tenantId,batchId], references:[tenantId,id], onDelete:Restrict)
+  @@id([tenantId,yearId,batchId])
+  @@index([tenantId,batchId])
+}
+
 model BatchSubject {
+  syllabus SyllabusTopic[]
   lessons WeeklyLesson[]
   teaching TeachingAssignment[]
   tenantId String
@@ -344,6 +359,20 @@ model BatchSubject {
   @@id([tenantId,yearId,batchId,subjectId])
   @@index([tenantId,batchId])
   @@index([tenantId,subjectId])
+}
+
+model SyllabusTopic {
+  id String @id @default(uuid())
+  tenantId String
+  yearId String
+  batchId String
+  subjectId String
+  title String @db.VarChar(120)
+  completedAt DateTime?
+  completedBy String?
+  version Int @default(0)
+  curriculum BatchSubject @relation(fields:[tenantId,yearId,batchId,subjectId], references:[tenantId,yearId,batchId,subjectId], onDelete:Restrict)
+  @@index([tenantId,yearId,batchId,subjectId], map:"syllabus_topic_scope")
 }
 
 model TeachingAssignment {

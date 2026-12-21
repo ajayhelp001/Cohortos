@@ -5,6 +5,7 @@ export type Assignment = {
   year: Item & { startsOn: string; endsOn: string };
   batch: Batch;
   subject: Item;
+  term?: { startsOn: string; endsOn: string };
 };
 export type Teacher = Item & {
   code: string | null;

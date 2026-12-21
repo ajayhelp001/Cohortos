@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Pencil, Plus, Search } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Pencil, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Panel, Table } from '../shared/panel';
@@ -22,7 +22,7 @@ function BatchForm({
   batch?: Batch;
   programs: string[];
   back: () => void;
-  saved: () => Promise<void>;
+  saved: (createdId?: string) => Promise<void>;
 }) {
   const [custom, setCustom] = useState(!programs.length);
   const [error, setError] = useState('');
@@ -51,9 +51,9 @@ function BatchForm({
                 program,
                 previous: { name: batch.name, program: batch.program },
               });
-            else await api('batches', 'POST', { name, program });
+            const created = !batch ? await api<{ id: string }>('batches', 'POST', { name, program }) : undefined;
             toast.success(batch ? 'Batch updated' : 'Batch created');
-            await saved();
+            await saved(created?.id);
           } catch (err) {
             setError((err as Error).message);
           } finally {
@@ -110,12 +110,14 @@ export function BatchWorkspace({
   programs,
   open,
   refresh,
+  configure,
 }: {
   section: string;
   initialQuery: string;
   programs: { name: string }[];
   open: (section: string) => void;
   refresh: () => Promise<void>;
+  configure?: (batchId: string) => void;
 }) {
   const [rows, setRows] = useState<BatchRow[]>();
   const [error, setError] = useState('');
@@ -163,9 +165,10 @@ export function BatchWorkspace({
         batch={edit}
         programs={names}
         back={back}
-        saved={async () => {
+        saved={async (createdId) => {
           await changed();
-          back();
+          if (createdId && configure) configure(createdId);
+          else back();
         }}
       />
     );
@@ -268,6 +271,7 @@ export function BatchWorkspace({
               {batch.linked ? 'Linked' : 'Empty'}
             </span>,
             <div key="actions" className="flex flex-wrap gap-2">
+              {configure && <button type="button" className={subtle} onClick={() => configure(batch.id)}><BookOpen size={15} className="mr-1 inline" /> Teaching plan</button>}
               <button type="button" className={subtle} onClick={() => open('edit-batch:' + batch.id)}>
                 <Pencil size={15} className="mr-1 inline" />
                 Edit

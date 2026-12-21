@@ -315,3 +315,18 @@ When a slot clashes, the preview offers up to three nearby times that keep the s
 ## Timetable editing and family notifications
 
 Institute administrators can edit an upcoming class from its calendar entry or the Upcoming classes list. Edits apply from the selected session onward. The existing notification bell delivers class scheduling and updates to students and their linked parents.
+
+## 2026-12-21 - Faculty form maintenance
+Updated the faculty submit handler to the current React SubmitEvent type.
+
+## 2026-12-21 - Batch teaching plans
+Added batch-first academic setup, multiple subject and faculty assignments, batch term dates and timetable shortcuts. New batches open their teaching plan.
+
+## 2026-12-21 - Academic planning improvements
+Added batch setup indicators, copy curriculum, atomic multi-day scheduling, weekly faculty availability and scoped basic syllabus progress.
+
+## 2026-12-21 - Faculty syllabus ownership
+Assigned faculty can manage syllabus topic plans and active-period completion. Institute Super Admin monitors progress and can correct records.
+
+## 2026-12-21 - Registration form console fix
+Corrected the shared registration mount effect so React receives no invalid cleanup return.
