@@ -8,4 +8,5 @@ DEMO_PASSWORD=3rFmqVEgGM2_mtjHIbAmM2EE
 NODE_ENV=development
 # Reserved for the upcoming queue/cache implementation.
 REDIS_URL=redis://127.0.0.1:6380
-LOCAL_DEMO_OTP=true
+<!-- LOCAL_DEMO_OTP=true -->
+ 
