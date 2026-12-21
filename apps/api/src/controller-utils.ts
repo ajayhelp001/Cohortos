@@ -1,15 +1,8 @@
-import { ForbiddenException, BadRequestException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { Auth } from './access';
-export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
-  const r = schema.safeParse(body);
-  if (!r.success)
-    throw new BadRequestException(
-      r.error.issues.map((x) => x.path.join('.') + ': ' + x.message).join('; '),
-    );
-  return r.data;
-}
+export { validate as parse } from './validation';
 export function brand(t: {
   id: string;
   slug: string;

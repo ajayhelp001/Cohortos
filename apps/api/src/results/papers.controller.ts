@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { auth, db } from '../access';
 import { facultyBatches, scope } from '../admissions';
 import { audit, parse } from '../controller-utils';
+import { logBackgroundError } from '../error-handling';
 
 const label = z.string().trim().min(1).max(100);
 const question = z.strictObject({
@@ -87,7 +88,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running=false;
   onModuleInit(){
-    this.timer=setInterval(()=>this.expire().catch(()=>console.error('Exam deadline processing failed')),5000);
+    this.timer=setInterval(()=>this.expire().catch(error=>logBackgroundError('exam_deadline_failed',error)),5000);
   }
   onModuleDestroy(){clearInterval(this.timer);}
   async expire(){

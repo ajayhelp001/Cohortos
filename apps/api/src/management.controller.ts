@@ -14,11 +14,11 @@ import {
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
-import { passwordHash } from './security';
+import { demoAcademySlugs, passwordHash } from './security';
 import { issueId } from './identities';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { Auth, auth, db, clearAcademyChallenges } from './access';
+import { Auth, auth, db } from './access';
 import { brand, admin, parse, audit, label } from './controller-utils';
 const email = z
   .string()
@@ -29,7 +29,7 @@ const password = z.string().min(12).max(128);
 const slug = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/)
-  .refine((x) => x !== 'platform');
+  .refine((x) => x !== 'platform' && (process.env.NODE_ENV !== 'production' || !demoAcademySlugs.includes(x)), 'This academy code is reserved.');
 const batchFields = z.strictObject({ name: label, program: label });
 const batchLinks = {
   terms: true,
@@ -157,10 +157,12 @@ export class ManagementController {
     await db.$transaction(async (tx) => {
       const changed = await tx.tenant.updateMany({ where: { id, active: !active }, data: { active } });
       if (!changed.count) throw new ConflictException('Academy status changed. Refresh and try again.');
-      if (!active) await tx.loginSession.deleteMany({ where: { tenantId: id } });
+      if (!active) {
+        await tx.loginSession.deleteMany({ where: { tenantId: id } });
+        await tx.authChallenge.deleteMany({ where: { tenantId: id } });
+      }
       await audit(tx, actor, id, active ? 'ACADEMY_ACTIVATED' : 'ACADEMY_DEACTIVATED');
     });
-    if (!active) clearAcademyChallenges(id);
     return { active };
   }
   @Post('academies') async academy(@Req() req: Request, @Body() body: unknown) {

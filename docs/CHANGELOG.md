@@ -330,3 +330,15 @@ Assigned faculty can manage syllabus topic plans and active-period completion. I
 
 ## 2026-12-21 - Registration form console fix
 Corrected the shared registration mount effect so React receives no invalid cleanup return.
+
+## 2026-12-21 - Master plan 0.1
+Verified client IP at Next ingress, restricted Express proxy trust to the immediate loopback hop, and added spoofing and independent rate bucket regression checks. Existing authentication and examination workflows remain covered by the security suite.
+
+## 2026-12-21 - Master plan 0.2
+Added persistent hashed OTP challenges and transactional database-backed rate buckets. Restart-safe expiry, single-use consumption, concurrent attempts, automatic cleanup and revocation verified. Applied reviewed additive migration locally with encrypted backup and schema parity.
+
+## 2026-12-21 - Master plan 0.3
+Added production CSP nonces, HSTS, opener and permission headers, and disabled client source maps. Student attempts now use a dedicated camera-permitted document, with the workspace camera disabled. Production header scan and desktop/mobile mocked Chrome checks passed.
+
+## 2026-12-21 - Master plan 0.4
+Added pre-listener production safety checks for demo credentials, fixture academies, OTP configuration and test payments. Restricted demo seeding to explicit local development/test environments, and reserved demo academy codes in production. Added actual isolated-process startup and seed regression checks.

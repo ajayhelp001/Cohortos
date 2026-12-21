@@ -18,8 +18,8 @@ type SDK = Window & {
 };
 
 const scripts = new Map<string, Promise<void>>();
-async function openCheckout(order: Order) {
-  const src = order.gateway === 'Cashfree'
+async function loadCheckout(gateway: string) {
+  const src = gateway === 'Cashfree'
     ? 'https://sdk.cashfree.com/js/v3/cashfree.js'
     : 'https://checkout.razorpay.com/v1/checkout.js';
   if (!scripts.has(src)) {
@@ -35,6 +35,9 @@ async function openCheckout(order: Order) {
     }));
   }
   await scripts.get(src);
+}
+
+async function openCheckout(order: Order) {
   const sdk = window as SDK;
   if (order.gateway === 'Cashfree' && sdk.Cashfree) {
     const result = await sdk.Cashfree({mode:'sandbox'}).checkout({
@@ -80,6 +83,9 @@ export function SandboxCheckout({ fee, gateway }: { fee: Installment; gateway: s
     try {
       let current = id;
       if (!checkOnly) {
+        // Load the SDK before reserving an order. The baseline CSP blocks third-party
+        // checkout scripts until the provider has an approved, scoped policy.
+        await loadCheckout(gateway);
         const order = await api<Order>('tuition/sandbox/orders', 'POST', {
           installmentId: fee.id, version: fee.version, paise: due(fee),
         });

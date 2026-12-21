@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { auth, db, mobile } from './access';
 import { issueId } from './identities';
+import { validate as read } from './validation';
 
 const label = z.string().trim().min(1).max(120);
 const followUp = z
@@ -30,11 +31,6 @@ const listing = z.object({
   q: z.string().trim().max(120).default(''),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
-function read<T extends z.ZodTypeAny>(schema: T, input: unknown): z.infer<T> {
-  const parsed = schema.safeParse(input);
-  if (!parsed.success) throw new BadRequestException(parsed.error.issues[0].message);
-  return parsed.data;
-}
 async function authorize(req: Request, adminOnly = false) {
   const a = await auth(req);
   if (!a.tenantId || !a.memberId || (a.role !== 'ADMIN' && (adminOnly || a.role !== 'STAFF')))

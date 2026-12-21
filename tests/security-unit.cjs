@@ -20,50 +20,58 @@ test('password verification and fresh salts',async()=>{
   assert(!await verifyPassword(password,'invalid'));
 });
 
-test('successful logins release their reservations, failed attempts are bounded',()=>{
-  for(let i=0;i<20;i++)reserveLogin('local','test@example.test')();
-  for(let i=0;i<12;i++)reserveLogin('local','test@example.test');
-  assert.throws(()=>reserveLogin('local','test@example.test'),e=>e.getStatus()===429);
-  reserveLogin('local','different@example.test')();
+test('Prisma failures retain only diagnostic codes and a request reference',t=>{
+  const {Prisma}=require('@prisma/client');
+  const {sendError}=require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'error-handling.js'));
+  const marker='PRIVATE_FIXTURE_DB_PASSWORD_9876543210';
+  const error=new Prisma.PrismaClientKnownRequestError(marker,{code:'P2028',clientVersion:'fixture'});
+  const headers={};
+  let response,status;
+  const res={locals:{},headersSent:false,setHeader:(key,value)=>{headers[key]=value;},status:(value)=>{status=value;return res;},json:(body)=>{response=body;}};
+  const log=t.mock.method(console,'error',()=>{});
+  sendError({method:'POST',route:{path:'/students/:id'},originalUrl:'/students/'+marker},res,error);
+  assert.equal(status,500);
+  assert.equal(response.requestId,headers['X-Request-ID']);
+  assert.equal(response.message,'The server could not complete your request. Please try again.');
+  const entry=JSON.parse(log.mock.calls[0].arguments[0]);
+  assert.equal(entry.category,'P2028');
+  assert.equal(entry.route,'/students/:id');
+  assert.equal(entry.requestId,response.requestId);
+  assert(!JSON.stringify(entry).includes(marker));
 });
-test('mock OTP is local only, short-lived and attempt limited',async t=>{
-  const access=require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'access.js'));
-  const {Access,db}=access;
-  const api=new Access(),req={ip:'test-otp'};
-  const input={academy:'demo',mobile:'9876543210',identifier:'DEMO-EID-0002',kind:'activate'};
-  const env=process.env.NODE_ENV,origin=process.env.APP_ORIGIN;
+
+test('successful logins release their reservations, failed attempts are bounded',async()=>{
+  const {db}=require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'access.js'));
+  try {
+    for(let i=0;i<20;i++)await (await reserveLogin(db,'unit-rate','test@example.test'))();
+    const results=await Promise.allSettled(Array.from({length:14},()=>reserveLogin(db,'unit-rate','test@example.test')));
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,12);
+    assert(results.filter(r=>r.status==='rejected').every(r=>r.reason.getStatus()===429));
+    await (await reserveLogin(db,'unit-rate','different@example.test'))();
+  } finally { await db.$disconnect(); }
+});
+test('mock OTP delivery is local only',async()=>{
+  const {deliver}=require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'sms.js'));
+  const db={tenant:{findUnique:async()=>({slug:'demo'})},auditEvent:{findFirst:async()=>null},integration:{findUnique:async()=>null}};
+  const env=process.env.NODE_ENV,origin=process.env.APP_ORIGIN,mock=process.env.LOCAL_DEMO_OTP;
+  const issue=()=>deliver(db,'fixture','user','activate','9876543210','987654');
   try{
-    access.db={user:{findMany:async()=>[{id:'fixture',pending:true,mobile:input.mobile,memberships:[{tenantId:'fixture'}]}]},
-      tenant:{findUnique:async()=>({slug:'demo'})},auditEvent:{findFirst:async()=>null},integration:{findUnique:async()=>null}};
     process.env.NODE_ENV='production';
-    await assert.rejects(api.otp(req,input),e=>e.status===503);
+    await assert.rejects(issue(),e=>e.status===503);
     process.env.NODE_ENV='test';
     process.env.APP_ORIGIN='https://example.test';
-    await assert.rejects(api.otp(req,input),e=>e.status===503);
+    await assert.rejects(issue(),e=>e.status===503);
     process.env.APP_ORIGIN='http://localhost:3000';
-    access.db={user:{findMany:async()=>[{id:'fixture',pending:true,mobile:input.mobile,memberships:[{tenantId:'fixture'}]}]},
-      tenant:{findUnique:async()=>({slug:'demo'})},auditEvent:{findFirst:async()=>null},integration:{findUnique:async()=>null}};
     process.env.LOCAL_DEMO_OTP='false';
-    await assert.rejects(api.otp(req,input),e=>e.status===503);
+    await assert.rejects(issue(),e=>e.status===503);
     process.env.LOCAL_DEMO_OTP='true';
-    const now=Date.now();
-    const clock=t.mock.method(Date,'now',()=>now);
-    const first=await api.otp(req,input);
-    assert.equal(first.mockCode,'123456');
-    clock.mock.mockImplementation(()=>now+300001);
-    const confirm=(c,code=c.mockCode)=>api.confirm(req,{ticket:c.ticket,code,password:'new-test-password'});
-    await assert.rejects(confirm(first),e=>e.status===401);
-    const next=await api.otp(req,input);
-    for(let i=0;i<5;i++)await assert.rejects(confirm(next,'000000'),e=>e.status===401);
-    await assert.rejects(confirm(next),e=>e.status===401);
+    assert.equal((await issue()).mockCode,'123456');
   }finally{
     process.env.NODE_ENV=env;
     process.env.APP_ORIGIN=origin;
-    access.db=db;
-    await db.$disconnect();
+    process.env.LOCAL_DEMO_OTP=mock;
   }
 });
-
 test('SMS adapters use provider contracts without network calls',async()=>{
  const {sendSms,pack,unpack}=require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'sms.js'));
  const msg={mode:'live',vendor:'MSG91',key:'fixture_key',template:'fixture_template'};

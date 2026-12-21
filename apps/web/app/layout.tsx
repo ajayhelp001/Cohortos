@@ -3,6 +3,8 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/manrope';
 import './globals.css';
 import { Notifications } from './shared/feedback';
+// Next's inline bootstrap scripts must receive the request-specific CSP nonce.
+export const dynamic = 'force-dynamic';
 export const viewport: Viewport = { interactiveWidget: 'resizes-content' };
 export const metadata: Metadata = {
   title: 'CohortOS',

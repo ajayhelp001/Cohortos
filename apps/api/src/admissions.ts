@@ -18,6 +18,7 @@ import type { Request } from 'express';
 import { Auth, auth, db, mobile } from './access';
 import { issueId } from './identities';
 import { z } from 'zod';
+import { validate as read } from './validation';
 
 import sharp from 'sharp';
 
@@ -99,14 +100,6 @@ const record = z
   );
 type Row = z.infer<typeof record>;
 type Tx = Prisma.TransactionClient;
-function read<T extends z.ZodTypeAny>(schema: T, input: unknown): z.infer<T> {
-  const r = schema.safeParse(input);
-  if (!r.success)
-    throw new BadRequestException(
-      r.error.issues.map((i) => [i.path.join('.'), i.message].join(' ')).join(', '),
-    );
-  return r.data;
-}
 function admin(a: Auth) {
   if (!a.tenantId || a.role !== 'ADMIN') throw new ForbiddenException();
   return a.tenantId;

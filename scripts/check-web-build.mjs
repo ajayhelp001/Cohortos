@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { verifyWebSecurity } from '../tests/web-security.mjs';
 
 const source = resolve('apps/web');
 const next = createRequire(join(source, 'package.json')).resolve('next/dist/bin/next');
@@ -17,6 +18,7 @@ try {
   });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
+  if (result.status === 0) await verifyWebSecurity(staging);
 } finally {
   rmSync(staging, { recursive: true, maxRetries: 3 });
 }

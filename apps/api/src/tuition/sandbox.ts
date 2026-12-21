@@ -1,5 +1,6 @@
 ﻿import { createDecipheriv, createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
+import { PublicServiceError } from '../error-handling';
 import type { Request } from 'express';
 import { z } from 'zod';
 
@@ -22,7 +23,7 @@ export function decode(tenantId:string, encrypted:string){
     const keys=config.parse(JSON.parse(Buffer.concat([cipher.update(data),cipher.final()]).toString()));
     if(keys.tenantId!==tenantId) throw Error();
     return {keys,hash:createHash('sha256').update(encrypted).digest('hex')};
-  }catch{throw new ServiceUnavailableException('Check the institute test credentials.')}
+  }catch{throw new PublicServiceError('testCredentials')}
 }
 
 export async function createOrder(keys:Keys,id:string,paise:number){
@@ -45,7 +46,7 @@ export async function createOrder(keys:Keys,id:string,paise:number){
     }
     if(r.amount!==paise||r.currency!=='INR'||r.receipt!==id)throw Error();
     return {gateway:keys.gateway,order:z.string().regex(/^order_[a-zA-Z0-9]+$/).parse(r.id),key:keys.keyId,paise};
-  }catch{throw new ServiceUnavailableException('Sandbox order unavailable. Check test keys and try again later.')}
+  }catch{throw new PublicServiceError('sandboxUnavailable')}
 }
 
 const identifier=z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);

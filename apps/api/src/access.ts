@@ -9,17 +9,18 @@ import {
   Req,
   Res,
   UnauthorizedException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
-import { PrismaClient, Role, User } from '@prisma/client';
+import { AuthChallenge, PrismaClient, Role, User } from '@prisma/client';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { configuration, configSchema, deliver, demoAllowed, saveSms } from './sms';
 import { lockCalendar, todayIST } from './calendar';
 import { passwordHash, verifyPassword, reserveLogin } from './security';
+import { attemptChallenge, consumeChallenge, issueChallenge, matchesChallenge } from './auth-challenges';
+import { validate as read } from './validation';
 
-export const db = new PrismaClient();
+export const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
 const cookie = 'cohortos_session';
 const opts = {
   httpOnly: true,
@@ -36,11 +37,6 @@ const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const digest = (req: Request) => hash(String(req.cookies?.[cookie] || ''));
 const fail = () =>
   new UnauthorizedException('Invalid credentials, expired code or unavailable account.');
-function read<T>(schema: z.ZodType<T>, data: unknown): T {
-  const r = schema.safeParse(data);
-  if (!r.success) throw new BadRequestException(r.error.issues[0].message);
-  return r.data;
-}
 export const mobile = z
   .string()
   .trim()
@@ -118,46 +114,21 @@ type Challenge = {
   user: User;
   tenantId: string | null;
   role: string;
-  expires: number;
-  tries: number;
-  code?: string;
-  phone?: string;
-  mock?: boolean;
   sid?: string;
   studentVersion?: number;
 };
-const pending = new Map<string, Challenge>();
-export function clearAcademyChallenges(id: string) {
-  for (const [key,c] of pending) if (c.tenantId === id) pending.delete(key);
-}
-function issue(data: Omit<Challenge, 'expires' | 'tries'>) {
-  for (const [id, c] of pending)
-    if (c.expires < Date.now() || (c.kind === data.kind && c.user.id === data.user.id))
-      pending.delete(id);
-  if (pending.size >= 2000) throw new ServiceUnavailableException();
-  const ticket = token();
-  pending.set(ticket, { ...data, tries: 5, expires: Date.now() + 300000 });
-  return ticket;
-}
-function attempt(ticket: string) {
-  const c = pending.get(ticket);
-  if (!c || c.expires <= Date.now())
-    throw new UnauthorizedException('This code has expired or was already used. Request a new code.');
-  if (--c.tries <= 0) pending.delete(ticket);
-  return c;
-}
 async function challenge(
-  data: Pick<Challenge, 'kind' | 'user' | 'tenantId' | 'role' | 'sid' | 'studentVersion'>,
+  data: Challenge,
   phone: string,
 ) {
   const code = freshCode();
   const delivery = await deliver(db, data.tenantId, data.user.id, data.kind, phone, code);
   const mockCode = 'mockCode' in delivery ? delivery.mockCode : undefined;
-  const ticket = issue({ ...data, phone, code: hash(mockCode || code), mock: !!mockCode });
+  const ticket = await issueChallenge(db, { ...data, phone, code: mockCode || code, mock: !!mockCode });
   return { ticket, ...delivery, last4: mockCode ? undefined : phone.slice(-4) };
 }
-async function checkMode(c: Challenge) {
-  if (!c.code) throw fail();
+async function checkMode(c: AuthChallenge) {
+  if (!c.codeHash) throw fail();
   const config = await configuration(db, c.tenantId);
   if (
     c.mock
@@ -271,10 +242,10 @@ export class Access {
     );
     if (!!x.identifier === !!x.email) throw new BadRequestException();
     const id = x.identifier || x.email!,
-      release = reserveLogin(req.ip || 'local', id.toLowerCase());
+      release = await reserveLogin(db, req.ip || 'local', id.toLowerCase());
     const u = await find(x.academy, id);
     if (!(await verifyPassword(x.password, u?.passwordHash)) || !u || u.pending) throw fail();
-    release();
+    await release();
     const m = u.memberships[0],
       role = m ? m.role : 'PLATFORM',
       tenantId = m?.tenantId || null;
@@ -288,7 +259,7 @@ export class Access {
         return { ...sent, canRecover, canRemember: !!(u.verified && u.mobile) };
       } catch (error) {
         if (!canRecover) throw error;
-        return { ticket: issue(data), canRecover, recoveryOnly: true };
+        return { ticket: await issueChallenge(db, data), canRecover, recoveryOnly: true };
       }
     }
     return start(req, res, u, tenantId, role);
@@ -304,14 +275,14 @@ export class Access {
       }),
       body,
     );
-    const c = attempt(ticket);
+    const c = await attemptChallenge(db, ticket);
     if (c.kind !== 'mfa') throw fail();
     const u = c.user;
     const recovery: string[] = JSON.parse(u.recovery || '[]');
     const backup = recovery.includes(hash(code));
-    if (!backup && hash(code) !== c.code)
+    if (!backup && !matchesChallenge(c, code))
       throw new UnauthorizedException('Incorrect code. Check the latest code and try again.');
-    pending.delete(ticket);
+    await consumeChallenge(db, c);
     if (!backup) await checkMode(c);
     const codes =
       !recovery.length || (backup && recovery.length === 1)
@@ -344,11 +315,11 @@ export class Access {
       }),
       body,
     );
-    const release = reserveLogin(req.ip || 'local', 'password:' + a.userId);
+    const release = await reserveLogin(db, req.ip || 'local', 'password:' + a.userId);
     const user = await db.user.findUniqueOrThrow({ where: { id: a.userId } });
     if (!(await verifyPassword(x.current, user.passwordHash)))
       throw new UnauthorizedException('Current password is incorrect.');
-    release();
+    await release();
     if (x.current === x.password) throw new BadRequestException('Choose a different password.');
     const next = await passwordHash(x.password);
     await db.$transaction(async (tx) => {
@@ -363,19 +334,19 @@ export class Access {
       });
       if (!changed.count) throw fail();
       await tx.loginSession.deleteMany({ where: { userId: a.userId, id: { not: a.sid } } });
+      await tx.authChallenge.deleteMany({ where: { userId: a.userId } });
       if (a.tenantId)
         await tx.auditEvent.create({
           data: { tenantId: a.tenantId, actorId: a.userId, action: 'ACCOUNT_PASSWORD_CHANGED' },
         });
     });
-    for (const [ticket, c] of pending) if (c.user.id === a.userId) pending.delete(ticket);
     return { ok: true };
   }
   @Post('otp')
   @HttpCode(200)
   async otp(@Req() req: Request, @Body() body: unknown) {
     const x = read(z.strictObject({ ...account, mobile, kind: z.enum(['activate', 'reset']) }), body);
-    reserveLogin(req.ip || 'local', 'otp:' + x.mobile);
+    await reserveLogin(db, req.ip || 'local', 'otp:' + x.mobile);
     const u = await find(x.academy, x.identifier);
     if (!u || u.mobile !== x.mobile || (x.kind === 'activate' ? !u.pending : !u.verified || u.pending))
       throw new BadRequestException(
@@ -398,7 +369,7 @@ export class Access {
   async bind(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     const x = read(z.strictObject({ mobile, password: z.string().max(128) }), body);
-    reserveLogin(req.ip || 'local', 'bind:' + a.userId);
+    await reserveLogin(db, req.ip || 'local', 'bind:' + a.userId);
     const user = await db.user.findUniqueOrThrow({ where: { id: a.userId } });
     if (!(await verifyPassword(x.password, user.passwordHash))) throw fail();
     return challenge({ kind: 'bind', sid: a.sid, user, role: a.role, tenantId: a.tenantId }, x.mobile);
@@ -414,10 +385,9 @@ export class Access {
       }),
       body,
     );
-    const c = attempt(x.ticket);
-    if (c.kind === 'mfa' || hash(x.code) !== c.code)
+    const c = await attemptChallenge(db, x.ticket);
+    if (c.kind === 'mfa' || !matchesChallenge(c, x.code))
       throw new UnauthorizedException('Incorrect code. Check the latest code and try again.');
-    pending.delete(x.ticket);
     await checkMode(c);
     if (c.kind === 'bind') {
       if ((await auth(req)).sid !== c.sid) throw fail();
@@ -425,13 +395,19 @@ export class Access {
     const u = c.user,
       password = c.kind === 'bind' ? undefined : await passwordHash(x.password!);
     await db.$transaction(async (tx) => {
+      if (c.tenantId) {
+        const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM Tenant WHERE id=${c.tenantId} AND active=TRUE FOR UPDATE`;
+        if (!rows.length) throw fail();
+      }
+      await consumeChallenge(tx, c);
       const r = await tx.user.updateMany({
         where: {
           id: u.id,
           mobile: u.mobile,
           passwordHash: u.passwordHash,
           pending: u.pending,
-          ...(c.studentVersion === undefined
+          verified: u.verified,
+          ...(c.studentVersion === null
             ? {}
             : {
                 memberships: {
@@ -489,7 +465,6 @@ export class Access {
         );
     }
     const saved = await saveSms(db, tenantId, actorId, config);
-    for (const [id, c] of pending) if (c.tenantId === tenantId) pending.delete(id);
     await db.loginSession.deleteMany({ where: { tenantId, role: { startsWith: 'TRUST_' } } });
     return saved;
   }

@@ -47,6 +47,7 @@ model Tenant {
   resources Resource[]
 }
 model User {
+  authChallenges AuthChallenge[]
   id String @id @default(cuid())
   email String @unique
   name String
@@ -61,6 +62,31 @@ model User {
   passwordHash String
   platformOwner Boolean @default(false)
   memberships Membership[]
+}
+model AuthChallenge {
+  id String @id @db.Char(64)
+  kind String @db.VarChar(16)
+  userId String
+  tenantId String?
+  role String @db.VarChar(16)
+  stateHash String @db.Char(64)
+  codeHash String? @db.Char(64)
+  triesLeft Int
+  expiresAt DateTime @db.DateTime(3)
+  phone String? @db.VarChar(16)
+  mock Boolean @default(false)
+  sid String?
+  studentVersion Int?
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId,kind])
+  @@index([tenantId])
+  @@index([expiresAt])
+}
+model RateBucket {
+  key String @id @db.Char(64)
+  count Int
+  until DateTime @db.DateTime(3)
+  @@index([until])
 }
 model Membership {
   savedQuestions SavedQuestion[]

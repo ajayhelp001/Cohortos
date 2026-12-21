@@ -20,7 +20,7 @@
     "db:backup": "node scripts/backup.mjs",
     "db:verify": "node scripts/verify-restore.mjs",
     "db:drift": "npm run db:drift -w @cohortos/api",
-    "test:security": "node scripts/verify-restore.mjs --test-api"
+    "test:security": "node tests/proxy-ingress.mjs && node scripts/verify-restore.mjs --test-api"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

@@ -55,6 +55,10 @@ export default function Home() {
     setSession(s);
     setData(d);
     if (s.user.role === 'STAFF') setTab('Enquiries');
+    if (s.user.role === 'STUDENT' && new URLSearchParams(window.location.search).get('view') === 'exams') {
+      setTab('Exams');
+      setSection('All papers');
+    }
     document.title = s.branding?.displayName || 'CohortOS';
   }
   async function refresh() {

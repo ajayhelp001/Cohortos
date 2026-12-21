@@ -10,18 +10,22 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
   });
   if (!r.ok) {
     let msg = `Request failed (${r.status})`;
+    const header = r.headers.get('X-Request-ID');
+    const requestId = header && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(header) ? header : undefined;
+    let safeServiceMessage = false;
     try {
       const e = await r.json();
       msg = Array.isArray(e.message) ? e.message.join(', ') : e.message || msg;
+      safeServiceMessage = !!requestId && e.requestId === requestId && typeof e.message === 'string';
     } catch {}
-    throw Error(
-      r.status === 502 || r.status === 503
+    if (r.status >= 500) {
+      const detail = (r.status === 502 || r.status === 503) && safeServiceMessage
         ? msg
-        : r.status >= 500
-          ? 'The server could not complete your request. Please try again.'
-          : r.status === 403
-            ? 'You do not have permission to perform this action.'
-            : msg,
+        : 'The server could not complete your request. Please try again.';
+      throw Error(requestId ? `${detail} Reference ${requestId}.` : detail);
+    }
+    throw Error(
+      r.status === 403 ? 'You do not have permission to perform this action.' : msg,
     );
   }
   return r.json();

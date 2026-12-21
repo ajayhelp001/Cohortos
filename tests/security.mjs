@@ -5,6 +5,8 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { examLoad } from './exam-load.mjs';
+import { verifyProductionGuards, verifySeededProductionRefusal } from './production-guards.mjs';
+import { verifySafeErrors } from './safe-errors.mjs';
 import { run } from '../scripts/backup.mjs';
 
 // Called only by the disposable MariaDB harness. Never use the developer's API.
@@ -16,17 +18,22 @@ export async function testApi(database,port,dir){
   const env={...process.env,NODE_ENV:'test',LOCAL_DEMO_OTP:'true',PLATFORM_2FACTOR_KEY:'',APP_ORIGIN:origin,PORT:String(port),
     DATABASE_URL:database,DEMO_PASSWORD:random(),INTEGRATION_KEY:random(),JWT_SECRET:random()};
   const cwd=resolve('apps/api');
-  console.log('Preparing demo fixtures');
-  run(process.execPath,['prisma/seed.cjs'],{env,cwd});
   console.log('Compiling isolated API');
   const output=resolve(dir,'compiled');
   run(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'-p','tsconfig.json','--outDir',output],{env,cwd});
+  await verifyProductionGuards(database,port,output,cwd,env);
+  console.log('Preparing demo fixtures');
+  run(process.execPath,['prisma/seed.cjs'],{env,cwd});
+  await verifySeededProductionRefusal(output,cwd,env);
   console.log('Checking authentication helpers');
   run(process.execPath,[resolve('tests/security-unit.cjs'),resolve(output,'security.js')],{env,cwd});
   console.log('Security unit checks passed');
   env.TUITION_SANDBOX='true';
-  const server=spawn(process.execPath,['--require',resolve('tests/sandbox-orders.cjs'),resolve(output,'main.js')],{cwd,env,windowsHide:true,stdio:'ignore'});
-  try{
+  let server;
+  let diagnostics = '';
+  async function startServer(){
+    server=spawn(process.execPath,['--require',resolve('tests/sandbox-orders.cjs'),resolve(output,'main.js')],{cwd,env,windowsHide:true,stdio:['ignore','ignore','pipe']});
+    server.stderr.on('data', chunk => { diagnostics=(diagnostics+chunk.toString()).slice(-24000); });
     let ready=false;
     for(let i=0;i<200&&server.exitCode===null;i++){
       await wait(250);
@@ -34,13 +41,37 @@ export async function testApi(database,port,dir){
       if(ready)break;
     }
     assert(ready,'Test API startup');
+  }
+  async function stopServer(){
+    if(server?.pid&&server.exitCode===null){
+      const stopped=once(server,'exit');
+      server.kill();
+      await stopped;
+    }
+  }
+  try{
+    await startServer();
+    await verifySafeErrors({ database, origin, env, diagnostics: () => diagnostics });
+    // Simulate two client sockets reported by the trusted loopback ingress.
+    const forwardedLogin = (ip) => fetch(origin+'/login', {
+      method:'POST',
+      headers:{Origin:origin,'Content-Type':'application/json','X-Forwarded-For':ip},
+      body:JSON.stringify({academy:'demo',identifier:'rate-limit-check',password:'incorrect'}),
+    });
+    for(let i=0;i<12;i++) assert.equal((await forwardedLogin('192.0.2.10')).status,401);
+    assert.equal((await forwardedLogin('192.0.2.10')).status,429);
+    assert.equal((await forwardedLogin('192.0.2.99, 192.0.2.10')).status,429);
+    assert.equal((await forwardedLogin('192.0.2.11')).status,401);
+    console.log('Trusted proxy IP buckets and one-hop boundary verified');
     async function call(path,expected,cookie,body,from=origin){
       const r=await fetch(origin+'/'+path,{method:path==='branding'?'PATCH':body?'POST':'GET',
         headers:{...(from?{Origin:from}:{}),...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},
         body:body&&JSON.stringify(body)});
       if(r.status!==expected)console.error('Unexpected response',path.split('/')[0],r.status,expected,new Error().stack.split('\n').find(l=>l.includes('at async testApi')));
       assert.equal(r.status,expected,path+' status '+r.status);
-      return {data:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0],browser:r.headers.getSetCookie().find(v=>v.startsWith('cohortos_browser='))?.split(';')[0]};
+      const data=await r.json();
+      if(expected>=400) assert.equal(data.requestId,r.headers.get('X-Request-ID'));
+      return {data,cookie:r.headers.get('set-cookie')?.split(';')[0],browser:r.headers.getSetCookie().find(v=>v.startsWith('cohortos_browser='))?.split(';')[0]};
     }
     const backup=new Map();
     async function complete(result,setupCode){
@@ -58,7 +89,45 @@ export async function testApi(database,port,dir){
       return done;
     }
     const login=async(academy,role)=>(await complete(await call('login',200,null,{academy,email:role+'@'+academy+'.test',password:env.DEMO_PASSWORD}))).cookie;
-    const admin=await login('demo','admin');
+    const demoCredentials={academy:'demo',email:'admin@demo.test',password:env.DEMO_PASSWORD};
+    const limited=(await call('login',200,null,demoCredentials)).data;
+    for(let i=0;i<4;i++) await call('mfa',401,null,{ticket:limited.ticket,code:'000000'});
+    const {PrismaClient: DurableClient}=await import('@prisma/client');
+    const durable=new DurableClient({datasourceUrl:database});
+    let admin;
+    try{
+      const expired=(await call('login',200,null,{academy:'apex',email:'admin@apex.test',password:env.DEMO_PASSWORD})).data;
+      const apex=await durable.user.findUniqueOrThrow({where:{email:'admin@apex.test'}});
+      const demo=await durable.user.findUniqueOrThrow({where:{email:'admin@demo.test'}});
+      const stored=await durable.authChallenge.findUniqueOrThrow({where:{userId_kind:{userId:demo.id,kind:'mfa'}}});
+      assert.equal(stored.triesLeft,1);
+      assert.notEqual(stored.id,limited.ticket);
+      assert.notEqual(stored.codeHash,limited.mockCode);
+      await durable.authChallenge.updateMany({where:{userId:apex.id},data:{expiresAt:new Date(0)}});
+      const expiredKey='f'.repeat(64);
+      await durable.rateBucket.create({data:{key:expiredKey,count:120,until:new Date(0)}});
+      await stopServer(); await startServer();
+      assert.equal((await forwardedLogin('192.0.2.10')).status,429);
+      assert.equal(await durable.rateBucket.count({where:{key:expiredKey}}),0);
+      assert.equal(await durable.authChallenge.count({where:{userId:apex.id}}),0);
+      await call('mfa',401,null,{ticket:expired.ticket,code:expired.mockCode});
+      await call('mfa',401,null,{ticket:limited.ticket,code:'000000'});
+      await call('mfa',401,null,{ticket:limited.ticket,code:limited.mockCode});
+      const valid=await call('login',200,null,demoCredentials);
+      await stopServer(); await startServer();
+      const answers=await Promise.all([1,2].map(()=>fetch(origin+'/mfa',{
+        method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+        body:JSON.stringify({ticket:valid.data.ticket,code:valid.data.mockCode}),
+      })));
+      assert.deepEqual(answers.map(r=>r.status).sort(),[200,401]);
+      const winner=answers.find(r=>r.ok);
+      admin=winner.headers.get('set-cookie').split(';')[0];
+      const result=await winner.json();
+      assert.equal(result.codes.length,8);
+      backup.set(admin,result.codes);
+      await call('mfa',401,null,{ticket:valid.data.ticket,code:valid.data.mockCode});
+      console.log('Durable OTP restart, hashed tickets, five attempts, cleanup and concurrent single use verified');
+    }finally{await durable.$disconnect();}
     const other=await login('apex','admin');
     const colors={displayName:'Demo',tagline:'Demo',primary:'#635BDF',secondary:'#8270F5',primaryText:'#FAFAFA',secondaryText:'#FFFFFF',logoUrl:null};
     await call('branding',400,admin,{...colors,primaryText:'invalid'});
@@ -1063,11 +1132,11 @@ export async function testApi(database,port,dir){
     try {
       await examLoad({ db: isolated, call, admin });
     } finally { await isolated.$disconnect(); }
+  }catch(error){
+    const categories=diagnostics.match(/P\d{4}|Transaction already closed|Deadlock|Lock wait timeout|timed out|PrismaClientKnownRequestError|PrismaClientUnknownRequestError/g);
+    if(categories?.length) console.error('Isolated API diagnostic categories:',[...new Set(categories)].join(', '));
+    throw error;
   }finally{
-    if(server.pid&&server.exitCode===null){
-      const stopped=once(server,'exit');
-      server.kill();
-      await stopped;
-    }
+    await stopServer();
   }
 }

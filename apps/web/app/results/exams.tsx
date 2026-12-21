@@ -14,7 +14,7 @@ import { Notice } from '../shared/feedback';
 import { Batch } from '../shared/types';
 import { primary, subtle } from '../students/admission-fields';
 import { AccessDialog, Organization, PaperBuilder, Question } from './paper-builder';
-import { Attempt, AttemptPage } from './attempt-page';
+import type { Attempt } from './attempt-page';
 import { SubmissionReview, type Submission } from './submission-review';
 
 type Seat = {
@@ -78,7 +78,6 @@ export function Exams({
   const [seriesPage, setSeriesPage] = useState(0);
   const [editing, setEditing] = useState<Paper>();
   const [review, setReview] = useState<Submission>();
-  const [attempt, setAttempt] = useState<Attempt>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -134,8 +133,9 @@ export function Exams({
         });
         if (data.done) refresh();
         else {
-          setAttempt({ ...data, id: paper.id, title: paper.title, studentId: paper.seats[0].studentId });
-          window.scrollTo(0, 0);
+          // A separate document is necessary because Permissions-Policy cannot
+          // grant camera access during client-side changes to the workspace.
+          window.location.assign('/exam/attempt/' + encodeURIComponent(paper.id));
         }
       }
     } catch (e) {
@@ -192,18 +192,6 @@ export function Exams({
   const credits = view.available !== undefined && view.balance !== undefined && (
     <CreditSummary available={view.available} balance={view.balance} gift={view.gift ?? null} />
   );
-  if (attempt)
-    return (
-      <AttemptPage
-        key={attempt.id}
-        attempt={attempt}
-        close={() => {
-          setAttempt(undefined);
-          refresh();
-          window.scrollTo(0, 0);
-        }}
-      />
-    );
   if (review)
     return (
       <SubmissionReview

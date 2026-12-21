@@ -1,9 +1,16 @@
 require('dotenv').config();
+if (process.env.NODE_ENV === 'production') throw new Error('Demo seeding is disabled in production.');
+if (!['development','test'].includes(process.env.NODE_ENV || '')) throw new Error('Demo seeding requires explicit local development or test mode.');
+const database = URL.canParse(process.env.DATABASE_URL || '') ? new URL(process.env.DATABASE_URL) : null;
+if (!database || database.protocol !== 'mysql:' || !['127.0.0.1','localhost'].includes(database.hostname))
+  throw new Error('Demo seeding requires a loopback MySQL database.');
+if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(process.env.APP_ORIGIN || ''))
+  throw new Error('Demo seeding requires a local HTTP application origin.');
 const { PrismaClient } = require('@prisma/client');
 const { randomBytes, scryptSync } = require('node:crypto');
-const db = new PrismaClient();
 const pass=process.env.DEMO_PASSWORD;
-if(process.env.NODE_ENV==='production'||!pass||pass==='REPLACE_ME'||pass.length<12) throw new Error('Set a local DEMO_PASSWORD of at least 12 characters. Never seed production.');
+if(!pass||pass==='REPLACE_ME'||pass.length<12) throw new Error('Set a local DEMO_PASSWORD of at least 12 characters.');
+const db = new PrismaClient();
 function hash(){const s=randomBytes(16).toString('hex');return s+':'+scryptSync(pass,s,64).toString('hex');}
 async function user(email,name,platformOwner=false){return db.user.upsert({where:{email},create:{email,name,passwordHash:hash(),platformOwner},update:{}})}
 async function seed(){

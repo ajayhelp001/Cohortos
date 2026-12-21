@@ -1,8 +1,9 @@
-import { BadRequestException, ServiceUnavailableException, HttpException } from '@nestjs/common';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { reserveLogin } from './security';
+import { demoAcademySlugs, reserveLogin } from './security';
+import { PublicServiceError } from './error-handling';
 
 const provider = 'SMS OTP';
 const secret = z
@@ -53,7 +54,7 @@ export async function demoAllowed(db: PrismaClient, tenantId: string | null) {
   if (!local() || process.env.LOCAL_DEMO_OTP !== 'true') return false;
   if (!tenantId) return !process.env.PLATFORM_2FACTOR_KEY;
   const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { slug: true } });
-  if (!tenant || !['demo', 'apex'].includes(tenant.slug)) return false;
+  if (!tenant || !demoAcademySlugs.includes(tenant.slug)) return false;
   return !(await db.auditEvent.findFirst({
     where: { tenantId, action: { in: ['SMS_CONFIG_2Factor', 'SMS_CONFIG_MSG91'] } },
     select: { id: true },
@@ -74,7 +75,7 @@ export async function configuration(db: PrismaClient, tenantId: string | null): 
   try {
     return unpack(tenantId!, row.encryptedConfig);
   } catch {
-    throw new ServiceUnavailableException('Check SMS configuration.');
+    throw new PublicServiceError('smsConfiguration');
   }
 }
 export async function saveSms(db: PrismaClient, tenantId: string, actorId: string, config: Config) {
@@ -91,6 +92,7 @@ export async function saveSms(db: PrismaClient, tenantId: string, actorId: strin
       update: data,
     }),
     db.auditEvent.create({ data: { tenantId, actorId, action: 'SMS_CONFIG_' + label } }),
+    db.authChallenge.deleteMany({ where: { tenantId } }),
   ]);
   return { ok: true };
 }
@@ -147,10 +149,10 @@ export async function deliver(
     return { mockCode: '123456' };
   }
   if (config.mode !== 'live' || config.vendor !== '2Factor')
-    throw new ServiceUnavailableException('Live SMS is not configured.');
+    throw new PublicServiceError('smsNotConfigured');
   if (!phone)
-    throw new ServiceUnavailableException('A verified mobile is required. Contact your administrator.');
-  reserveLogin('sms:' + tenantId, phone);
+    throw new PublicServiceError('verifiedMobileRequired');
+  await reserveLogin(db, 'sms:' + tenantId, phone);
   const action = 'SMS_' + config.vendor + '_' + kind + '_';
   const log =
     tenantId &&
@@ -162,9 +164,6 @@ export async function deliver(
       data: { action: action + (accepted ? 'ACCEPTED' : 'UNCONFIRMED') },
     });
   if (!accepted)
-    throw new HttpException(
-      'SMS request unconfirmed. Check the provider dashboard before retrying.',
-      502,
-    );
+    throw new PublicServiceError('smsUnconfirmed');
   return {};
 }

@@ -12,32 +12,42 @@ import { AcademicsController } from './academics.controller';
 import { SyllabusController } from './syllabus.controller';
 import { TimetableController } from './timetable.controller';
 import { FacultyController } from './faculty.controller';
-import { Module } from '@nestjs/common';
+import { HttpException, Injectable, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { json, raw } from 'express';
 import { CheckoutController } from './tuition/checkout.controller';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { approvedOrigin } from './security';
 import { Admissions } from './admissions';
 import { Intake } from './intake';
-import { Access } from './access';
+import { Access, db } from './access';
+import { cleanupAuth } from './auth-challenges';
 import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
-const secret = process.env.JWT_SECRET || '';
-const key = Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
-if (
-  secret.length < 32 ||
-  secret === 'REPLACE_ME' ||
-  key.length !== 32 ||
-  !/^[0-9a-f]{64}$/i.test(process.env.INTEGRATION_KEY || '') ||
-  secret === process.env.INTEGRATION_KEY
-)
-  throw new Error('Configure JWT_SECRET and a 32-byte hexadecimal INTEGRATION_KEY');
-const secure = process.env.NODE_ENV === 'production';
-const origin = approvedOrigin(process.env.APP_ORIGIN, secure);
+import { assertProductionSafety, ProductionGuardError } from './production-guard';
+import { bodyParserError, errorCategory, identifyRequest, logBackgroundError, SafeExceptionFilter, sendError } from './error-handling';
+@Injectable()
+class AuthCleanup implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
+  private running?: Promise<void>;
+  async onModuleInit() {
+    await cleanupAuth(db);
+    this.timer = setInterval(() => {
+      if (!this.running) this.running = cleanupAuth(db)
+        .catch(error => logBackgroundError('auth_cleanup_failed', error))
+        .finally(() => { this.running = undefined; });
+    }, 60000);
+    this.timer.unref();
+  }
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await this.running;
+  }
+}
 @Module({
+  providers: [AuthCleanup],
   controllers: [
     WorkspaceController,
     ResultsController,
@@ -62,30 +72,57 @@ const origin = approvedOrigin(process.env.APP_ORIGIN, secure);
 })
 class AppModule {}
 async function main() {
-  const app = await NestFactory.create(AppModule, { bodyParser: false });
-  app.getHttpAdapter().getInstance().disable('x-powered-by');
+  const secret = process.env.JWT_SECRET || '';
+  const key = Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
+  if (secret.length < 32 || secret === 'REPLACE_ME' || key.length !== 32 ||
+      !/^[0-9a-f]{64}$/i.test(process.env.INTEGRATION_KEY || '') || secret === process.env.INTEGRATION_KEY) {
+    throw new ProductionGuardError('API startup blocked: configure JWT_SECRET and a distinct 32-byte hexadecimal INTEGRATION_KEY.');
+  }
+  let origin: string;
+  try {
+    origin = approvedOrigin(process.env.APP_ORIGIN, process.env.NODE_ENV === 'production');
+  } catch {
+    throw new ProductionGuardError('API startup blocked: configure the exact APP_ORIGIN; production requires HTTPS.');
+  }
+  await assertProductionSafety(db);
+  // Framework exception logging can print raw Prisma errors and request data.
+  // The shared filter and fixed startup/job events provide the runtime diagnostics.
+  const app = await NestFactory.create(AppModule, { bodyParser: false, logger: false, abortOnError: false });
+  app.useGlobalFilters(new SafeExceptionFilter());
+  const express = app.getHttpAdapter().getInstance();
+  express.disable('x-powered-by');
+  // The API is loopback-only and Next supplies the client socket address.
+  express.set('trust proxy', (address: string, hop: number) =>
+    hop === 0 && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address),
+  );
+  app.use(identifyRequest);
   app.use(cookieParser());
   const signedBody = raw({ type: 'application/json', limit: '64kb', inflate: false });
   const isWebhook = (req: Request) =>
     req.method === 'POST' && req.path === '/tuition/sandbox/webhook';
-  app.use((req: Request, res: Response, next: () => void) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+  app.use((req: Request, res: Response, next: NextFunction) => {
     if (!isWebhook(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== origin) {
-      res.status(403).json({ message: 'Origin not allowed' });
+      sendError(req, res, new HttpException('Origin not allowed', 403), true);
       return;
     }
     next();
   });
   const importBody = json({ limit: '1mb' }),
     standardBody = json();
-  app.use((req: Request, res: Response, next: () => void) =>
-    (isWebhook(req) ? signedBody : req.path === '/students/import' ? importBody : standardBody)(req, res, next),
+  app.use((req: Request, res: Response, next: NextFunction) =>
+    (isWebhook(req) ? signedBody : req.path === '/students/import' ? importBody : standardBody)(req, res, error => {
+      if (error) sendError(req, res, bodyParserError(error), true);
+      else next();
+    }),
   );
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT || 4000), '127.0.0.1');
+  console.log(JSON.stringify({ event: 'api_started' }));
 }
-main().catch(() => {
-  console.error('API startup failed. Check database connectivity and server configuration.');
+main().catch(async (error: unknown) => {
+  console.error(error instanceof ProductionGuardError
+    ? error.message
+    : JSON.stringify({ event: 'api_startup_failed', category: errorCategory(error) }));
+  await db.$disconnect().catch(() => {});
   process.exitCode = 1;
 });
