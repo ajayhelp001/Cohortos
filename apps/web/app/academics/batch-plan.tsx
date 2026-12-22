@@ -3,6 +3,7 @@ import { useEffect, useState, type SubmitEvent } from 'react';
 import { ArrowLeft, BookOpen, Check, Copy, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { SelectField } from '../shared/select-field';
+import { Checkbox } from '../shared/checkbox';
 import { Input, Hint, Notice, ValidatedForm } from '../shared/feedback';
 import { control, labelStyle } from '../shared/field';
 import { api } from '../shared/request';
@@ -204,15 +205,7 @@ function PlanFields({
               <Copy size={15} /> Copy setup
             </button>
           </div>
-          <label className="mt-3 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="size-4 accent-[var(--brand)]"
-              checked={includeTeachers}
-              onChange={(e) => setIncludeTeachers(e.target.checked)}
-            />{' '}
-            Include assigned teachers
-          </label>
+          <Checkbox name="includeTeachers" label="Include assigned teachers" checked={includeTeachers} onChange={setIncludeTeachers} />
         </section>
       )}
       <div className="grid gap-3 rounded-xl border bg-slate-50 p-4 sm:grid-cols-2">

@@ -153,7 +153,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
   @Get('settings')
   async settings(@Req() req:Request){
     if((await auth(req)).role!=='PLATFORM')throw new ForbiddenException();
-    return db.tenant.findMany({select:{id:true,name:true,school:true,examsEnabled:true,testsEnabled:true,examGift:true,examCredits:true}});
+    return db.tenant.findMany({select:{id:true,name:true,school:true,instituteType:true,examsEnabled:true,testsEnabled:true,examGift:true,examCredits:true}});
   }
   @Post('settings')
   async configure(@Req() req:Request,@Body() body:unknown){
@@ -177,6 +177,8 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     return db.$transaction(async tx=>{
       const org=await lock(tx,tenantId);
       if(!(x.series ? org.examsEnabled : org.testsEnabled))throw new ForbiddenException();
+      if(x.questions.some(q=>q.subject && ((org.instituteType==='JEE' && /^(botany|zoology|biology)$/i.test(q.subject)) || (org.instituteType==='NEET' && /^mathematics$/i.test(q.subject)))))
+        throw new ConflictException('Question subject does not match this institute type.');
       const roster=await tx.student.findMany({where:{...scope(actor),batchId:x.batchId},select:{id:true}});
       if(!roster.length)throw new ConflictException('Choose an assigned group with active students.');
       const available=org.examCredits-await reserved(tx,tenantId);
@@ -536,3 +538,4 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     });
   }
 }
+

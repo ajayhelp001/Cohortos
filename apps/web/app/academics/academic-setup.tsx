@@ -1,9 +1,10 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { Plus, CalendarDays, BookOpen, Layers, GraduationCap, Pencil } from 'lucide-react';
+import { Plus, CalendarDays, BookOpen, Layers, GraduationCap, Pencil, ArrowLeft, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
-import { Notice, Input } from '../shared/feedback';
+import { Notice, Input, Hint, ValidatedForm } from '../shared/feedback';
+import { Checkbox } from '../shared/checkbox';
 import { SetupForm, type Kind, type Setup } from './setup-dialog';
 import { BatchPlan } from './batch-plan';
 import { Progress, SyllabusTracker, type SyllabusTarget } from './syllabus';
@@ -24,12 +25,14 @@ function Catalogue({
   items,
   add,
   label,
+  edit,
 }: {
   title: string;
   icon: typeof Plus;
   items: { id: string; name: string; detail?: string }[];
   add: () => void;
   label: string;
+  edit?: (id: string) => void;
 }) {
   return (
     <section className="min-w-0 rounded-2xl border border-black/5 bg-white p-4 shadow-sm">
@@ -40,11 +43,11 @@ function Catalogue({
       </h2>
       <ul className="my-3 max-h-52 divide-y overflow-y-auto text-sm">
         {items.map((i) => (
-          <li key={i.id} className="break-words py-2.5 font-medium">
-            {i.name}
-            {i.detail && (
-              <span className="mt-1 block text-xs font-normal text-slate-500">{i.detail}</span>
-            )}
+          <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 font-medium">
+            <span className="min-w-0 break-words">{i.name}
+              {i.detail && <span className="mt-1 block text-xs font-normal text-slate-500">{i.detail}</span>}
+            </span>
+            {edit && <button type="button" onClick={() => edit(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><Pencil size={14} /> Set fee</button>}
           </li>
         ))}
         {!items.length && <li className="py-4 text-slate-500">No {title.toLowerCase()} yet.</li>}
@@ -79,6 +82,9 @@ export default function AcademicSetup({
   const [query, setQuery] = useState('');
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [syllabusTarget, setSyllabusTarget] = useState<SyllabusTarget>();
+  const [feeProgram, setFeeProgram] = useState<Setup['programs'][number]>();
+  const [feeBusy, setFeeBusy] = useState(false);
+  const [feeError, setFeeError] = useState('');
   useEffect(() => {
     let active = true;
     setError('');
@@ -108,6 +114,29 @@ export default function AcademicSetup({
         Loading academic setup…
       </div>
     );
+  if (feeProgram) return <div className="mx-auto max-w-3xl space-y-4 motion-safe:animate-reveal">
+    <button type="button" onClick={() => setFeeProgram(undefined)} className={button}><ArrowLeft size={16} /> Academic setup</button>
+    <ValidatedForm onSubmit={async e => {
+      e.preventDefault();
+      if (feeBusy) return;
+      setFeeBusy(true); setFeeError('');
+      try {
+        const amount = String(new FormData(e.currentTarget).get('standardFee') ?? '');
+        await api('academics/programs/' + encodeURIComponent(feeProgram.id) + '/fee', 'PATCH', { amount });
+        const updated = await api<Setup>('academics');
+        setData(updated); setFeeProgram(undefined);
+        toast.success('Program fee saved', { description: 'New admissions will use the current standard fee.' });
+      } catch (error) { setFeeError((error as Error).message); }
+      finally { setFeeBusy(false); }
+    }} className="overflow-hidden rounded-3xl border bg-white shadow-sm">
+      <header className="border-b p-5 sm:p-6"><h1 className="font-display text-xl font-bold">Program standard fee</h1><p className="mt-1 text-sm text-slate-600">{feeProgram.name} · Changes apply to future admissions. Existing student schedules remain unchanged.</p></header>
+      <div className="grid gap-3 p-5 sm:p-6"><label className="grid gap-2 text-sm font-medium">Standard fee (₹)
+        <Input name="standardFee" required inputMode="decimal" defaultValue={feeProgram.standardFeePaise == null ? '' : (feeProgram.standardFeePaise / 100).toFixed(2)} className="h-11 rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)]" placeholder="0.00" /><Hint name="standardFee" /></label>
+        {feeError && <Notice>{feeError}</Notice>}
+      </div>
+      <footer className="flex justify-end gap-2 border-t bg-slate-50 p-4"><button type="button" onClick={() => setFeeProgram(undefined)} className={button}>Cancel</button><button disabled={feeBusy} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] disabled:opacity-50"><Save size={16} /> {feeBusy ? 'Saving…' : 'Save standard fee'}</button></footer>
+    </ValidatedForm>
+  </div>;
   const { years, programs, subjects, batches, assignments } = data;
   const names = new Map(subjects.map((s) => [s.id, s.name]));
   const groups = new Map<string, string[]>();
@@ -235,10 +264,11 @@ export default function AcademicSetup({
           icon={Layers}
           items={programs.map((p) => ({
             ...p,
-            detail: p._count.batches === 1 ? '1 batch' : p._count.batches + ' batches',
+            detail: `${p._count.batches} ${p._count.batches === 1 ? 'batch' : 'batches'} · ${p.standardFeePaise == null ? 'Fee not set' : '₹' + (p.standardFeePaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
           }))}
           label="Add program"
           add={() => setKind('program')}
+          edit={id => setFeeProgram(programs.find(p => p.id === id))}
         />
         <Catalogue
           title="Subjects"
@@ -288,15 +318,7 @@ export default function AcademicSetup({
               onChange={(e) => setQuery(e.target.value)}
               className="my-4 h-11 w-full rounded-xl border px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--brand)] sm:max-w-sm"
             />
-            <label className="mb-4 flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={onlyIncomplete}
-                onChange={(e) => setOnlyIncomplete(e.target.checked)}
-                className="size-4 accent-[var(--brand)]"
-              />{' '}
-              Show incomplete plans only
-            </label>
+            <Checkbox name="onlyIncomplete" label="Show incomplete plans only" checked={onlyIncomplete} onChange={setOnlyIncomplete} />
             <div className="grid gap-3">
               {rows.map((r) => (
                 <article

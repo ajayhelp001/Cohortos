@@ -164,7 +164,7 @@ export function Exams({
             <div>
               <b>{o.name}</b>
               <p className="text-sm">
-                {o.school ? 'School' : 'Institute'} ·{' '}
+                {(o.instituteType === 'JEE_NEET' ? 'JEE + NEET' : o.instituteType ?? 'Type not set')} ·{' '}
                 {[o.examsEnabled && 'Exam', o.testsEnabled && 'Test'].filter(Boolean).join(' + ') ||
                   'Disabled'}{' '}
                 · {o.examCredits} credits

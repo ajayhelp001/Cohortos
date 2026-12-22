@@ -15,3 +15,6 @@ dist/
 !.env.example
 *.sql.gz
 *.dump
+*.sql
+!apps/api/prisma/migrations/**/migration.sql
+*.zip

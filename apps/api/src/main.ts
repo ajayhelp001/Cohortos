@@ -20,6 +20,7 @@ import type { NextFunction, Request, Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { approvedOrigin } from './security';
 import { Admissions } from './admissions';
+import { AdmissionDiscounts } from './admission-discounts';
 import { Intake } from './intake';
 import { Access, db } from './access';
 import { cleanupAuth } from './auth-challenges';
@@ -27,6 +28,7 @@ import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
 import { assertProductionSafety, ProductionGuardError } from './production-guard';
+import { assertRuntimeDatabase } from './database-guard';
 import { bodyParserError, errorCategory, identifyRequest, logBackgroundError, SafeExceptionFilter, sendError } from './error-handling';
 @Injectable()
 class AuthCleanup implements OnModuleInit, OnModuleDestroy {
@@ -68,6 +70,7 @@ class AuthCleanup implements OnModuleInit, OnModuleDestroy {
     Access,
     Intake,
     Admissions,
+    AdmissionDiscounts,
   ],
 })
 class AppModule {}
@@ -84,6 +87,7 @@ async function main() {
   } catch {
     throw new ProductionGuardError('API startup blocked: configure the exact APP_ORIGIN; production requires HTTPS.');
   }
+  await assertRuntimeDatabase(db);
   await assertProductionSafety(db);
   // Framework exception logging can print raw Prisma errors and request data.
   // The shared filter and fixed startup/job events provide the runtime diagnostics.

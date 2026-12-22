@@ -77,7 +77,7 @@ export function RecordsPanel({
         />
       ) : (
         <Table
-          headers={['Academy', 'Slug', 'Students', 'Users', 'Welcome gift', 'Access']}
+          headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Access']}
           rows={(data.tenants || [])
             .filter((t) => match(t.name + ' ' + t.slug))
             .map((t) => [

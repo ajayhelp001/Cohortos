@@ -16,11 +16,21 @@
     "db:seed": "npm run db:seed -w @cohortos/api",
     "build": "npm run build -w @cohortos/api && npm run build -w @cohortos/web",
     "setup:env": "node scripts/setup-env.mjs",
+    "setup:production-env": "node scripts/setup-production-env.mjs",
     "db:validate": "npm run db:validate -w @cohortos/api",
     "db:backup": "node scripts/backup.mjs",
+    "db:provision": "node scripts/provision-local-db.mjs",
+    "db:deploy": "node scripts/migrate-local.mjs",
     "db:verify": "node scripts/verify-restore.mjs",
     "db:drift": "npm run db:drift -w @cohortos/api",
-    "test:security": "node tests/proxy-ingress.mjs && node scripts/verify-restore.mjs --test-api"
+    "test:security": "node tests/proxy-ingress.mjs && node scripts/verify-restore.mjs --test-api",
+    "test:security:scratch": "node tests/proxy-ingress.mjs && node scripts/verify-restore.mjs --test-api --scratch-only",
+    "release:check": "node scripts/release-check.mjs"
+  },
+  "overrides": {
+    "postcss": "8.5.35",
+    "deepmerge-ts": "8.0.3",
+    "effect": "3.22.1"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

@@ -22,10 +22,16 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const defaults = portalDefaults(new URLSearchParams(window.location.search));
+    const params = new URLSearchParams(window.location.search);
+    const defaults = portalDefaults(params);
     if (defaults) {
       setAcademy(defaults.academy);
       setEmail(defaults.identifier);
+    }
+    const setupId = params.get('setup');
+    if (defaults && setupId && /^[A-Za-z0-9-]{3,80}$/.test(setupId)) {
+      setEmail(setupId);
+      setAccess('activate');
     }
   }, []);
   const slug = academy.trim().toLowerCase();

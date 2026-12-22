@@ -1,6 +1,6 @@
 'use client';
 import { Input, Hint } from './feedback';
-import { useState } from 'react';
+import { useState, type ChangeEventHandler } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 export const control =
   'aria-[invalid=true]:!border-rose-500 aria-[invalid=true]:!ring-rose-100 block h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base font-normal text-slate-900 shadow-sm transition placeholder:text-slate-400 hover:border-slate-400 focus:border-[var(--brand)] focus:outline-none focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)] sm:text-sm';
@@ -11,6 +11,8 @@ export function Field({
   type = 'text',
   placeholder,
   defaultValue,
+  value,
+  onChange,
   required = true,
 }: {
   name: string;
@@ -18,6 +20,8 @@ export function Field({
   type?: string;
   placeholder?: string;
   defaultValue?: string;
+  value?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
   required?: boolean;
 }) {
   const [show, setShow] = useState(false);
@@ -40,6 +44,8 @@ export function Field({
                 : 'Enter ' + label.toLowerCase())
           }
           defaultValue={defaultValue}
+          value={value}
+          onChange={onChange}
           required={required}
           autoComplete={password ? 'new-password' : 'off'}
           minLength={password ? 12 : undefined}

@@ -3,11 +3,11 @@
 **[Start here - portal logins, file map and component examples](docs/START-HERE.md)** | [Phase tracker](docs/DEVELOPMENT-PLAN.md)
 
 
-> **Existing Windows workspace** Use [Database recovery and migrations](docs/DATABASE-RECOVERY.md) and [current progress](docs/DEVELOPMENT-PROGRESS.md). XAMPP MariaDB runs on 3306. Skip legacy Docker setup, db push and seed instructions below for this installation.
+> **Existing Windows workspace** Use [Database recovery and migrations](docs/DATABASE-RECOVERY.md) and [current progress](docs/DEVELOPMENT-PROGRESS.md). XAMPP MariaDB runs on localhost port 3306. The dedicated database accounts are provisioned. Use `npm run db:deploy` for reviewed migrations and `npm run dev` to start the app.
 
-**v0.1 development foundation / unverified runtime.** This is an original source-code starter, not a finished ERP or a production deployment. It implements a database-backed vertical slice of the earlier 33-section master specification. The npm registry was unavailable in the creation environment, so package installation, Prisma schema validation/generation, compilation with real dependencies, migrations, browser checks and the smoke suite must be run locally. No lockfile was generated. Do not use real student data or live API secrets until those checks and production security work are complete.
+The original v0.1 starter has evolved through subsequent development phases. See the [current master plan review](docs/MASTER-PLAN-REVIEW-2026-12-21.md) and [development progress](docs/DEVELOPMENT-PROGRESS.md) for verified functionality and remaining release gates. This installation remains a local development environment. Production deployment and real student data require the remaining security and operational gates.
 
-## Included source functionality
+## Original starter functionality (historical)
 
 - Next.js/React/TypeScript application, responsive dashboard, sidebar, drawers, restrained CSS transitions, Tailwind tooling and shared tenant theme.
 - NestJS API with Prisma/MySQL model, sample accounts for two independent tenants, signed HTTP-only session cookie and server-side membership/role checks.
@@ -20,31 +20,20 @@
 
 ## Requirements
 
-Node.js 22+, npm, Docker Desktop (or local MySQL 8.4). On Windows, PowerShell or Git Bash works. Default ports: frontend 3000, API 4000, MySQL host 3307. Use `localhost` consistently in the browser for local cookie/origin checks.
+Node.js 22+, npm, and XAMPP MariaDB on Windows. Default ports are frontend 3000, API 4000 and local MariaDB 3306. Use `localhost` consistently in the browser for local cookie/origin checks.
 
 ## Setup (Windows PowerShell)
 
-From the extracted project directory:
+For the existing installation, start XAMPP MySQL and run from the project directory:
 
 ```powershell
 npm install
-Copy-Item apps/api/.env.example apps/api/.env
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Open `apps/api/.env` and set `JWT_SECRET` and `INTEGRATION_KEY` to the two different generated values. Set `DEMO_PASSWORD` to a private local password of at least 12 characters. Do not commit this file. If using MySQL directly rather than Docker, create a database and user and update `DATABASE_URL`.
-
-```powershell
-docker compose up -d
-# Wait for MySQL to become healthy (docker compose ps)
 npm run db:generate
-npm run db:push
-npm run db:seed
+npm run db:deploy
 npm run dev
 ```
 
-Open http://localhost:3000 . `db:push` is for this local prototype only. Before production, adopt reviewed Prisma migrations and database release procedures. Seed is idempotent for demo fixtures; changing the environment password does not reset already-seeded passwords.
+Open http://localhost:3000. For a new local installation, use `npm run setup:env`, create an empty schema through the authorized local database administrator, and follow the [database provisioning instructions](docs/DATABASE-RECOVERY.md). Keep environment credentials private. Seed only an explicitly authorized disposable demo database.
 
 ## Demo accounts
 
@@ -71,7 +60,7 @@ node tests/smoke.mjs
 
 Use Super Admin Settings to change branding, then sign out and sign in as student or parent to verify inheritance. Verify another tenant retains independent branding. Create a new batch and register a student/guardian, then test their logins. Use dummy integration values only.
 
-## Scope still to implement
+## Original prototype scope (historical)
 
 | Area | Current state / next step |
 |---|---|
@@ -90,4 +79,4 @@ Use Super Admin Settings to change branding, then sign out and sign in as studen
 
 `apps/web`: Next.js user interfaces, reverse proxy path `/backend/*` for same-origin API. `apps/api`: NestJS controllers and shared authorization functions, Prisma schema and local seed. A modular service split and worker package should be introduced as additional vertical slices are implemented. This early API is intentionally compact; do not mistake it for the final modular-monolith architecture.
 
-The local API binds to loopback. Set `APP_ORIGIN` to the actual approved web origin; the application rejects mutating requests from a different origin. Secure cookies activate in production mode, which requires HTTPS. A production deployment requires further hardening. The demo rate limiter is process-local and reverse-proxy clients may share a bucket. Uploaded/external media policy, consent, secure invitation flows, accessibility contrast checks and comprehensive authorization tests are required before launch.
+The local API and MariaDB bind to loopback. Set `APP_ORIGIN` to the approved web origin. The application uses a restricted database account, checks its grants at startup, and persists OTP challenges and rate limits in MariaDB. Secure cookies activate in production mode, which requires HTTPS. Production deployment and independent security validation remain release gates.

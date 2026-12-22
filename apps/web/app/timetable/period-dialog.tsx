@@ -3,6 +3,7 @@ import { ArrowLeft, CalendarCheck2, Clock3, Save, X } from 'lucide-react';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { ValidatedForm, Notice, Input, Hint } from '../shared/feedback';
+import { Checkbox } from '../shared/checkbox';
 import { control, Field, labelStyle } from '../shared/field';
 import { SelectField } from '../shared/select-field';
 import { useDialogMotion } from '../shared/use-dialog-motion';
@@ -306,20 +307,8 @@ export function PeriodDialog({
                   </label>
                 ))}
               </div>
-              <label className="flex min-h-10 items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  checked={weekly}
-                  onChange={(e) => {
-                    setWeekly(e.target.checked);
-                    resetPreview();
-                  }}
-                  className="size-4 accent-[var(--brand)]"
-                />
-                {kind === 'schedule'
-                  ? 'Repeat weekly'
-                  : `Repeat every ${first ? dayName(first) : 'week'}`}
-              </label>
+              <Checkbox name="weekly" label={kind === 'schedule' ? 'Repeat weekly' : `Repeat every ${first ? dayName(first) : 'week'}`}
+                checked={weekly} onChange={value => { setWeekly(value); resetPreview(); }} />
               {kind === 'schedule' && weekly && (
                 <fieldset className="grid gap-2">
                   <legend className="mb-1 font-medium">Teaching days</legend>

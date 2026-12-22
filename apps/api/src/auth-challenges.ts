@@ -70,5 +70,6 @@ export async function consumeChallenge(db: Prisma.TransactionClient, c: AuthChal
 export async function cleanupAuth(db: PrismaClient) {
   const now = new Date();
   await db.authChallenge.deleteMany({ where: { expiresAt: { lte: now } } });
+  await db.registrationDraft.deleteMany({ where: { expiresAt: { lte: now } } });
   await db.rateBucket.deleteMany({ where: { until: { lte: now } } });
 }

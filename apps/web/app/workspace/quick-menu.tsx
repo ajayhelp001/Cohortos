@@ -9,9 +9,13 @@ export function QuickMenu({
   create,
   data,
   role,
+  allowed,
+  canAdmit,
 }: {
   data: Data;
   role: Role;
+  allowed?: Tab[];
+  canAdmit?: boolean;
   navigate: (t: Tab, section?: string, filter?: string) => void;
   create: (kind: 'student' | 'batch') => void;
 }) {
@@ -39,17 +43,20 @@ export function QuickMenu({
         ]
       : role === 'FACULTY'
         ? [{ label: 'Create paper', run: () => navigate('Exams', 'Create paper') }]
-        : [];
+        : role === 'STAFF' && canAdmit
+          ? [{ label: 'Register student', run: () => create('student') }]
+          : [];
+  const visible = allowed ?? menus[role];
   const commands = [
     ...actions,
-    ...menus[role].map((t) => ({ label: t === 'Overview' ? 'Dashboard' : t, run: () => navigate(t) })),
+    ...visible.map((t) => ({ label: t === 'Overview' ? 'Dashboard' : t, run: () => navigate(t) })),
     ...(term.trim()
       ? [
-          ...(menus[role].includes('Students') ? (data.students ?? []) : []).map((s) => ({
+          ...(visible.includes('Students') && role !== 'STAFF' ? (data.students ?? []) : []).map((s) => ({
             label: s.member.user.name + ' · ' + (s.member.identities?.[0]?.code || s.enrollment),
             run: () => navigate('Students', undefined, s.enrollment),
           })),
-          ...(menus[role].includes('Batches') ? (data.batches ?? []) : []).map((b) => ({
+          ...(visible.includes('Batches') ? (data.batches ?? []) : []).map((b) => ({
             label: b.name + ' · ' + b.program,
             run: () => navigate('Batches', undefined, b.name),
           })),

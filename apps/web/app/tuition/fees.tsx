@@ -12,6 +12,7 @@ import { SelectField } from '../shared/select-field';
 import { Panel } from '../shared/panel';
 import { FeeTotals } from './fee-totals';
 import { FeeTable } from './fee-table';
+import { DiscountRequests } from './discount-requests';
 import { type Report, defaults, getReport, statuses, download } from './report';
 
 const Details = dynamic(() => import('../students/directory').then((m) => m.Details), {
@@ -80,6 +81,8 @@ export default function Fees({ revision, brand, batches, refresh, initial = '', 
       />
     );
   return (
+    <>
+    {!dashboard && <DiscountRequests batches={batches} />}
     <Panel
       title={dashboard ? 'Fee overview' : 'Fee register'}
       subtitle={
@@ -242,5 +245,6 @@ export default function Fees({ revision, brand, batches, refresh, initial = '', 
         </>
       )}
     </Panel>
+    </>
   );
 }

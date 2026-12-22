@@ -20,7 +20,12 @@ import { passwordHash, verifyPassword, reserveLogin } from './security';
 import { attemptChallenge, consumeChallenge, issueChallenge, matchesChallenge } from './auth-challenges';
 import { validate as read } from './validation';
 
-export const db = new PrismaClient({ log: [], errorFormat: 'minimal' });
+export const db = new PrismaClient({
+  log: [],
+  errorFormat: 'minimal',
+  // Keep lock acquisition and execution bounded while allowing for slow local I/O.
+  transactionOptions: { maxWait: 5000, timeout: 15000 },
+});
 const cookie = 'cohortos_session';
 const opts = {
   httpOnly: true,
@@ -60,7 +65,7 @@ async function find(academy: string, id: string) {
           },
         };
   const match = phone.success
-    ? { mobile: phone.data, verified: true }
+    ? { mobile: phone.data, verified: true, mobileVerifiedAt: { not: null } }
     : id.includes('@')
       ? { email: id.toLowerCase() }
       : {
@@ -228,6 +233,26 @@ async function start(
 }
 @Controller()
 export class Access {
+  @Get('activation/pending')
+  async pendingActivation(@Req() req: Request) {
+    const a = await auth(req);
+    if (a.role !== 'ADMIN' || !a.tenantId) throw new ForbiddenException();
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: a.tenantId }, select: { slug: true } });
+    const members = await db.membership.findMany({
+      where: { tenantId: a.tenantId, role: { in: ['STUDENT', 'PARENT'] }, user: { pending: true } },
+      select: {
+        role: true,
+        user: { select: { name: true, mobile: true } },
+        identities: { select: { code: true }, take: 1 },
+      },
+      orderBy: { user: { name: 'asc' } },
+      take: 101,
+    });
+    return { academy: tenant.slug, accounts: members.slice(0, 100).map(m => ({
+      role: m.role, name: m.user.name, mobileLast4: m.user.mobile?.slice(-4) ?? null,
+      id: m.identities[0]?.code ?? null,
+    })), hasMore: members.length > 100 };
+  }
   @Post('login')
   @HttpCode(200)
   async login(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
@@ -418,7 +443,7 @@ export class Access {
                 },
               }),
         },
-        data: { mobile: c.phone, verified: true, pending: false, passwordHash: password },
+        data: { mobile: c.phone, verified: true, mobileVerifiedAt: new Date(), pending: false, passwordHash: password },
       });
       if (!r.count) throw fail();
       await tx.loginSession.deleteMany({

@@ -10,18 +10,18 @@ import { verifySafeErrors } from './safe-errors.mjs';
 import { run } from '../scripts/backup.mjs';
 
 // Called only by the disposable MariaDB harness. Never use the developer's API.
-export async function testApi(database,port,dir){
+export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
   const db=new URL(database);
   assert(db.hostname==='127.0.0.1'&&db.port!=='3306'&&db.pathname==='/fresh');
   const origin='http://127.0.0.1:'+port;
   const random=()=>randomBytes(32).toString('hex');
   const env={...process.env,NODE_ENV:'test',LOCAL_DEMO_OTP:'true',PLATFORM_2FACTOR_KEY:'',APP_ORIGIN:origin,PORT:String(port),
-    DATABASE_URL:database,DEMO_PASSWORD:random(),INTEGRATION_KEY:random(),JWT_SECRET:random()};
+    DATABASE_URL:appDatabase,DEMO_PASSWORD:random(),INTEGRATION_KEY:random(),JWT_SECRET:random()};
   const cwd=resolve('apps/api');
   console.log('Compiling isolated API');
   const output=resolve(dir,'compiled');
   run(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'-p','tsconfig.json','--outDir',output],{env,cwd});
-  await verifyProductionGuards(database,port,output,cwd,env);
+  await verifyProductionGuards(database,port,output,cwd,env,excessiveDatabase);
   console.log('Preparing demo fixtures');
   run(process.execPath,['prisma/seed.cjs'],{env,cwd});
   await verifySeededProductionRefusal(output,cwd,env);
@@ -202,6 +202,16 @@ export async function testApi(database,port,dir){
     }
     const academics=(await call('academics',200,admin)).data;
     const foreign=(await call('academics',200,other)).data;
+    const programId=academics.programs.find(p=>p.name===program.name).id;
+    const setFee=(cookie,id,amount)=>fetch(origin+'/academics/programs/'+id+'/fee',{
+      method:'PATCH',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({amount}),
+    });
+    assert.equal((await setFee(other,programId,'1000.25')).status,400);
+    assert.equal((await setFee(owner.cookie,programId,'1000.25')).status,403);
+    assert.equal((await setFee(admin,programId,'0')).status,400);
+    assert.equal((await setFee(admin,programId,'1000.25')).status,200);
+    assert.equal((await call('academics',200,admin)).data.programs.find(p=>p.id===programId).standardFeePaise,100025);
+    assert.equal((await call('academics',200,other)).data.programs.find(p=>p.name===program.name).standardFeePaise,null);
     assert(academics.programs.find(p=>p.name==='Fixture'&&p._count.batches===1));
     const assignment={kind:'assignment',yearId:academics.years[0].id,batchId:created.id,subjectId:academics.subjects[0].id};
     for(const key of ['year','batch','subject']){
@@ -227,8 +237,8 @@ export async function testApi(database,port,dir){
     assert((await call('batches/manage',200,admin)).data.some(row=>row.id===created.id&&row.linked));
     await call('students',400,admin,{...student,enrollment:'MANUAL'});
     const result=(await call('students',201,admin,student)).data;
-    assert.equal(result.enrollment,'DEMO-EID-0002');
-    assert.equal(result.guardianId,'DEMO-PID-0002');
+    assert.equal(result.enrollment,'000002');
+    assert.equal(result.guardianId,'P-000002');
     const byId=async(academy,identifier,password,expected=200)=>call('login',expected,null,{academy,identifier,password});
     await byId('demo',result.enrollment,pass,401);
     async function verify(identifier,mobile,password,kind='activate'){
@@ -755,17 +765,79 @@ export async function testApi(database,port,dir){
       ...student,email:'student'+i+'@example.test',guardianEmail:'guardian'+i+'@example.test'
     })));
     for(const [key,kind] of [['enrollment','EID'],['guardianId','PID']]){
-      assert.deepEqual(admissions.map(r=>r.data[key]).sort(),[3,4,5,6].map(n=>'DEMO-'+kind+'-000'+n));
+      assert.deepEqual(admissions.map(r=>r.data[key]).sort(),[3,4,5,6].map(n=>kind==='EID'?String(n).padStart(6,'0'):'P-'+String(n).padStart(6,'0')));
     }
+    const verifiedInput={name:'Verified student',mobile:'9876543230',batchId:created.id,
+      guardianName:'Verified parent',guardianMobile:'9876543231'};
+    const pendingCodes=(await call('students/verification/send',201,admin,verifiedInput)).data;
+    assert.equal(pendingCodes.developmentCode,'123456');
+    await call('students/verification/resend',409,admin,{id:pendingCodes.id});
+    await call('students/verification/complete',401,other,{id:pendingCodes.id,studentCode:'123456',parentCode:'123456'});
+    await call('students/verification/complete',401,admin,{id:pendingCodes.id,studentCode:'000000',parentCode:'000000'});
+    assert.equal((await call('students?q=Verified student',200,admin)).data.length,0);
+    const verified=(await call('students/verification/complete',201,admin,{id:pendingCodes.id,studentCode:'123456',parentCode:'123456'})).data;
+    assert.equal(verified.enrollment,'000007');
+    assert.equal(verified.guardianId,'P-000007');
+    await call('students/verification/complete',401,admin,{id:pendingCodes.id,studentCode:'123456',parentCode:'123456'});
+    await byId('demo',verified.enrollment,pass,401);
+    await verify(verified.enrollment,verifiedInput.mobile,pass,'reset');
+    await verify(verified.guardianId,verifiedInput.guardianMobile,guardianPass,'reset');
+    assert.equal((await call('session',200,(await byId('demo',verified.enrollment,pass)).cookie)).data.user.role,'STUDENT');
+    assert.equal((await call('session',200,(await byId('demo',verified.guardianId,guardianPass)).cookie)).data.user.role,'PARENT');
+    console.log('Two-code verified registration, no partial account, password setup and login passed');
 
-    const academy=await call('academies',201,owner.cookie,{slug:'third',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminPassword:pass});
+    const academy=await call('academies',201,owner.cookie,{slug:'third',instituteType:'NEET',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminPassword:pass});
     assert.equal(academy.data.adminId,'THIRD-AID-0001');
     const third=await complete(await byId('third',academy.data.adminId,pass),academy.data.setupCode);
-    await call('batches',201,third.cookie,batch);
+    assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'000001');
+    await call('students/next-roll',403,owner.cookie);
+    const thirdBatch=(await call('batches',201,third.cookie,batch)).data;
+    const thirdStudentInput={name:'Roll fixture',email:'roll-student@example.test',mobile:'9876543220',guardianName:'Roll parent',guardianEmail:'roll-parent@example.test',guardianMobile:'9876543221',batchId:thirdBatch.id};
+    const thirdStudent=(await call('students',201,third.cookie,thirdStudentInput)).data;
+    assert.equal(thirdStudent.enrollment,'000001');
+    assert.equal(thirdStudent.guardianId,`P-${thirdStudent.enrollment}`);
+    assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'000002');
+    await call('students',400,third.cookie,{...thirdStudentInput,email:'manual@example.test',guardianEmail:'manual-parent@example.test',rollNumber:'123456'});
+    const imported=await call('students/import',201,third.cookie,{commit:true,rows:[
+      {...thirdStudentInput,email:'imported@example.test',guardianEmail:'import-parent@example.test',rollNumber:'123456'},
+      {...thirdStudentInput,email:'lower-roll@example.test',guardianEmail:'lower-roll-parent@example.test',rollNumber:'000050'},
+    ]});
+    assert.equal(imported.data.created[0].enrollment,'123456');
+    assert.equal(imported.data.created[1].enrollment,'000050');
+    assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'123457');
+    const afterImport=(await call('students',201,third.cookie,{...thirdStudentInput,email:'after-import@example.test',guardianEmail:'after-import-parent@example.test'})).data;
+    assert.equal(afterImport.enrollment,'123457');
+    const duplicateRoll=await call('students/import',201,third.cookie,{commit:false,rows:[{...thirdStudentInput,email:'duplicate-roll@example.test',guardianEmail:'duplicate-roll-parent@example.test',rollNumber:'123456'}]});
+    assert.match(duplicateRoll.data.errors[0],/already belongs/);
+    const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminPassword:pass});
+    const fourth=await complete(await byId('fourth',otherAcademy.data.adminId,pass),otherAcademy.data.setupCode);
+    const fourthBatch=(await call('batches',201,fourth.cookie,batch)).data;
+    const fourthStudent=(await call('students',201,fourth.cookie,{...thirdStudentInput,batchId:fourthBatch.id,email:'fourth-student@example.test',guardianEmail:'fourth-parent@example.test'})).data;
+    assert.equal(fourthStudent.enrollment,'000001');
+    assert.equal((await call('students?q=000001',200,fourth.cookie)).data[0].id,fourthStudent.id);
+    assert.equal((await call('students?q=000001',200,third.cookie)).data[0].id,thirdStudent.id);
+    await call('students/'+thirdStudent.id,404,fourth.cookie);
     const credit=(await call('papers/credits',200,third.cookie)).data;
     assert.equal(credit.available,2000);
     assert.equal(credit.gift,2000);
     { const id=(await call('papers/settings',200,owner.cookie)).data.find(o=>o.name==='New test academy').id;
+    const {PrismaClient: InstituteClient}=await import('@prisma/client');
+    const instituteDb=new InstituteClient({datasources:{db:{url:database}}});
+    try {
+      const rollIdentity=await instituteDb.publicIdentity.findFirst({where:{tenantId:id,code:thirdStudent.enrollment},select:{kind:true}});
+      assert.equal(rollIdentity?.kind,'EID');
+      const subjects=await instituteDb.subject.findMany({where:{tenantId:id},select:{name:true}});
+      assert.deepEqual(subjects.map(s=>s.name).sort(),['Botany','Chemistry','Physics','Zoology']);
+      assert.equal(await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'BATCH'}}),3);
+      assert.equal(await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'TEST',marks:4,penalty:1}}),4);
+      assert((await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'SYLLABUS'}}))>0);
+      const change=(cookie,body)=>fetch(origin+'/academies/'+id+'/institute-type',{method:'PATCH',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert.equal((await change(admin,{instituteType:'JEE_NEET'})).status,403);
+      assert.equal((await change(owner.cookie,{instituteType:'SCHOOL'})).status,400);
+      assert.equal((await change(owner.cookie,{instituteType:'JEE_NEET'})).status,200);
+      assert.equal(await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'TEST'}}),5);
+      assert.equal(await instituteDb.auditEvent.count({where:{tenantId:id,action:'INSTITUTE_TYPE:NEET->JEE_NEET'}}),1);
+    } finally { await instituteDb.$disconnect(); }
     await call('papers/settings',409,owner.cookie,{id,school:false,testsEnabled:true,examsEnabled:false,gift:2000});
     await call('academies/status',403,admin,{id,active:false});
     await call('academies/status',201,owner.cookie,{id,active:false});
@@ -791,8 +863,8 @@ export async function testApi(database,port,dir){
     await call('dashboard',403,owner.cookie);
     assert.deepEqual((await call('dashboard',200,other)).data,otherStats);
     const totals=(await call('dashboard',200,admin)).data;
-    assert.equal(totals.programs.find(p=>p.name==='Fixture').count,5);
-    assert.equal(totals.programs.reduce((n,p)=>n+p.count,0),6);
+    assert.equal(totals.programs.find(p=>p.name==='Fixture').count,6);
+    assert.equal(totals.programs.reduce((n,p)=>n+p.count,0),7);
     console.log('Dashboard totals, permissions and tenant isolation passed');
     const apiKey=random();
     const integration=(await call('integrations',201,admin,{provider:'SMTP',label:'Fixture',apiKey,environment:'sandbox'})).data;
@@ -805,12 +877,78 @@ export async function testApi(database,port,dir){
     assert((await call('workspace',200,admin)).data.students.some(s=>s.id===result.id));
     await call('login',200,null,{academy:'demo',email:student.email,password:pass});
     const employee={name:'Counsellor',email:'staff@example.test',mobile:'9765432101'};
-    const sid=(await call('staff',201,admin,employee)).data.code;
+    const sid=(await call('staff',201,admin,{...employee,canAdmit:true,canEnquire:true})).data.code;
+    const restrictedCode=(await call('staff',201,admin,{name:'Restricted desk',email:'restricted@example.test',mobile:'9765432102'})).data.code;
+    const restrictedMember=await isolated.publicIdentity.findFirstOrThrow({where:{code:restrictedCode},select:{member:{select:{canAdmit:true,canEnquire:true}}}});
+    assert.deepEqual(restrictedMember.member,{canAdmit:false,canEnquire:false});
     assert.equal(sid,'DEMO-SID-0001');
     await call('staff',409,admin,employee);
     assert.equal((await call('staff',200,other)).data.length,0);
     await verify(sid,employee.mobile,pass);
     const staff=(await byId('demo',sid,pass)).cookie;
+    const pricedBatch=(await call('batches',201,admin,{name:'Priced admission',program:'JEE Advanced'})).data;
+    const discountRequest={batchId:pricedBatch.id,studentMobile:'9876543299',amount:'100.25',reason:'Merit scholarship'};
+    await call('admission-discounts',403,admin,discountRequest);
+    await call('admission-discounts',403,owner.cookie,discountRequest);
+    await call('admission-discounts',400,staff,{...discountRequest,batchId:before.batches[0].id});
+    await call('admission-discounts',400,staff,{...discountRequest,amount:'1000.25'});
+    const approval=(await call('admission-discounts',201,staff,discountRequest)).data;
+    assert.equal(approval.status,'PENDING');
+    assert.equal((await call('admission-discounts',200,other)).data.length,0);
+    assert.equal((await call('admission-discounts',200,staff)).data[0].id,approval.id);
+    await call('admission-discounts/'+approval.id+'/decision',403,staff,{approve:true});
+    await call('admission-discounts/'+approval.id+'/decision',409,other,{approve:true});
+    assert.equal((await call('admission-discounts/'+approval.id+'/decision',201,admin,{approve:true})).data.status,'APPROVED');
+    await call('admission-discounts/'+approval.id+'/decision',409,admin,{approve:false});
+    console.log('Staff discount request, academy approval and cross-tenant denial passed');
+    const pendingFamily=(await call('activation/pending',200,admin)).data;
+    assert.equal(pendingFamily.academy,'demo');
+    assert(pendingFamily.accounts.some(a=>a.role==='STUDENT'&&a.id==='000003'));
+    assert(pendingFamily.accounts.some(a=>a.role==='PARENT'&&a.id==='P-000003'));
+    assert(pendingFamily.accounts.every(a=>!('mobile' in a)&&!('email' in a)));
+    assert.equal((await call('activation/pending',200,other)).data.academy,'apex');
+    await call('activation/pending',403,staff);
+    for(const [identifier,password,role] of [
+      ['DEMO-AID-0001',env.DEMO_PASSWORD,'ADMIN'],
+      [sid,pass,'STAFF'],
+      ['DEMO-FID-0001',env.DEMO_PASSWORD,'FACULTY'],
+      [verified.enrollment,pass,'STUDENT'],
+      [verified.guardianId,guardianPass,'PARENT'],
+    ]){
+      const signed=await byId('demo',identifier,password);
+      const session=role==='ADMIN'
+        ? await call('mfa',200,null,{ticket:signed.data.ticket,code:signed.data.mockCode})
+        : signed;
+      assert.equal((await call('session',200,session.cookie)).data.user.role,role);
+      await byId('apex',identifier,password,401);
+    }
+    console.log('Shared academy login covers admin, staff, faculty, student and parent with tenant isolation');
+    assert((await call('workspace',200,staff)).data.batches.some(row=>row.id===created.id));
+    assert.match((await call('students/next-roll',200,staff)).data.rollNumber,/^\d{6}$/);
+    const staffDraft=(await call('students/verification/send',201,staff,{
+      name:'Staff admission',mobile:'9876543240',batchId:created.id,
+      guardianName:'Staff admission parent',guardianMobile:'9876543241',
+    })).data;
+    assert.equal(staffDraft.developmentCode,'123456');
+    const staffPermission=async(cookie,canAdmit,canEnquire=true)=>fetch(origin+'/staff/'+sid+'/permissions',{
+      method:'PATCH',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({canAdmit,canEnquire}),
+    });
+    assert.equal((await staffPermission(staff,false)).status,403);
+    assert.equal((await staffPermission(other,false)).status,400);
+    assert.equal((await staffPermission(admin,false)).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canAdmit,false);
+    assert.equal((await call('workspace',200,staff)).data.batches.length,0);
+    await call('students/next-roll',403,staff);
+    await call('students/verification/send',403,staff,{
+      name:'Blocked admission',mobile:'9876543242',batchId:created.id,
+      guardianName:'Blocked parent',guardianMobile:'9876543243',
+    });
+    assert.equal((await staffPermission(admin,true)).status,200);
+    assert.equal(await isolated.auditEvent.count({where:{action:'STAFF_ADMISSION_REVOKED_'+sid}}),1);
+    assert.equal((await staffPermission(admin,true,false)).status,200);
+    await call('enquiries',403,staff);
+    assert.equal((await call('session',200,staff)).data.user.canEnquire,false);
+    assert.equal((await staffPermission(admin,true,true)).status,200);
     await call('staff',403,staff,employee);
     await call('dashboard',403,staff);
     await call('sms',403,staff);
@@ -1129,6 +1267,20 @@ export async function testApi(database,port,dir){
     await call('timetable/schedule-weekly',409,admin,freeWeekly);
     assert.equal(await isolated.weeklyLesson.count({where:{assignmentId:slot.assignmentId}}),beforeWeekly+2);
     console.log('Batch plan multi-subject, faculty, idempotency, date boundaries and isolation passed');
+    const pricedAdmission={name:'Discount admission',mobile:discountRequest.studentMobile,batchId:pricedBatch.id,
+      guardianName:'Discount parent',guardianMobile:'9876543288',totalFee:'900.00',discountAmount:'100.25',
+      discountApprovalId:approval.id,fees:[{amount:'900.00',due:'2027-03-01'}]};
+    await call('students/verification/send',403,staff,{...pricedAdmission,mobile:'9876543289'});
+    const discountDraft=(await call('students/verification/send',201,staff,pricedAdmission)).data;
+    const discounted=(await call('students/verification/complete',201,staff,{id:discountDraft.id,
+      studentCode:'123456',parentCode:'123456'})).data;
+    const discountedProfile=(await call('students/'+discounted.id,200,admin)).data;
+    assert.equal(discountedProfile.listFeePaise,100025);
+    assert.equal(discountedProfile.discountPaise,10025);
+    assert.equal(discountedProfile.netFeePaise,90000);
+    assert.equal(discountedProfile.discountReason,'Merit scholarship');
+    assert.equal((await call('admission-discounts',200,staff)).data[0].status,'CONSUMED');
+    await call('students/verification/send',403,staff,{...pricedAdmission,mobile:'9876543287'});
     try {
       await examLoad({ db: isolated, call, admin });
     } finally { await isolated.$disconnect(); }

@@ -168,7 +168,7 @@ export function QuestionEditor({
           {rows.map((row, i) => (
             <div
               key={row}
-              className="flex min-w-0 items-center gap-2 rounded-xl border border-transparent p-1 has-[:checked]:border-emerald-300 has-[:checked]:bg-emerald-50"
+              className="flex min-w-0 items-center gap-2 rounded-xl border border-transparent p-1 has-[:checked]:border-[var(--brand)] has-[:checked]:bg-[color-mix(in_srgb,var(--brand)_7%,white)]"
             >
               {choice && (
                 <label className="flex min-h-10 cursor-pointer items-center gap-2 px-1 text-sm font-semibold">
@@ -181,7 +181,7 @@ export function QuestionEditor({
                       type === initial?.type && initial?.key?.includes(initial.options[row])
                     }
                     aria-label={'Mark option ' + (i + 1) + ' correct'}
-                    className="size-5 cursor-pointer accent-emerald-700 focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+                    className="size-5 cursor-pointer accent-[var(--brand)] focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
                   />
                   {String.fromCharCode(65 + i)}
                 </label>

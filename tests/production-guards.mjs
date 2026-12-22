@@ -19,6 +19,9 @@ async function expectRefusal(args, cwd, env, expected) {
   const timeout = setTimeout(() => child.kill(), 20000);
   try {
     const [code] = await once(child, 'close');
+    if (code !== 1 || !stderr.includes(expected)) {
+      console.error('Production guard probe failed:', expected, 'exit:', code);
+    }
     assert.equal(code, 1, 'Guard must exit with status 1');
     assert(stderr.includes(expected), 'Expected safe production refusal: ' + expected);
   } finally {
@@ -30,7 +33,7 @@ export function verifySeededProductionRefusal(output, cwd, env) {
   return expectRefusal([resolve(output, 'main.js')], cwd, productionEnv(env), 'demo or apex academy exists');
 }
 
-export async function verifyProductionGuards(database, port, output, cwd, env) {
+export async function verifyProductionGuards(database, port, output, cwd, env, excessiveDatabase) {
   const target = new URL(database);
   assert(target.hostname === '127.0.0.1' && target.port !== '3306' && target.pathname === '/fresh');
   const db = new PrismaClient({ datasourceUrl: database });
@@ -38,6 +41,14 @@ export async function verifyProductionGuards(database, port, output, cwd, env) {
   const main = resolve(output, 'main.js');
   try {
     assert.equal(await db.tenant.count(), 0);
+    await expectRefusal([main], cwd, { ...prod, DATABASE_URL: database }, 'dedicated password-protected runtime database account');
+    await expectRefusal([main], cwd, { ...prod, DATABASE_URL: excessiveDatabase }, 'runtime account has excessive database privileges');
+    const runtime = new PrismaClient({ datasourceUrl: env.DATABASE_URL });
+    try {
+      await assert.rejects(runtime.$executeRaw`CREATE TABLE denied_runtime_ddl (id INT)`);
+      await assert.rejects(runtime.$queryRaw`SELECT User FROM mysql.user`);
+      assert.equal(await runtime.tenant.count(), 0);
+    } finally { await runtime.$disconnect(); }
     await expectRefusal([main], cwd, { ...prod, LOCAL_DEMO_OTP: 'true' }, 'disable LOCAL_DEMO_OTP');
     await expectRefusal([main], cwd, { ...prod, TUITION_SANDBOX: 'true' }, 'disable TUITION_SANDBOX');
     await expectRefusal(['prisma/seed.cjs'], cwd, prod, 'Demo seeding is disabled in production');

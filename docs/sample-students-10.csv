@@ -1,0 +1,11 @@
+name,email,mobile,batch,guardianName,guardianEmail,guardianMobile,guardianId,birthDate,address,amount,due,rollNumber
+Ananya Verma,cohortos-import-student-01@example.test,9876501001,Class XI · Batch A,Rajesh Verma,cohortos-import-parent-01@example.test,9876511001,,2010-04-12,"12 Park Road, Jaipur",,,
+Arjun Mehta,cohortos-import-student-02@example.test,9876501002,Class XI · Batch A,Sunita Mehta,cohortos-import-parent-02@example.test,9876511002,,2010-07-23,"24 Lake View, Jaipur",,,
+Diya Sharma,cohortos-import-student-03@example.test,9876501003,Class XI · Batch A,Amit Sharma,cohortos-import-parent-03@example.test,9876511003,,2010-02-09,"31 Station Road, Jaipur",,,
+Kabir Singh,cohortos-import-student-04@example.test,9876501004,Class XI · Batch A,Pooja Singh,cohortos-import-parent-04@example.test,9876511004,,2010-11-15,"8 Green Park, Jaipur",,,
+Meera Gupta,cohortos-import-student-05@example.test,9876501005,Class XI · Batch A,Vikas Gupta,cohortos-import-parent-05@example.test,9876511005,,2010-05-30,"46 Civil Lines, Jaipur",,,
+Rohan Jain,cohortos-import-student-06@example.test,9876501006,Class XI · Batch A,Neha Jain,cohortos-import-parent-06@example.test,9876511006,,2010-09-04,"17 Market Street, Jaipur",,,
+Sanya Agarwal,cohortos-import-student-07@example.test,9876501007,Class XI · Batch A,Mohit Agarwal,cohortos-import-parent-07@example.test,9876511007,,2010-01-18,"55 Malviya Nagar, Jaipur",,,
+Vivaan Joshi,cohortos-import-student-08@example.test,9876501008,Class XI · Batch A,Kavita Joshi,cohortos-import-parent-08@example.test,9876511008,,2010-08-27,"9 JLN Marg, Jaipur",,,
+Ishita Bansal,cohortos-import-student-09@example.test,9876501009,Class XI · Batch A,Sanjay Bansal,cohortos-import-parent-09@example.test,9876511009,,2010-03-06,"20 Tonk Road, Jaipur",,,
+Aditya Kapoor,cohortos-import-student-10@example.test,9876501010,Class XI · Batch A,Ritu Kapoor,cohortos-import-parent-10@example.test,9876511010,,2010-12-21,"73 Vaishali Nagar, Jaipur",,,

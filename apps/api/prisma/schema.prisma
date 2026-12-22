@@ -12,11 +12,17 @@ enum Role {
   PARENT
   STAFF
 }
+enum InstituteType {
+  JEE
+  NEET
+  JEE_NEET
+}
 model Tenant {
   active Boolean @default(true)
   testsEnabled Boolean @default(false)
   examsEnabled Boolean @default(false)
   school Boolean @default(false)
+  instituteType InstituteType?
   examCredits Int @default(0)
   examGift Int?
   receiptCounter Int @default(0)
@@ -24,6 +30,7 @@ model Tenant {
   years AcademicYear[]
   programs Program[]
   subjects Subject[]
+  instituteDefaults InstituteDefault[]
   id String @id @default(cuid())
   slug String @unique
   name String
@@ -49,10 +56,11 @@ model Tenant {
 model User {
   authChallenges AuthChallenge[]
   id String @id @default(cuid())
-  email String @unique
+  email String? @unique
   name String
   mobile String? @db.VarChar(16)
   verified Boolean @default(false)
+  mobileVerifiedAt DateTime? @db.DateTime(3)
   pending Boolean @default(false)
   totp String? @db.Text
   lastStep Int @default(0)
@@ -62,6 +70,20 @@ model User {
   passwordHash String
   platformOwner Boolean @default(false)
   memberships Membership[]
+}
+model RegistrationDraft {
+  id String @id @db.Char(64)
+  tenantId String
+  actorId String
+  payload String @db.LongText
+  studentPhone String @db.VarChar(16)
+  parentPhone String @db.VarChar(16)
+  studentCodeHash String @db.Char(64)
+  parentCodeHash String @db.Char(64)
+  triesLeft Int @default(5)
+  expiresAt DateTime @db.DateTime(3)
+  resendAt DateTime @db.DateTime(3)
+  @@index([tenantId,expiresAt])
 }
 model AuthChallenge {
   id String @id @db.Char(64)
@@ -89,6 +111,8 @@ model RateBucket {
   @@index([until])
 }
 model Membership {
+  canAdmit Boolean @default(false)
+  canEnquire Boolean @default(false)
   savedQuestions SavedQuestion[]
   lessons WeeklyLesson[]
   teaching TeachingAssignment[]
@@ -124,6 +148,10 @@ model Batch {
   @@unique([tenantId,name])
 }
 model Student {
+  listFeePaise Int?
+  discountPaise Int?
+  netFeePaise Int?
+  discountReason String? @db.VarChar(200)
   classMarks ClassMark[]
   deactivatedAt DateTime?
   inactiveReason String? @db.VarChar(40)
@@ -241,7 +269,7 @@ model PublicIdentity {
   tenantId String
   kind IdentityKind
   number Int
-  code String @unique
+  code String
   enquiry Enquiry?
   @@unique([tenantId,code])
   memberId String?
@@ -343,10 +371,31 @@ model AcademicYear {
 model Program {
   id String @id @default(uuid())
   tenantId String
+  standardFeePaise Int?
   tenant Tenant @relation(fields:[tenantId], references:[id])
   name String
   batches Batch[]
   @@unique([tenantId,name])
+}
+model AdmissionDiscountRequest {
+  id String @id @default(uuid())
+  tenantId String
+  requesterId String
+  approverId String?
+  batchId String
+  studentMobileHash String @db.Char(64)
+  listFeePaise Int
+  discountPaise Int
+  reason String @db.VarChar(200)
+  draftPayload String? @db.LongText
+  status String @default("PENDING") @db.VarChar(16)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  decidedAt DateTime? @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  studentId String?
+  expiresAt DateTime @db.DateTime(3)
+  @@index([tenantId,status,createdAt])
+  @@index([tenantId,requesterId,status])
 }
 
 model Subject {
@@ -357,6 +406,18 @@ model Subject {
   curriculum BatchSubject[]
   @@unique([tenantId,id])
   @@unique([tenantId,name])
+}
+model InstituteDefault {
+  id String @id @default(uuid())
+  tenantId String
+  kind String @db.VarChar(16)
+  name String @db.VarChar(120)
+  subject String @default("") @db.VarChar(120)
+  marks Int?
+  penalty Int?
+  tenant Tenant @relation(fields:[tenantId],references:[id],onDelete:Restrict)
+  @@unique([tenantId,kind,name,subject])
+  @@index([tenantId,kind])
 }
 
 model BatchTerm {
@@ -624,3 +685,5 @@ model ExamNoticeRead {
  readAt DateTime @default(now())
  @@id([tenantId,memberId,notice])
 }
+
+

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { useDialogMotion } from '../shared/use-dialog-motion';
 import { ValidatedForm, Input, Hint, Notice } from '../shared/feedback';
+import type { StaffRecord } from './staff-form';
 
 export type Lead = {
   code: string;
@@ -18,7 +19,7 @@ export type Lead = {
 };
 type Employee = {
   code: string;
-  member: { user: { name: string; email: string; mobile: string; pending: boolean } };
+  member: { canAdmit: boolean; canEnquire: boolean; user: { name: string; email: string; mobile: string; pending: boolean } };
 };
 const action =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-[var(--ink)] transition hover:brightness-95 disabled:opacity-50';
@@ -54,12 +55,10 @@ function Field({
   );
 }
 function Editor({
-  staff,
   lead,
   close,
   saved,
 }: {
-  staff: boolean;
   lead?: Lead;
   close: () => void;
   saved: () => void;
@@ -87,11 +86,11 @@ function Editor({
     setError('');
     try {
       const { code } = await api<{ code: string }>(
-        staff ? 'staff' : lead ? 'enquiries/' + lead.code + '/notes' : 'enquiries',
+        lead ? 'enquiries/' + lead.code + '/notes' : 'enquiries',
         'POST',
         values,
       );
-      toast.success(lead ? 'Follow-up saved' : staff ? 'Staff account created' : 'Enquiry saved', {
+      toast.success(lead ? 'Follow-up saved' : 'Enquiry saved', {
         description: code,
         duration: 9000,
       });
@@ -118,7 +117,7 @@ function Editor({
         <header className="flex items-center gap-3 border-b p-4">
           <Users size={20} className="text-[var(--brand)]" />
           <h2 id="intake-title" className="flex-1 font-display text-lg font-bold">
-            {staff ? 'Add staff member' : lead ? 'Record follow-up' : 'New enquiry'}
+            {lead ? 'Record follow-up' : 'New enquiry'}
           </h2>
           <button type="button" aria-label="Close" disabled={busy} onClick={() => dismiss(close)}>
             <X size={20} />
@@ -134,28 +133,12 @@ function Editor({
             </>
           ) : (
             <>
-              <Field name="name" label={staff ? 'Staff name' : 'Prospective student name'} />
+              <Field name="name" label="Prospective student name" />
               <Field name="mobile" label="Mobile number" type="tel" />
-              {staff ? (
-                <Field name="email" label="Work email" type="email" />
-              ) : (
-                <Field name="program" label="Program of interest" />
-              )}
+              <Field name="program" label="Program of interest" />
             </>
           )}
-          {staff ? (
-            <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
-              Share the staff ID after saving. Staff activate by mobile OTP and can manage only their own
-              enquiries.
-            </p>
-          ) : (
-            <Field
-              name="followUp"
-              label="Next follow-up (optional)"
-              type="date"
-              value={lead?.followUp ?? ''}
-            />
-          )}
+          <Field name="followUp" label="Next follow-up (optional)" type="date" value={lead?.followUp ?? ''} />
           {error && <Notice>{error}</Notice>}
         </div>
         <footer className="flex justify-between gap-2 border-t p-4">
@@ -163,7 +146,7 @@ function Editor({
             Cancel
           </button>
           <button className={action} disabled={busy}>
-            {busy ? 'Saving…' : lead ? 'Save follow-up' : staff ? 'Create staff ID' : 'Save enquiry'}
+            {busy ? 'Saving…' : lead ? 'Save follow-up' : 'Save enquiry'}
           </button>
         </footer>
       </ValidatedForm>
@@ -175,11 +158,15 @@ export default function Intake({
   admin,
   admit,
   refreshKey,
+  openStaff,
+  editStaff,
 }: {
   staff: boolean;
   admin: boolean;
   admit: (lead: Lead) => void;
   refreshKey: unknown;
+  openStaff?: () => void;
+  editStaff?: (record: StaffRecord) => void;
 }) {
   const [rows, setRows] = useState<(Lead | Employee)[]>([]);
   const [query, setQuery] = useState('');
@@ -228,7 +215,7 @@ export default function Intake({
             }}
           />
         </label>
-        <button className={action} onClick={() => setEditor(true)}>
+        <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
           <Plus size={17} />
           {staff ? 'Add staff' : 'New enquiry'}
         </button>
@@ -275,6 +262,12 @@ export default function Intake({
                 <p className="mt-1 text-sm text-slate-600">
                   {person.mobile} · {'member' in row ? row.member.user.email : row.program}
                 </p>
+                {'member' in row && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
+                  <span className="text-slate-600">{[row.member.canEnquire && 'Enquiries', row.member.canAdmit && 'Admissions'].filter(Boolean).join(' · ') || 'No task permissions'}</span>
+                  <button type="button" className={secondary} onClick={() => editStaff?.(row)}>
+                    Edit access
+                  </button>
+                </div>}
                 {'notes' in row && (
                   <>
                     <p className="mt-3 text-xs text-slate-500">Created by {row.creator.user.name}</p>
@@ -339,7 +332,6 @@ export default function Intake({
       )}
       {editor && (
         <Editor
-          staff={staff}
           lead={editor === true ? undefined : editor}
           close={() => setEditor(undefined)}
           saved={() => {

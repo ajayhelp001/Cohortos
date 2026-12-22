@@ -19,6 +19,7 @@ import { issueId } from './identities';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Auth, auth, db } from './access';
+import { seedInstituteDefaults } from './institute-defaults';
 import { brand, admin, parse, audit, label } from './controller-utils';
 const email = z
   .string()
@@ -155,6 +156,9 @@ export class ManagementController {
     platform(actor);
     const { id, active } = parse(z.strictObject({ id: label, active: z.boolean() }), body);
     await db.$transaction(async (tx) => {
+      const current = await tx.tenant.findUnique({where:{id}});
+      if (!current || current.active === active) throw new ConflictException('Academy status changed. Refresh and try again.');
+      if (active && current.instituteType) await seedInstituteDefaults(tx,id,current.instituteType);
       const changed = await tx.tenant.updateMany({ where: { id, active: !active }, data: { active } });
       if (!changed.count) throw new ConflictException('Academy status changed. Refresh and try again.');
       if (!active) {
@@ -176,7 +180,7 @@ export class ManagementController {
         adminEmail: email,
         adminPassword: password,
         gift: z.number().int().min(1).max(1000000).optional(),
-        school: z.boolean().optional(),
+        instituteType: z.enum(['JEE', 'NEET', 'JEE_NEET']),
         testsEnabled: z.boolean().optional(),
         examsEnabled: z.boolean().optional(),
       }),
@@ -192,7 +196,7 @@ export class ManagementController {
             slug: x.slug,
             name: x.name,
             displayName: x.name,
-            school: x.school,
+            instituteType: x.instituteType,
             testsEnabled: x.testsEnabled,
             examsEnabled: x.examsEnabled,
             examGift: x.gift,
@@ -213,6 +217,7 @@ export class ManagementController {
         });
         const adminId = await issueId(tx, t.id, 'AID', adminMember.id);
         await audit(tx, a, t.id, 'ACADEMY_CREATED');
+        await seedInstituteDefaults(tx,t.id,x.instituteType);
         if (x.gift) await audit(tx, a, t.id, 'WELCOME_CREDITS:' + x.gift);
         return { ...brand(t), adminId, setupCode };
       });
@@ -221,5 +226,21 @@ export class ManagementController {
         throw new ConflictException('Academy slug or admin email already exists');
       throw e;
     }
+  }
+  @Patch('academies/:id/institute-type')
+  async changeInstituteType(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    platform(actor);
+    const { instituteType } = parse(z.strictObject({instituteType:z.enum(['JEE','NEET','JEE_NEET'])}),body);
+    return db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM Tenant WHERE id=${id} FOR UPDATE`;
+      const previous = await tx.tenant.findUnique({where:{id}});
+      if (!previous) throw new NotFoundException('Academy not found.');
+      if (previous.instituteType === instituteType) return {instituteType};
+      await tx.tenant.update({where:{id},data:{instituteType}});
+      await seedInstituteDefaults(tx,id,instituteType);
+      await audit(tx,actor,id,`INSTITUTE_TYPE:${previous.instituteType}->${instituteType}`);
+      return {instituteType};
+    });
   }
 }

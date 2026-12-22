@@ -1,0 +1,58 @@
+# Phase-to-panel map (2026-12-22)
+
+Source: `C:\Users\HIPL-Ajay\Downloads\CohortOS master build plan (1).pdf`, section 23. This map controls UI ownership. Read the source for task details and gates; a backend-only task adds no screen.
+
+Panel codes: Co = Company owner, Pt = Partner, Ad = Academy admin, St = Academy staff, Fa = Faculty, Su = Student, Pa = Parent.
+
+| Task | Panels |
+| --- | --- |
+| 0.1-0.7 Security baseline | Backend only, protects all |
+| 1.1 Institute type | Co, Ad, Fa |
+| 1.2 Roll number and parent ID | Ad, St, Fa, Su, Pa |
+| 1.3 Verified registration | Ad, St, Su, Pa |
+| 1.4 Login | Ad, St, Fa, Su, Pa |
+| 1.5 Activation migration and tests | Ad, Su, Pa |
+| 1.6 Staff roles and permissions | Ad, St |
+| 1.7 Programs, discount, installments | Ad, St, Su, Pa |
+| 2.1 Authenticator login | Co, Pt, Ad |
+| 2.2 Hidden company URL | Co |
+| 2.3 Reset authenticator | Co, Pt, Ad |
+| 2.4 Mail sending | Co, Pt, Ad |
+| 2.5 Academy registration and KYC | Co, Ad |
+| 2.6 Audit log | Co |
+| 2.7 Partner accounts | Co, Pt |
+| 2.8 Manage everything | Co |
+| 3.0 Plans, features, add-ons | Co, Ad, St, Fa, Su, Pa |
+| 3.1 Pricing | Co, Ad |
+| 3.2 Invoices | Co, Ad |
+| 3.3 Credit packages and ledger | Co, Ad, Fa |
+| 3.4 Buying credits | Co, Ad |
+| 3.5 Referral and payouts | Co, Pt |
+| 3.6 White label | Co, Ad, St, Fa, Su, Pa |
+| 4.1 Test scale fix | Fa, Su |
+| 4.2 Late admissions get tests | Su, Pa |
+| 4.3 Paper list pagination | Ad, Fa |
+| 4.4 Camera | Fa, Su |
+| 4.5 Test improvements | Ad, Fa, Su, Pa |
+| 4.6 Daily practice | Fa, Su, Pa |
+| 4.7 Doubts | Fa, Su |
+| 4.8 Installable app | Su, Pa |
+| 4.9 Messages | Ad, St, Su, Pa |
+| 4.10 Reports | Ad, St, Fa, Su, Pa |
+| 4.11 Syllabus-linked classes | Ad, Fa, Su, Pa |
+| 4.12 Counsellor and admission desk | Ad, St |
+| 4.13 HR module | Ad, St, Fa |
+| 4.14 Offline tests with OMR | Ad, Fa, Su, Pa |
+| 4.15 Store | Ad, St |
+| 4.16 Installment-linked access | Ad, St, Su, Pa |
+| 5.1 Import wizard | Co, Ad |
+| 5.2 Export | Co, Ad |
+| 5.3 Offboarding | Co, Ad |
+| 5.4 Biometric framework | Ad, St, Fa, Su, Pa |
+| 5.5 Device pilot | Co, Ad |
+| 6.1-6.8 Hardening and operations | Co, Ad; rest backend |
+| 7.1 Company website | Co, Pt; public visitors use the website |
+
+For student-facing fees, tests, results, progress, reports, syllabus, notices, ID-card validity and the PWA, build and test the matching parent view in the same task when listed above.
+
+Phase 1.2 clarification: Company keeps its separate unique academy code (`Tenant.slug`); academy roll numbers are six-digit numeric strings unique within each academy. A roll can repeat in another academy. Every API lookup must include authenticated tenant scope. Academy registration previews the next roll; final allocation is transactional. CSV import can supply existing six-digit rolls and advances that academy's counter. Existing issued public IDs remain valid.

@@ -26,8 +26,14 @@ export class WorkspaceController {
             select: { code: true },
           })
         : null;
+    const canAdmit = a.role === 'ADMIN' || (a.role === 'STAFF' && !!a.memberId && !!await db.membership.findFirst({
+      where: { id: a.memberId, tenantId: a.tenantId!, role: 'STAFF', canAdmit: true }, select: { id: true },
+    }));
+    const canEnquire = a.role === 'ADMIN' || (a.role === 'STAFF' && !!a.memberId && !!await db.membership.findFirst({
+      where: { id: a.memberId, tenantId: a.tenantId!, role: 'STAFF', canEnquire: true }, select: { id: true },
+    }));
     return {
-      user: { name: a.name, role: a.role, publicId: identity?.code ?? null },
+      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire },
       branding: t ? brand(t) : null,
     };
   }
@@ -36,7 +42,12 @@ export class WorkspaceController {
   }
   @Get('workspace') async workspace(@Req() req: Request) {
     const a = await auth(req);
-    if (a.role === 'STAFF') return { counts: {}, integrations: [] };
+    if (a.role === 'STAFF') {
+      const permission = await db.membership.findFirst({ where: { id: a.memberId!, tenantId: a.tenantId!, role: 'STAFF', canAdmit: true }, select: { id: true } });
+      return { counts: {}, integrations: [], batches: permission ? await db.batch.findMany({
+        where: { tenantId: a.tenantId! }, select: { id: true, name: true, program: true }, orderBy: { name: 'asc' }, take: 500,
+      }) : [] };
+    }
     if (a.role === 'PLATFORM') {
       const tenants = await db.tenant.findMany({
         orderBy: { createdAt: 'desc' },

@@ -4,6 +4,7 @@ import { useState, useEffect, type FormEvent } from 'react';
 import { ShieldCheck, X, Smartphone, Monitor } from 'lucide-react';
 import { toast } from 'sonner';
 import { ValidatedForm, Input, Notice, Hint } from '../shared/feedback';
+import { Checkbox } from '../shared/checkbox';
 import { SelectField } from '../shared/select-field';
 import { useDialogMotion } from '../shared/use-dialog-motion';
 import { PasswordFields } from './password-fields';
@@ -432,19 +433,7 @@ export default function Access({
                   <Field key="sms" name="otp" label="Verification code" auto="one-time-code" />
                 )}
                 {!recover && ticket?.canRemember && (
-                  <label className="flex items-start gap-2 text-sm leading-5">
-                    <input
-                      type="checkbox"
-                      name="remember"
-                      className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
-                    />
-                    <span>
-                      Remember this browser for 30 days
-                      <span className="block text-xs text-slate-500">
-                        Only on your personal device. You’ll still need your password.
-                      </span>
-                    </span>
-                  </label>
+                  <Checkbox name="remember" label="Remember this browser for 30 days" description="Only on your personal device. You’ll still need your password." />
                 )}
                 {ticket?.canRecover && !ticket.recoveryOnly && (
                   <button

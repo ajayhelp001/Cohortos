@@ -44,7 +44,7 @@ export async function register(tenantId: string, query: unknown) {
   const criteria = [sql`s.tenantId=${tenantId} AND s.deactivatedAt IS NULL`];
   if (f.q)
     criteria.push(
-      sql`(LOCATE(${f.q},u.name)>0 OR LOCATE(${f.q},pi.code)>0 OR LOCATE(${f.q},s.enrollment)>0 OR LOCATE(${f.q},b.name)>0)`,
+      sql`(LOCATE(${f.q},u.name)>0 OR LOCATE(${f.q},u.mobile)>0 OR LOCATE(${f.q},pi.code)>0 OR LOCATE(${f.q},s.enrollment)>0 OR LOCATE(${f.q},b.name)>0 OR EXISTS (SELECT 1 FROM GuardianLink gl JOIN Membership gm ON gm.tenantId=gl.tenantId AND gm.id=gl.memberId JOIN User gu ON gu.id=gm.userId LEFT JOIN PublicIdentity gp ON gp.tenantId=gl.tenantId AND gp.memberId=gm.id AND gp.kind='PID' WHERE gl.tenantId=s.tenantId AND gl.studentId=s.id AND (LOCATE(${f.q},gp.code)>0 OR LOCATE(${f.q},gu.mobile)>0)))`,
     );
   if (f.batch) criteria.push(sql`s.batchId=${f.batch}`);
   if (f.from) criteria.push(sql`i.due>=${f.from}`);

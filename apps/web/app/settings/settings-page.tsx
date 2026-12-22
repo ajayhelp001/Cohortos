@@ -102,7 +102,7 @@ export function SettingsPage({
   return (
     <>
       <div className="mb-5 flex flex-wrap gap-2 border-b border-slate-200 [&_button]:flex [&_button]:items-center [&_button]:gap-2 [&_button]:border-b-2 [&_button]:p-3">
-        {['Branding', 'Integrations'].map((t) => (
+        {['Branding', 'Student IDs', 'Integrations'].map((t) => (
           <button
             className={
               t === tab
@@ -115,14 +115,14 @@ export function SettingsPage({
               setError('');
             }}
           >
-            {t === 'Branding' ? <Palette size={17} /> : <Plug size={17} />} {t}
+            {t === 'Branding' ? <Palette size={17} /> : t === 'Student IDs' ? <Users size={17} /> : <Plug size={17} />} {t}
           </button>
         ))}
       </div>
       {error && <Notice>{error}</Notice>}
       {tab === 'Branding' ? (
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-          <Panel title="Brand identity" subtitle="Change your academy’s visual identity in one place.">
+          <Panel title="Brand identity" subtitle="Change your academyâ€™s visual identity in one place.">
             <ValidatedForm onSubmit={saveBrand} className="grid gap-4">
               <label className={labelStyle}>
                 <span>Software display name</span>
@@ -164,7 +164,7 @@ export function SettingsPage({
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-[var(--ink)] shadow-sm transition hover:brightness-95 disabled:opacity-60"
                 disabled={busy}
               >
-                {busy ? 'Saving…' : 'Publish branding'}
+                {busy ? 'Savingâ€¦' : 'Publish branding'}
                 <ArrowRight size={17} />
               </button>
             </ValidatedForm>
@@ -198,6 +198,8 @@ export function SettingsPage({
             </p>
           </Panel>
         </div>
+      ) : tab === 'Student IDs' ? (
+        <RollPrefixSetup />
       ) : (
         <>
           <TuitionGateway integrations={integrations} refresh={onRefresh} />
@@ -270,7 +272,7 @@ export function SettingsPage({
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-[var(--ink)] shadow-sm transition hover:brightness-95 disabled:opacity-60"
                 disabled={busy}
               >
-                {busy ? 'Saving…' : 'Save encrypted configuration'}
+                {busy ? 'Savingâ€¦' : 'Save encrypted configuration'}
               </button>
             </ValidatedForm>
             {integrations.some((i) => i.provider === provider) && (
@@ -293,4 +295,21 @@ export function SettingsPage({
       )}
     </>
   );
+}
+
+function RollPrefixSetup() {
+  const [next, setNext] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    api<{ rollNumber: string }>('students/next-roll').then(result => {
+      if (live) setNext(result.rollNumber);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return <div className="lg:col-span-2">
+    <Panel title="Student roll numbers" subtitle="Six-digit numeric rolls are allocated within this academy.">
+      <p className="text-sm text-slate-700">Next available roll: <strong>{next ?? 'Loading...'}</strong></p>
+      <p className="mt-2 text-xs text-slate-600">The final number is reserved when registration is saved. Imported rolls advance the academy sequence.</p>
+    </Panel>
+  </div>;
 }

@@ -3,6 +3,8 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Param,
   Req,
   ConflictException,
   BadRequestException,
@@ -50,7 +52,7 @@ export class AcademicsController {
         }),
         db.program.findMany({
           where,
-          select: { ...select, _count: { select: { batches: true } } },
+          select: { ...select, standardFeePaise: true, _count: { select: { batches: true } } },
           orderBy,
         }),
         db.subject.findMany({ where, select, orderBy }),
@@ -125,6 +127,20 @@ export class AcademicsController {
       })),
       teaching: teaching.map(({ member, ...row }) => ({ ...row, teacher: member.user.name })),
     };
+  }
+  @Patch('programs/:id/fee')
+  async setProgramFee(@Req() req: Request, @Param('id') programId: string, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = admin(actor);
+    const { amount } = parse(z.strictObject({ amount: z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/) }), body);
+    const [rupees, fraction = ''] = amount.split('.');
+    const standardFeePaise = Number(rupees) * 100 + Number(fraction.padEnd(2, '0'));
+    if (standardFeePaise <= 0) throw new BadRequestException('Enter a positive program fee.');
+    return db.$transaction(async tx => {
+      const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { standardFeePaise } });
+      if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
+      await audit(tx, actor, tenantId, 'PROGRAM_STANDARD_FEE_UPDATED:' + programId);
+      return { id: programId, standardFeePaise };
+    });
   }
 
   @Post('batch-plan')

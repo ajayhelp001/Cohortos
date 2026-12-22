@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { localDatabaseUrl, roleConfiguration } from './database-roles.mjs';
 
 export const bin=resolve(process.env.XAMPP_MYSQL_BIN || 'D:/xampp/mysql/bin');
 export const maxBuffer=128*1024*1024;
@@ -26,12 +27,10 @@ export function readBackup(file){
   return gunzipSync(compressed,{maxOutputLength:maxBuffer});
 }
 
-export function backup(){
+export function backup(databaseUrl){
   const config=parseEnv(readFileSync('apps/api/.env','utf8'));
-  if(!URL.canParse(config.DATABASE_URL))throw Error('Invalid local database configuration');
-  const db=new URL(config.DATABASE_URL);
-  if(db.protocol!=='mysql:'||!['localhost','127.0.0.1'].includes(db.hostname)||db.port!=='3306'||db.pathname!=='/cohortos')
-    throw Error('Expected the local XAMPP cohortos database on 3306');
+  localDatabaseUrl(config.DATABASE_URL);
+  const db=localDatabaseUrl(databaseUrl || roleConfiguration()?.DATABASE_BACKUP_URL || config.DATABASE_URL);
   mkdirSync('.private',{recursive:true,mode:0o700});
   mkdirSync('backups',{recursive:true,mode:0o700});
   if(!existsSync(keyFile)&&readdirSync('backups').some(name=>name.endsWith('.enc')))

@@ -11,7 +11,7 @@ import type { Batch } from '../shared/types';
 type Item = { id: string; name: string };
 export type Setup = {
   years: (Item & { startsOn: string; endsOn: string })[];
-  programs: (Item & { _count: { batches: number } })[];
+  programs: (Item & { standardFeePaise: number | null; _count: { batches: number } })[];
   subjects: Item[];
   batches: (Batch & { activeStudents?: number })[];
   assignments: { yearId: string; batchId: string; subjectId: string }[];

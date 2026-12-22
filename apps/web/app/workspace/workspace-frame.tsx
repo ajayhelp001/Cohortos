@@ -6,6 +6,7 @@ import { ChevronDown, PanelLeft, LogOut, Menu, X, Building2, Plus, RefreshCw } f
 import { type Branding, type Session } from '../shared/types';
 import { CreditLink } from '../results/credits';
 import { ExamBell } from './exam-bell';
+import { DiscountBell } from './discount-bell';
 import { roles, icons, type Tab, menus } from './navigation';
 import { brandTheme } from '../shared/theme';
 const Access = dynamic(() => import('../auth/account-dialog'));
@@ -42,12 +43,15 @@ export function WorkspaceFrame({
     Settings: true,
     Batches: true,
     Exams: true,
+    Staff: true,
   });
   const [loading, setLoading] = useState(false);
   const { role, name, publicId } = session.user;
   const admin = role === 'ADMIN';
   const [account, setAccount] = useState(false);
-  const links = menus[role];
+  const links = role === 'STAFF'
+    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : [])] as Tab[])
+    : menus[role];
   const sidebar = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -75,7 +79,7 @@ export function WorkspaceFrame({
     const Icon = icons[t];
     const active = t === tab;
     const nested =
-      (admin && (t === 'Students' || t === 'Settings' || t === 'Batches')) ||
+      (admin && (t === 'Students' || t === 'Settings' || t === 'Batches' || t === 'Staff')) ||
       (role === 'FACULTY' && t === 'Exams');
     const title =
       t === 'Students' && role === 'STUDENT'
@@ -149,7 +153,10 @@ export function WorkspaceFrame({
           >
             <div className="overflow-hidden">
               <div className="my-1 ml-5 grid border-l border-stone-200 pl-3 text-[13px] text-zinc-600 [&_button]:rounded-lg [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:transition-colors [&_button:hover]:bg-[color-mix(in_srgb,var(--brand2)_12%,white)] [&_button[aria-current]]:!bg-[var(--brand2)] [&_button[aria-current]]:text-[var(--ink2)] [&_button[aria-current]]:font-semibold">
-                {t === 'Batches' ? (
+                {t === 'Staff' ? (
+                  <><button aria-current={active && activeSection !== 'New staff' ? 'page' : undefined} onClick={() => go('Staff')}>All staff</button>
+                    <button aria-current={active && activeSection === 'New staff' ? 'page' : undefined} onClick={() => go('Staff', 'New staff')}><Plus size={14} className="mr-1 inline" /> Register staff</button></>
+                ) : t === 'Batches' ? (
                   <>
                     <button
                       aria-current={active && activeSection !== 'New batch' ? 'page' : undefined}
@@ -335,7 +342,7 @@ export function WorkspaceFrame({
             )}
             <span className="truncate">{brand.displayName}</span>
           </div>
-          {admin && (
+          {session.user.canAdmit && (
             <button
               aria-label="Register student"
               onClick={() => create('student')}
@@ -357,6 +364,7 @@ export function WorkspaceFrame({
               }
             />
           )}
+          {admin && <DiscountBell academyId={brand.id} openFees={() => navigate('Fees')} />}
           <button
             aria-label="Refresh"
             title="Refresh"

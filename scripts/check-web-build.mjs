@@ -1,8 +1,8 @@
 // Validate a production build without replacing the active dev server's .next.
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { verifyWebSecurity } from '../tests/web-security.mjs';
 
 const source = resolve('apps/web');
@@ -20,5 +20,8 @@ try {
   process.exitCode = result.status ?? 1;
   if (result.status === 0) await verifyWebSecurity(staging);
 } finally {
-  rmSync(staging, { recursive: true, maxRetries: 3 });
+  const target = realpathSync(staging);
+  if (dirname(target) === realpathSync(source) && basename(target).startsWith('.check-')) {
+    rmSync(target, { recursive: true, maxRetries: 3 });
+  }
 }

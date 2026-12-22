@@ -17,9 +17,10 @@ async function freePort(){
 }
 
 async function verify(){
-  const file=readdirSync('backups').filter(x=>/^cohortos-.*\.enc$/.test(x)).sort().at(-1);
-  if(!file)throw Error('No encrypted snapshot');
-  const sql=readBackup(join('backups',file));
+  const scratchOnly=process.argv.includes('--scratch-only');
+  const file=scratchOnly?undefined:readdirSync('backups').filter(x=>/^cohortos-.*\.enc$/.test(x)).sort().at(-1);
+  if(!scratchOnly&&!file)throw Error('No encrypted snapshot');
+  const sql=file?readBackup(join('backups',file)):undefined;
   const port=await freePort();
   const pass=randomBytes(24).toString('hex');
   const root=realpathSync('.');
@@ -41,11 +42,7 @@ async function verify(){
       if(ready)break;
     }
     if(!ready)throw Error('Isolated MariaDB did not start');
-    mysql('CREATE DATABASE restored CHARACTER SET utf8mb4; CREATE DATABASE fresh CHARACTER SET utf8mb4;');
-    mysql(sql,'restored');
-    const dump=run(join(bin,'mysqldump.exe'),[...args,'--single-transaction','--quick','--skip-lock-tables','--skip-add-drop-table','--skip-add-locks','--hex-blob','--order-by-primary','--skip-comments','restored'],options);
-    if(!dump.equals(sql))throw Error('Restored SQL differs from the authenticated snapshot');
-    console.log('Restore and ordered dump comparison passed:',file);
+    mysql('CREATE DATABASE fresh CHARACTER SET utf8mb4;');
     const url=schema=>'mysql://root:'+pass+'@127.0.0.1:'+port+'/'+schema;
     function prisma(schema,...command){
       console.log(schema,command[1]);
@@ -54,27 +51,42 @@ async function verify(){
       });
     }
     const diff=schema=>prisma(schema,'migrate','diff','--from-schema-datasource','prisma/schema.prisma','--to-schema-datamodel','prisma/schema.prisma','--exit-code');
-    const legacy=mysql('SELECT id, enrollment FROM Student ORDER BY id','restored');
-    if(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='restored' AND table_name='_prisma_migrations'")==='0'){
-      prisma('restored','migrate','resolve','--applied','00000000000000_baseline');
+    if(sql){
+      mysql('CREATE DATABASE restored CHARACTER SET utf8mb4;');
+      mysql(sql,'restored');
+      const dump=run(join(bin,'mysqldump.exe'),[...args,'--single-transaction','--quick','--skip-lock-tables','--skip-add-drop-table','--skip-add-locks','--hex-blob','--order-by-primary','--skip-comments','restored'],options);
+      if(!dump.equals(sql))throw Error('Restored SQL differs from the authenticated snapshot');
+      console.log('Restore and ordered dump comparison passed:',file);
+      const legacy=mysql('SELECT id, enrollment FROM Student ORDER BY id','restored');
+      const legacyAcademies=mysql('SELECT id, slug, active, school FROM Tenant ORDER BY id','restored');
+      if(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='restored' AND table_name='_prisma_migrations'")==='0'){
+        prisma('restored','migrate','resolve','--applied','00000000000000_baseline');
+      }
+      prisma('restored','migrate','deploy');
+      diff('restored');
+      if(mysql('SELECT id, enrollment FROM Student ORDER BY id','restored')!==legacy)throw Error('Enrollment changed');
+      if(mysql('SELECT id, slug, active, school FROM Tenant ORDER BY id','restored')!==legacyAcademies)throw Error('Existing academy records changed');
+      if(mysql('SELECT COUNT(*) FROM Tenant WHERE instituteType IS NOT NULL','restored')!=='0')throw Error('Existing academy type was guessed');
+      if(mysql('SELECT COUNT(*) FROM Membership m LEFT JOIN PublicIdentity p ON p.tenantId=m.tenantId AND p.memberId=m.id WHERE p.id IS NULL','restored')!=='0')throw Error('Missing member ID');
+      console.log('Upgrade rehearsal passed with original enrollments and member login IDs');
     }
-    prisma('restored','migrate','deploy');
-    diff('restored');
-    if(mysql('SELECT id, enrollment FROM Student ORDER BY id','restored')!==legacy)throw Error('Enrollment changed');
-    if(mysql('SELECT COUNT(*) FROM Membership m LEFT JOIN PublicIdentity p ON p.tenantId=m.tenantId AND p.memberId=m.id WHERE p.id IS NULL','restored')!=='0')throw Error('Missing member ID');
-    console.log('Upgrade rehearsal passed with original enrollments and member login IDs');
     prisma('fresh','migrate','deploy');
     diff('fresh');
     console.log('Clean migration replay matches Prisma');
     if(process.argv.includes('--test-api')){
       const {testApi}=await import('../tests/security.mjs');
-      await testApi(url('fresh'),await freePort(),dir);
+      const appPass=randomBytes(32).toString('hex');
+      const excessivePass=randomBytes(32).toString('hex');
+      mysql(`CREATE USER 'cohortos_app'@'127.0.0.1' IDENTIFIED BY '${appPass}'; GRANT SELECT, INSERT, UPDATE, DELETE ON fresh.* TO 'cohortos_app'@'127.0.0.1'; CREATE USER 'cohortos_excessive'@'127.0.0.1' IDENTIFIED BY '${excessivePass}'; GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON fresh.* TO 'cohortos_excessive'@'127.0.0.1';`);
+      const appUrl=`mysql://cohortos_app:${appPass}@127.0.0.1:${port}/fresh`;
+      const excessiveUrl=`mysql://cohortos_excessive:${excessivePass}@127.0.0.1:${port}/fresh`;
+      await testApi(url('fresh'),await freePort(),dir,appUrl,excessiveUrl);
       const events=mysql("SELECT COUNT(*) FROM AuditEvent WHERE action IN ('BATCH_CREATED','STUDENT_REGISTERED','INTEGRATION_CONFIG_SAVED:SMTP')",'fresh');
-      if(events!=='10')throw Error('Unexpected audit event count');
+      if(events!=='17')throw Error('Unexpected audit event count');
       console.log('Transactional audit events verified');
     }
-    prisma('restored','migrate','status');
-    console.log('Migration history verified on recovered copy');
+    prisma(scratchOnly?'fresh':'restored','migrate','status');
+    console.log('Migration history verified on',scratchOnly?'scratch schema':'recovered copy');
   }finally{
     if(server?.pid&&server.exitCode===null){
       const stopped=once(server,'exit');
@@ -85,4 +97,4 @@ async function verify(){
       rmSync(dir,{recursive:true,maxRetries:6,retryDelay:250});
   }
 }
-verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>line.includes('security.mjs:'))||error.code:error.code||error.message);process.exitCode=1});
+verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>/tests[\\/](?:security|production-guards|safe-errors|exam-load)\.mjs:/.test(line))||error.code:error.code||error.message);process.exitCode=1});

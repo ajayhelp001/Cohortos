@@ -6,6 +6,7 @@ import {
   ForbiddenException,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -35,6 +36,9 @@ async function authorize(req: Request, adminOnly = false) {
   const a = await auth(req);
   if (!a.tenantId || !a.memberId || (a.role !== 'ADMIN' && (adminOnly || a.role !== 'STAFF')))
     throw new ForbiddenException();
+  if (a.role === 'STAFF' && !await db.membership.findFirst({
+    where: { id: a.memberId, tenantId: a.tenantId, role: 'STAFF', canEnquire: true }, select: { id: true },
+  })) throw new ForbiddenException();
   return {
     tenantId: a.tenantId,
     memberId: a.memberId,
@@ -65,7 +69,7 @@ export class Intake {
       select: {
         code: true,
         member: {
-          select: { user: { select: { name: true, email: true, mobile: true, pending: true } } },
+          select: { canAdmit: true, canEnquire: true, user: { select: { name: true, email: true, mobile: true, pending: true } } },
         },
       },
     });
@@ -73,16 +77,17 @@ export class Intake {
   @Post('staff') async createStaff(@Req() req: Request, @Body() body: unknown) {
     const { tenantId, actorId } = await authorize(req, true);
     const x = read(
-      z.strictObject({ name: label, email: z.string().trim().email().max(180).toLowerCase(), mobile }),
+      z.strictObject({ name: label, email: z.string().trim().email().max(180).toLowerCase(), mobile,
+        canAdmit: z.boolean().default(false), canEnquire: z.boolean().default(false) }),
       body,
     );
     try {
       return await db.$transaction(async (tx) => {
         const user = await tx.user.create({
-          data: { ...x, id: randomUUID(), pending: true, passwordHash: 'pending' },
+          data: { name: x.name, email: x.email, mobile: x.mobile, id: randomUUID(), pending: true, passwordHash: 'pending' },
         });
         const member = await tx.membership.create({
-          data: { id: randomUUID(), tenantId, userId: user.id, role: 'STAFF' },
+          data: { id: randomUUID(), tenantId, userId: user.id, role: 'STAFF', canAdmit: x.canAdmit, canEnquire: x.canEnquire },
         });
         const code = await issueId(tx, tenantId, 'SID', member.id);
         await tx.auditEvent.create({ data: { tenantId, actorId, action: 'STAFF_CREATED_' + code } });
@@ -93,6 +98,26 @@ export class Intake {
         throw new ConflictException('This email is already registered.');
       throw e;
     }
+  }
+  @Patch('staff/:code/permissions')
+  async staffPermissions(@Req() req: Request, @Param('code') code: string, @Body() body: unknown) {
+    const { tenantId, actorId } = await authorize(req, true);
+    const { canAdmit, canEnquire } = read(z.strictObject({ canAdmit: z.boolean(), canEnquire: z.boolean() }), body);
+    return db.$transaction(async tx => {
+      const staff = await tx.publicIdentity.findFirst({
+        where: { tenantId, code, kind: 'SID', member: { role: 'STAFF' } },
+        select: { memberId: true, member: { select: { canAdmit: true, canEnquire: true } } },
+      });
+      if (!staff?.memberId || !staff.member) throw new BadRequestException('Staff ID unavailable.');
+      if (staff.member.canAdmit !== canAdmit || staff.member.canEnquire !== canEnquire) {
+        await tx.membership.update({ where: { id: staff.memberId }, data: { canAdmit, canEnquire } });
+        if (staff.member.canAdmit !== canAdmit)
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ADMISSION_${canAdmit ? 'GRANTED' : 'REVOKED'}_${code}` } });
+        if (staff.member.canEnquire !== canEnquire)
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ENQUIRY_${canEnquire ? 'GRANTED' : 'REVOKED'}_${code}` } });
+      }
+      return { code, canAdmit, canEnquire };
+    });
   }
   @Get('enquiries') async enquiries(@Req() req: Request, @Query() query: unknown) {
     const { tenantId, own } = await authorize(req);

@@ -1,6 +1,6 @@
 ﻿'use client';
 import { Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { money } from '../tuition/installment';
 import { Input, Hint, useValidation } from '../shared/feedback';
 
@@ -29,9 +29,13 @@ export function ParentFields() {
 export function Fees({
   required = false,
   admission = false,
+  basePaise,
+  discountPaise = 0,
 }: {
   required?: boolean;
   admission?: boolean;
+  basePaise?: number | null;
+  discountPaise?: number;
 }) {
   const { clear } = useValidation();
   const [total, setTotal] = useState('');
@@ -39,8 +43,20 @@ export function Fees({
   const scheduled = amounts.reduce((sum, v) => sum + Math.round((Number(v) || 0) * 100), 0);
   const difference = Math.round((Number(total) || 0) * 100) - scheduled;
   const [count, setCount] = useState(required ? 1 : 0);
+  const netPaise = basePaise == null ? null : Math.max(0, basePaise - discountPaise);
+  useEffect(() => {
+    if (netPaise == null) return;
+    const next = (netPaise / 100).toFixed(2);
+    setTotal(next);
+    setAmounts(old => count === 1 ? [next] : old);
+  }, [netPaise, count]);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
+      {admission && basePaise != null && <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-3">
+        <span>Program fee <strong className="block">{money(basePaise)}</strong></span>
+        <span>Approved discount <strong className="block">{money(discountPaise)}</strong></span>
+        <span>Net student fee <strong className="block">{money(netPaise ?? 0)}</strong></span>
+      </div>}
       <div className={admission ? 'grid min-w-0 items-end gap-3 sm:grid-cols-2' : 'contents'}>
         {admission && (
           <label className="grid gap-1 text-sm font-semibold">
@@ -52,6 +68,7 @@ export function Fees({
               required
               placeholder="Enter total fee"
               inputMode="decimal"
+              readOnly={basePaise != null}
               onChange={(e) => {
                 const next = e.target.value;
                 setTotal(next);

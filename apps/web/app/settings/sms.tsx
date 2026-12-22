@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { MessageSquare, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { ValidatedForm, Input, Hint, Notice } from '../shared/feedback';
+import { Checkbox } from '../shared/checkbox';
 import { api } from '../shared/request';
 
 type Mode = 'development' | 'live' | 'off';
@@ -149,15 +150,7 @@ export default function Sms() {
         {state?.mode === 'live' ? (
           <ValidatedForm className="grid gap-3" onSubmit={(e) => submit(e, true)}>
             <Field label="Test mobile number" name="mobile" type="tel" />
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
-              />
-              I authorize one chargeable SMS using the saved {state.vendor} key.
-            </label>
+            <Checkbox name="confirmed" label={`I authorize one chargeable SMS using the saved ${state.vendor} key.`} checked={confirmed} onChange={setConfirmed} />
             <button disabled={!confirmed || busy} className={button}>
               Send test SMS
             </button>

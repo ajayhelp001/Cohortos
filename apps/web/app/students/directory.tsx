@@ -9,9 +9,11 @@ import { Notice } from '../shared/feedback';
 import { primary, subtle, input, Fees, ParentFields, payload } from './admission-fields';
 import { Modal } from './modal';
 import { FeeCard, type Installment } from '../tuition/fee-card';
+import { money } from '../tuition/installment';
 import { StudentStatusDialog } from './student-status-dialog';
 import { Portrait } from './portrait';
 import { StudentDetails, IdentityCard } from './student-card';
+import { PendingActivation } from './pending-activation';
 import { SelectField } from '../shared/select-field';
 
 type Batch = { id: string; name: string; program: string };
@@ -41,12 +43,17 @@ export type Profile = Row & {
   birthDate?: string;
   guardians?: { member: Person }[];
   fees?: Installment[];
+  listFeePaise?: number | null;
+  discountPaise?: number | null;
+  netFeePaise?: number | null;
+  discountReason?: string | null;
   sandboxGateway?: string;
   history?: { batch: Batch; started: string | null; ended: string | null }[];
   results: { exam: string; score: number; maximum: number }[];
   attendance: { direction: string; occurredAt: string }[];
 };
 type Props = {
+  openId?: string;
   role: string;
   batches: Batch[];
   brand: Brand;
@@ -57,7 +64,8 @@ type Props = {
 type Action = 'Edit photo & address' | 'Link parent' | 'Transfer batch' | 'Schedule fees' | 'Import CSV';
 const idOf = (row: Row) => row.member.identities[0]?.code || row.enrollment;
 const headers =
-  'name,email,mobile,batch,guardianName,guardianEmail,guardianMobile,guardianId,birthDate,address,amount,due';
+  'name,email,mobile,batch,guardianName,guardianEmail,guardianMobile,guardianId,birthDate,address,amount,due,rollNumber';
+const legacyHeaders = headers.replace(',rollNumber', '');
 type CsvRow = Record<string, string>;
 function Import({ batches, close, done }: { batches: Batch[]; close: () => void; done: () => void }) {
   const [errors, setErrors] = useState<string[]>([]);
@@ -81,7 +89,7 @@ function Import({ batches, close, done }: { batches: Batch[]; close: () => void;
         transform: (v) => v.trim(),
         transformHeader: (v) => v.trim(),
       });
-      if (parsed.errors.length || parsed.meta.fields?.join(',') !== headers)
+      if (parsed.errors.length || ![headers, legacyHeaders].includes(parsed.meta.fields?.join(',') ?? ''))
         throw Error('Use the template headers and check the column count.');
       if (!parsed.data.length || parsed.data.length > 500)
         throw Error('Include 1 to 500 students per file.');
@@ -141,7 +149,7 @@ function Import({ batches, close, done }: { batches: Batch[]; close: () => void;
       </a>
       <p className="text-sm text-slate-600">
         Up to 500 rows. Use exact batch names and YYYY-MM-DD dates. For a verified parent, enter their ID
-        and email and leave guardian name and mobile blank. Optional amount is in INR.
+        and email and leave guardian name and mobile blank. Optional amount is in INR. Optional rollNumber must be six digits; leave blank for automatic allocation.
       </p>
       <input
         className="min-w-0 rounded-xl border p-3 text-sm"
@@ -346,6 +354,14 @@ export function Details({
             </Block>
           )}
           {role === 'ADMIN' && data && <StudentResults studentId={id} name={data.member.user.name} />}
+          {data.listFeePaise != null && <Block name="Admission fee">
+            <div className="grid gap-3 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-3">
+              <p>Program fee <strong className="block text-base">{money(data.listFeePaise)}</strong></p>
+              <p>Discount <strong className="block text-base">{money(data.discountPaise ?? 0)}</strong></p>
+              <p>Net fee <strong className="block text-base">{money(data.netFeePaise ?? data.listFeePaise)}</strong></p>
+            </div>
+            {data.discountReason && <p className="mt-2 text-sm text-slate-600">Discount reason: {data.discountReason}</p>}
+          </Block>}
           {data.fees && (
             <Block name="Installments">
               <FeeCard
@@ -441,6 +457,7 @@ export function Details({
 }
 export default function Directory(props: Props) {
   const family = props.role === 'PARENT' || props.role === 'STUDENT';
+  const [view, setView] = useState<'all' | 'pending'>('all');
   const [multiple, setMultiple] = useState(false);
   const initial = family ? '' : props.initial;
   const [q, setQ] = useState(initial),
@@ -448,13 +465,14 @@ export default function Directory(props: Props) {
     [version, setVersion] = useState(0);
   const [rows, setRows] = useState<Row[]>(),
     [error, setError] = useState('');
-  const [id, setId] = useState(''),
+  const [id, setId] = useState(props.openId || ''),
     [upload, setUpload] = useState(false);
   useEffect(() => {
     setQ(initial);
     setPage(1);
     setId('');
   }, [initial]);
+  useEffect(() => { if (props.openId) setId(props.openId); }, [props.openId]);
   useEffect(() => {
     let active = true;
     setError('');
@@ -501,6 +519,12 @@ export default function Directory(props: Props) {
     );
   return (
     <div className="grid grid-cols-1 gap-4">
+      {props.role === 'ADMIN' && <div role="group" aria-label="Student views" className="flex w-fit max-w-full gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+        <button type="button" aria-pressed={view === 'all'} onClick={() => setView('all')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>All students</button>
+        <button type="button" aria-pressed={view === 'pending'} onClick={() => setView('pending')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'pending' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Pending verification</button>
+      </div>}
+      {props.role === 'ADMIN' && view === 'pending' && <PendingActivation />}
+      {(props.role !== 'ADMIN' || view === 'all') && <>
       <div className="flex flex-wrap justify-between gap-3">
         <label className="relative min-w-0 flex-auto sm:max-w-sm">
           <Search className="absolute left-3 top-3.5 text-slate-500" size={17} />
@@ -569,6 +593,7 @@ export default function Directory(props: Props) {
           </button>
         </div>
       )}
+      </>}
       {upload && (
         <Import
           batches={props.batches}

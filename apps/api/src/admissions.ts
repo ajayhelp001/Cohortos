@@ -11,9 +11,11 @@ import {
   ForbiddenException,
   NotFoundException,
   Query,
+  HttpException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import { Auth, auth, db, mobile } from './access';
 import { issueId } from './identities';
@@ -21,6 +23,9 @@ import { z } from 'zod';
 import { validate as read } from './validation';
 
 import sharp from 'sharp';
+import { deliver } from './sms';
+import { authDigest } from './security';
+import { discountMobileHash, toPaise } from './admission-discounts';
 
 const photo = z
   .string()
@@ -84,6 +89,7 @@ const record = z
     fees: fees.optional(),
     totalFee: charge.shape.amount.optional(),
     enquiryCode: text.optional(),
+    rollNumber: z.string().regex(/^\d{6}$/, 'Use exactly six digits.').optional(),
   })
   .refine(
     (x) =>
@@ -99,10 +105,64 @@ const record = z
     'Provide a new guardian or a verified parent ID and email',
   );
 type Row = z.infer<typeof record>;
+const verifiedRecord = z.strictObject({
+  photo: photo.optional(),
+  name: text,
+  mobile,
+  batchId: text,
+  birthDate: date.optional(),
+  address: z.string().trim().max(300).optional(),
+  guardianName: text.optional(),
+  guardianMobile: mobile,
+  guardianId: text.toUpperCase().optional(),
+  fees: fees.optional(),
+  totalFee: charge.shape.amount.optional(),
+  discountAmount: z.string().optional(),
+  discountReason: z.string().trim().max(200).optional(),
+  discountApprovalId: z.string().uuid().optional(),
+  enquiryCode: text.optional(),
+}).refine(x => !!x.guardianId !== !!x.guardianName, 'Choose an existing parent or enter a new parent name.')
+  .refine(x => !x.totalFee || Math.round(Number(x.totalFee)*100) ===
+    x.fees?.reduce((n,f)=>n+Math.round(Number(f.amount)*100),0), 'Installments must add up to the total fee.');
+type VerifiedRow = z.infer<typeof verifiedRecord>;
 type Tx = Prisma.TransactionClient;
+async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor: Auth, x: VerifiedRow) {
+  const batch = await client.batch.findFirst({ where: { id: x.batchId, tenantId }, select: { program: true } });
+  if (!batch) throw new BadRequestException('Choose a batch from this academy.');
+  const program = await client.program.findUnique({ where: { tenantId_name: { tenantId, name: batch.program } }, select: { standardFeePaise: true } });
+  const listFeePaise = program?.standardFeePaise ?? null;
+  const discountPaise = x.discountAmount ? toPaise(x.discountAmount) : 0;
+  let discountReason = x.discountReason ?? null;
+  if (discountPaise && (!listFeePaise || discountPaise >= listFeePaise)) throw new BadRequestException('Discount must be below the program fee.');
+  if (!listFeePaise && (discountPaise || x.discountApprovalId)) throw new ConflictException('Set the program standard fee first.');
+  if (discountPaise && !x.discountReason && actor.role === 'ADMIN') throw new BadRequestException('Give a reason for the discount.');
+  if (actor.role === 'STAFF' && discountPaise) {
+    if (!x.discountApprovalId) throw new ForbiddenException('Academy Admin approval is required for this discount.');
+    const approval = await client.admissionDiscountRequest.findFirst({ where: {
+      id: x.discountApprovalId, tenantId, requesterId: actor.userId, batchId: x.batchId,
+      studentMobileHash: discountMobileHash(tenantId, x.mobile), status: 'APPROVED', consumedAt: null,
+      expiresAt: { gt: new Date() }, listFeePaise: listFeePaise!, discountPaise,
+    }, select: { reason: true } });
+    if (!approval) throw new ForbiddenException('Approved discount unavailable for this student and batch.');
+    discountReason = approval.reason;
+  } else if (x.discountApprovalId) throw new BadRequestException('Approval ID does not match a staff discount.');
+  const netFeePaise = listFeePaise == null ? null : listFeePaise - discountPaise;
+  if (netFeePaise != null && (!x.totalFee || toPaise(x.totalFee) !== netFeePaise))
+    throw new BadRequestException('Installments must equal the program fee after discount.');
+  return { listFeePaise, discountPaise: listFeePaise == null ? null : discountPaise,
+    netFeePaise, discountReason: discountPaise ? discountReason : null };
+}
 function admin(a: Auth) {
   if (!a.tenantId || a.role !== 'ADMIN') throw new ForbiddenException();
   return a.tenantId;
+}
+async function admissionActor(a: Auth) {
+  if (!a.tenantId || !a.memberId) throw new ForbiddenException();
+  if (a.role === 'ADMIN') return a.tenantId;
+  if (a.role === 'STAFF' && await db.membership.findFirst({ where: {
+    id: a.memberId, tenantId: a.tenantId, role: 'STAFF', canAdmit: true,
+  }, select: { id: true } })) return a.tenantId;
+  throw new ForbiddenException();
 }
 async function audit(tx: Tx, a: Auth, action: string) {
   await tx.auditEvent.create({ data: { tenantId: admin(a), actorId: a.userId, action } });
@@ -134,6 +194,33 @@ async function preflight(tx: Tx, tenantId: string, x: Row) {
     );
   if (x.guardianId) return guardian(tx, tenantId, x.guardianId, x.guardianEmail);
 }
+async function verifiedPreflight(tx: Tx, tenantId: string, x: VerifiedRow) {
+  if (!(await tx.batch.findFirst({ where: { tenantId, id: x.batchId } })))
+    throw new BadRequestException('Invalid batch');
+  if (x.guardianId) {
+    const parent = await tx.publicIdentity.findFirst({ where: {
+      tenantId, kind: 'PID', code: x.guardianId,
+      member: { role: 'PARENT', user: { mobile: x.guardianMobile, verified: true, pending: false, mobileVerifiedAt: { not: null } } },
+    }, select: { memberId: true } });
+    if (!parent?.memberId) throw new BadRequestException('Check the verified parent ID and mobile for this academy.');
+    return parent.memberId;
+  }
+  return null;
+}
+const registrationCode = () => String(randomInt(100000, 1000000));
+const registrationHash = (id: string, who: string, code: string) => authDigest('admission-code', id, who, code);
+const registrationMatch = (hash: string, id: string, who: string, code: string) =>
+  timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(registrationHash(id, who, code), 'hex'));
+async function reserveRegistrationSms(tenantId: string, phone: string) {
+  const key = authDigest('admission-sms-hour', tenantId, phone);
+  const now = new Date(), until = new Date(now.getTime()+3600000);
+  await db.$transaction(async tx => {
+    await tx.$executeRaw`INSERT INTO RateBucket (\`key\`,\`count\`,\`until\`) VALUES (${key},1,${until})
+      ON DUPLICATE KEY UPDATE \`count\`=IF(\`until\`<=${now},1,\`count\`+1),\`until\`=IF(\`until\`<=${now},${until},\`until\`)`;
+    const bucket = await tx.rateBucket.findUniqueOrThrow({ where: { key } });
+    if (bucket.count > 5) throw new HttpException('Too many codes for this number. Try again in one hour.', 429);
+  });
+}
 async function schedule(tx: Tx, tenantId: string, studentId: string, rows: z.infer<typeof fees>) {
   if (rows.length)
     await tx.installment.createMany({
@@ -145,8 +232,9 @@ async function schedule(tx: Tx, tenantId: string, studentId: string, rows: z.inf
       })),
     });
 }
-async function admit(tx: Tx, a: Auth, x: Row) {
+async function admit(tx: Tx, a: Auth, x: Row, fromImport = false) {
   const tenantId = admin(a);
+  if (x.rollNumber && !fromImport) throw new BadRequestException('Roll numbers are allocated automatically.');
   let parent = await preflight(tx, tenantId, x);
   async function create(name: string, email: string, mobile: string, role: 'STUDENT' | 'PARENT') {
     const user = await tx.user.create({
@@ -156,7 +244,7 @@ async function admit(tx: Tx, a: Auth, x: Row) {
       .id;
   }
   const memberId = await create(x.name, x.email, x.mobile, 'STUDENT');
-  const enrollment = await issueId(tx, tenantId, 'EID', memberId);
+  const enrollment = await issueId(tx, tenantId, 'EID', memberId, undefined, 1, x.rollNumber);
   const studentId = randomUUID(),
     batchId = x.batchId;
   await tx.student.create({
@@ -182,7 +270,7 @@ async function admit(tx: Tx, a: Auth, x: Row) {
   let guardianId = x.guardianId;
   if (!parent) {
     parent = await create(x.guardianName!, x.guardianEmail, x.guardianMobile!, 'PARENT');
-    guardianId = await issueId(tx, tenantId, 'PID', parent);
+    guardianId = await issueId(tx, tenantId, 'PID', parent, enrollment);
   }
   await tx.guardianLink.create({ data: { tenantId, memberId: parent, studentId } });
   await tx.enrollmentPeriod.create({ data: { tenantId, studentId, batchId, started: new Date() } });
@@ -207,12 +295,16 @@ export class Admissions {
   @Post() async register(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     admin(a);
+    if (process.env.NODE_ENV === 'production')
+      throw new ForbiddenException('Use verified mobile registration.');
     const x = read(record, body);
     return transaction((tx) => admit(tx, a, x));
   }
   @Post('import') async bulk(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req),
       tenantId = admin(a);
+    if (process.env.NODE_ENV === 'production')
+      throw new ForbiddenException('Verified import is not enabled.');
     const { rows, commit } = read(
       z.strictObject({ rows: z.array(z.unknown()).min(1).max(500), commit: z.boolean() }),
       body,
@@ -220,12 +312,20 @@ export class Admissions {
     const errors: string[] = [],
       invalid: number[] = [],
       valid: Row[] = [],
-      seen = new Set<string>();
+      seen = new Set<string>(),
+      seenRolls = new Set<string>();
     for (const [i, row] of rows.entries()) {
       try {
         const x = read(record, row);
         if (x.photo) throw new BadRequestException('Upload portraits from the student profile.');
         if (x.enquiryCode) throw new BadRequestException('Convert enquiries individually.');
+        if (x.rollNumber) {
+          if (x.rollNumber === '000000' || seenRolls.has(x.rollNumber))
+            throw new BadRequestException('Roll number is invalid or repeated in this file.');
+          seenRolls.add(x.rollNumber);
+          if (await db.publicIdentity.count({ where: { tenantId, kind: 'EID', code: x.rollNumber } }))
+            throw new ConflictException('Roll number already belongs to a student in this academy.');
+        }
         for (const mail of x.guardianId ? [x.email] : [x.email, x.guardianEmail]) {
           if (seen.has(mail)) throw new BadRequestException('Repeated new account email');
           seen.add(mail);
@@ -241,9 +341,132 @@ export class Admissions {
     if (errors.length || !commit) return { errors, invalid };
     return transaction(async (tx) => {
       const created = [];
-      for (const row of valid) created.push(await admit(tx, a, row));
+      for (const row of valid) created.push(await admit(tx, a, row, true));
       return { errors, created };
     });
+  }
+  @Post('verification/send') async sendRegistrationCodes(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = await admissionActor(actor);
+    const x = read(verifiedRecord, body);
+    await verifiedPreflight(db, tenantId, x);
+    await admissionFeeTerms(db, tenantId, actor, x);
+    const id = randomBytes(32).toString('hex');
+    const studentCode = registrationCode(), parentCode = registrationCode();
+    await reserveRegistrationSms(tenantId, x.mobile);
+    await reserveRegistrationSms(tenantId, x.guardianMobile);
+    const studentDelivery = await deliver(db, tenantId, actor.userId, 'student-registration', x.mobile, studentCode);
+    const parentDelivery = await deliver(db, tenantId, actor.userId, 'parent-registration', x.guardianMobile, parentCode);
+    const now = Date.now();
+    await db.registrationDraft.create({ data: {
+      id, tenantId, actorId: actor.userId, payload: JSON.stringify(x),
+      studentPhone: x.mobile, parentPhone: x.guardianMobile,
+      studentCodeHash: registrationHash(id,'student','mockCode' in studentDelivery ? (studentDelivery.mockCode ?? studentCode) : studentCode),
+      parentCodeHash: registrationHash(id,'parent','mockCode' in parentDelivery ? (parentDelivery.mockCode ?? parentCode) : parentCode),
+      triesLeft: 5, expiresAt: new Date(now+300000), resendAt: new Date(now+60000),
+    } });
+    return { id, expiresInSeconds: 300, resendInSeconds: 60,
+      developmentCode: 'mockCode' in studentDelivery && 'mockCode' in parentDelivery ? '123456' : undefined };
+  }
+  @Post('verification/resend') async resendRegistrationCodes(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = await admissionActor(actor);
+    const { id } = read(z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/) }), body);
+    const now = new Date();
+    const draft = await db.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: now }, resendAt: { lte: now } } });
+    if (!draft) throw new ConflictException('Codes are unavailable or the resend wait has not ended.');
+    const reserved = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, resendAt: { lte: now }, expiresAt: { gt: now } }, data: { resendAt: new Date(now.getTime()+60000) } });
+    if (!reserved.count) throw new ConflictException('Codes were already resent.');
+    const studentCode = registrationCode(), parentCode = registrationCode();
+    await reserveRegistrationSms(tenantId, draft.studentPhone);
+    await reserveRegistrationSms(tenantId, draft.parentPhone);
+    const studentDelivery = await deliver(db, tenantId, actor.userId, 'student-registration', draft.studentPhone, studentCode);
+    const parentDelivery = await deliver(db, tenantId, actor.userId, 'parent-registration', draft.parentPhone, parentCode);
+    const updated = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() } }, data: {
+      studentCodeHash: registrationHash(id,'student','mockCode' in studentDelivery ? (studentDelivery.mockCode ?? studentCode) : studentCode),
+      parentCodeHash: registrationHash(id,'parent','mockCode' in parentDelivery ? (parentDelivery.mockCode ?? parentCode) : parentCode),
+      triesLeft: 5, expiresAt: new Date(Date.now()+300000),
+    } });
+    if (!updated.count) throw new ConflictException('Registration codes expired. Start again.');
+    return { ok: true, expiresInSeconds: 300, resendInSeconds: 60,
+      developmentCode: 'mockCode' in studentDelivery && 'mockCode' in parentDelivery ? '123456' : undefined };
+  }
+  @Post('verification/complete') async completeRegistration(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = await admissionActor(actor);
+    const { id, studentCode, parentCode } = read(z.strictObject({
+      id: z.string().regex(/^[a-f0-9]{64}$/),
+      studentCode: z.string().regex(/^\d{6}$/), parentCode: z.string().regex(/^\d{6}$/),
+    }), body);
+    const attempted = await db.registrationDraft.updateMany({ where: {
+      id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() }, triesLeft: { gt: 0 },
+    }, data: { triesLeft: { decrement: 1 } } });
+    if (!attempted.count) throw new UnauthorizedException('Codes expired or too many attempts. Start again.');
+    const draft = await db.registrationDraft.findUniqueOrThrow({ where: { id } });
+    if (!registrationMatch(draft.studentCodeHash,id,'student',studentCode) ||
+      !registrationMatch(draft.parentCodeHash,id,'parent',parentCode))
+      throw new UnauthorizedException('Check both codes and try again.');
+    return transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM RegistrationDraft WHERE id=${id} FOR UPDATE`;
+      const current = await tx.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() } } });
+      if (!current || current.studentCodeHash !== draft.studentCodeHash || current.parentCodeHash !== draft.parentCodeHash)
+        throw new ConflictException('Codes changed. Start again.');
+      const x = read(verifiedRecord, JSON.parse(current.payload));
+      let parent = await verifiedPreflight(tx, tenantId, x);
+      const feeTerms = await admissionFeeTerms(tx, tenantId, actor, x);
+      const verifiedAt = new Date();
+      const user = await tx.user.create({ data: {
+        id: randomUUID(), name: x.name, mobile: x.mobile, verified: true, mobileVerifiedAt: verifiedAt,
+        pending: false, passwordHash: 'awaiting-setup',
+      } });
+      const studentMember = await tx.membership.create({ data: { id: randomUUID(), tenantId, userId: user.id, role: 'STUDENT' } });
+      const enrollment = await issueId(tx, tenantId, 'EID', studentMember.id);
+      const student = await tx.student.create({ data: {
+        id: randomUUID(), tenantId, memberId: studentMember.id, batchId: x.batchId, enrollment,
+        photo: x.photo ? await portrait(x.photo) : undefined, address: x.address, birthDate: x.birthDate,
+        ...feeTerms,
+      } });
+      if (x.discountApprovalId) {
+        const used = await tx.admissionDiscountRequest.updateMany({ where: { id: x.discountApprovalId, tenantId,
+          requesterId: actor.userId, status: 'APPROVED', consumedAt: null, expiresAt: { gt: new Date() } },
+          data: { status: 'CONSUMED', consumedAt: new Date(), studentId: student.id } });
+        if (!used.count) throw new ConflictException('Discount approval has already been used.');
+      }
+      let guardianId = x.guardianId;
+      if (!parent) {
+        const guardianUser = await tx.user.create({ data: {
+          id: randomUUID(), name: x.guardianName!, mobile: x.guardianMobile, verified: true,
+          mobileVerifiedAt: verifiedAt, pending: false, passwordHash: 'awaiting-setup',
+        } });
+        const guardianMember = await tx.membership.create({ data: { id: randomUUID(), tenantId, userId: guardianUser.id, role: 'PARENT' } });
+        parent = guardianMember.id;
+        guardianId = await issueId(tx, tenantId, 'PID', parent, enrollment);
+      }
+      await tx.guardianLink.create({ data: { tenantId, memberId: parent, studentId: student.id } });
+      await tx.enrollmentPeriod.create({ data: { tenantId, studentId: student.id, batchId: x.batchId, started: verifiedAt } });
+      await schedule(tx, tenantId, student.id, x.fees || []);
+      if (x.enquiryCode) {
+        const changed = await tx.enquiry.updateMany({ where: { tenantId, code: x.enquiryCode, studentId: null }, data: { studentId: student.id, followUp: null } });
+        if (!changed.count) throw new ConflictException('Enquiry unavailable or already admitted.');
+      }
+      await tx.registrationDraft.delete({ where: { id } });
+      await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'VERIFIED_STUDENT_REGISTERED_' + enrollment } });
+      if (feeTerms.discountPaise) await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'ADMISSION_DISCOUNT_APPLIED_' + enrollment } });
+      return { id: student.id, enrollment, guardianId };
+    });
+  }
+  @Get('next-roll') async nextRoll(@Req() req: Request) {
+    const tenantId = await admissionActor(await auth(req));
+    const counter = await db.identityCounter.findUnique({ where: { tenantId_kind: { tenantId, kind: 'EID' } } });
+    const next = (counter?.lastNumber ?? 0) + 1;
+    if (next > 999999) throw new ConflictException('Student roll number capacity reached.');
+    return { rollNumber: String(next).padStart(6, '0') };
+  }
+  @Get('admission-programs') async admissionPrograms(@Req() req: Request) {
+    const tenantId = await admissionActor(await auth(req));
+    const [batches, programs] = await Promise.all([
+      db.batch.findMany({ where: { tenantId }, select: { id: true, program: true }, take: 500 }),
+      db.program.findMany({ where: { tenantId }, select: { name: true, standardFeePaise: true }, take: 200 }),
+    ]);
+    const prices = new Map(programs.map(p => [p.name, p.standardFeePaise]));
+    return batches.map(b => ({ batchId: b.id, program: b.program, standardFeePaise: prices.get(b.program) ?? null }));
   }
   @Get() async directory(@Req() req: Request, @Query() query: unknown) {
     const a = await auth(req),
@@ -262,7 +485,10 @@ export class Admissions {
         OR: [
           { enrollment: term },
           { member: { user: { name: term } } },
+          { member: { user: { mobile: term } } },
           { member: { identities: { some: { code: term } } } },
+          { guardians: { some: { member: { identities: { some: { code: term } } } } } },
+          { guardians: { some: { member: { user: { mobile: term } } } } },
           { batch: { name: term } },
         ],
       },
@@ -305,6 +531,10 @@ export class Admissions {
         statusVersion: a.role === 'ADMIN',
         id: true,
         enrollment: true,
+        listFeePaise: privateData,
+        discountPaise: privateData,
+        netFeePaise: privateData,
+        discountReason: privateData,
         batch: { select: batch },
         birthDate: privateData,
         address: privateData,

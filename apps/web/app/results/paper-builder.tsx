@@ -27,6 +27,7 @@ export type Organization = {
   id: string;
   name: string;
   school: boolean;
+  instituteType: 'JEE' | 'NEET' | 'JEE_NEET' | null;
   examsEnabled: boolean;
   testsEnabled: boolean;
   examGift: number | null;
@@ -49,9 +50,13 @@ export function AccessDialog({ org, close, refresh }: Actions & { org: Organizat
         const form = new FormData(event.currentTarget);
         setBusy(true);
         try {
+          const instituteType = String(form.get('instituteType'));
+          if (instituteType && instituteType !== org.instituteType) {
+            await api('academies/' + org.id + '/institute-type', 'PATCH', { instituteType });
+          }
           await api('papers/settings', 'POST', {
             id: org.id,
-            school: form.get('kind') === 'School',
+            school: org.school,
             examsEnabled: form.has('exam'),
             testsEnabled: form.has('test'),
             ...(form.has('issue') ? { gift: Number(form.get('gift')) } : {}),
@@ -66,12 +71,8 @@ export function AccessDialog({ org, close, refresh }: Actions & { org: Organizat
         }
       }}
     >
-      <SelectField
-        name="kind"
-        label="Organization"
-        options={choices(['Institute', 'School'])}
-        defaultValue={org.school ? 'School' : 'Institute'}
-      />
+      <SelectField name="instituteType" label="Institute type" placeholder="Select institute type" defaultValue={org.instituteType ?? ''}
+        options={[{value:'JEE',label:'JEE'},{value:'NEET',label:'NEET'},{value:'JEE_NEET',label:'JEE + NEET'}]} />
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Module access</legend>
         <div className="grid grid-cols-2 gap-3">

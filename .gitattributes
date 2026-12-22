@@ -1,0 +1,13 @@
+# Keep private credentials and raw database exports out of source archives.
+.env export-ignore
+.env.* export-ignore
+.env.example -export-ignore
+/.private export-ignore
+/.private/** export-ignore
+/backups export-ignore
+/backups/** export-ignore
+*.sql export-ignore
+apps/api/prisma/migrations/**/migration.sql -export-ignore
+*.sql.gz export-ignore
+*.dump export-ignore
+*.zip export-ignore

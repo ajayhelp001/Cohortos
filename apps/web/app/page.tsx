@@ -31,6 +31,9 @@ const Attendance = dynamic(() => import('./attendance/attendance'));
 const Timetable = dynamic(() => import('./timetable/timetable'));
 const Directory = dynamic(() => import('./students/directory'));
 const Intake = dynamic(() => import('./admissions/intake'));
+const StaffForm = dynamic(() => import('./admissions/staff-form').then(module => module.StaffForm));
+const PendingAdmissions = dynamic(() => import('./admissions/pending-admissions').then(module => module.PendingAdmissions));
+import type { StaffRecord } from './admissions/staff-form';
 const Dashboard = dynamic(() => import('./dashboard/charts'), {
   loading: () => (
     <div role="status" className="mb-4 h-96 rounded-2xl bg-white motion-safe:animate-pulse">
@@ -47,6 +50,9 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [query, setQuery] = useState('');
   const [recordForm, setRecordForm] = useState<'academy' | 'student' | null>(null);
+  const [resumeAdmissionId, setResumeAdmissionId] = useState('');
+  const [newStudentProfile, setNewStudentProfile] = useState('');
+  const [staffRecord, setStaffRecord] = useState<StaffRecord>();
   const [creatingAcademy, setCreatingAcademy] = useState(false);
   const [section, setSection] = useState('Branding');
   async function load() {
@@ -54,7 +60,7 @@ export default function Home() {
     const d = await api<Data>('workspace');
     setSession(s);
     setData(d);
-    if (s.user.role === 'STAFF') setTab('Enquiries');
+    if (s.user.role === 'STAFF') setTab(s.user.canEnquire ? 'Enquiries' : 'Students');
     if (s.user.role === 'STUDENT' && new URLSearchParams(window.location.search).get('view') === 'exams') {
       setTab('Exams');
       setSection('All papers');
@@ -85,7 +91,9 @@ export default function Home() {
     brand = session.branding || base;
   const admin = role === 'ADMIN';
   const overview = admin && tab === 'Overview';
-  const nav = menus[role];
+  const nav = role === 'STAFF'
+    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : [])] as Tab[])
+    : menus[role];
   function navigate(t: Tab, part = 'Branding', filter = '') {
     if (creatingAcademy) {
       toast.warning('Finish academy setup before leaving this page.');
@@ -93,6 +101,7 @@ export default function Home() {
     }
     if (!nav.includes(t)) return;
     setRecordForm(null);
+    setStaffRecord(undefined);
     setLead(undefined);
     window.scrollTo(0, 0);
     setSection(part);
@@ -109,10 +118,19 @@ export default function Home() {
           : tab;
   function createRecord(kind: 'academy' | 'student' | 'batch') {
     if (kind === 'batch') navigate('Batches', 'New batch');
-    else setRecordForm(kind);
+    else { setResumeAdmissionId(''); setRecordForm(kind); }
   }
   const batchForm = tab === 'Batches' && (section === 'New batch' || section.startsWith('edit-batch:'));
+  const staffForm = tab === 'Staff' && (section === 'New staff' || section === 'Edit staff');
   const renderTab = () => {
+    if (tab === 'Staff' && admin && section === 'New staff')
+      return <StaffForm back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
+    if (tab === 'Staff' && admin && section === 'Edit staff' && staffRecord)
+      return <StaffForm record={staffRecord} back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
+    if (tab === 'Students' && role === 'STAFF')
+      return session.user.canAdmit
+        ? <PendingAdmissions open={id => { setResumeAdmissionId(id); setRecordForm('student'); }} />
+        : <div className="rounded-2xl border bg-white p-5 text-sm text-slate-600">No tasks are assigned yet. Ask your academy administrator for access.</div>;
     if (tab === 'Batches' && admin)
       return (
         <BatchWorkspace
@@ -162,6 +180,7 @@ export default function Home() {
       return (
         <Directory
           role={role}
+          openId={newStudentProfile}
           batches={data.batches || []}
           brand={brand}
           refresh={refresh}
@@ -174,8 +193,10 @@ export default function Home() {
         <Intake
           key={tab}
           staff={tab === 'Staff'}
-          admin={admin}
+          admin={!!session.user.canAdmit}
           refreshKey={data}
+          openStaff={tab === 'Staff' ? () => navigate('Staff', 'New staff') : undefined}
+          editStaff={tab === 'Staff' ? (record) => { setStaffRecord(record); setSection('Edit staff'); window.scrollTo(0, 0); } : undefined}
           admit={(row) => {
             setLead(row);
             setRecordForm('student');
@@ -275,7 +296,7 @@ export default function Home() {
         creatingAcademy ? (
           <span className="mr-auto pl-2 text-sm">Academy setup</span>
         ) : (
-          <QuickMenu navigate={navigate} create={createRecord} data={data} role={role} />
+          <QuickMenu navigate={navigate} create={createRecord} data={data} role={role} allowed={nav} canAdmit={session.user.canAdmit} />
         )
       }
       logout={async () => {
@@ -301,7 +322,7 @@ export default function Home() {
         key={tab}
         className="motion-safe:animate-reveal mx-auto max-w-[1680px] pb-6 [&>footer]:py-4 [&>footer]:text-xs [&>footer]:text-slate-500"
       >
-        {!recordForm && !batchForm && !overview && section !== 'Create paper' && (
+        {!recordForm && !batchForm && !staffForm && !overview && section !== 'Create paper' && (
           <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={createRecord} />
         )}
         {error && <Notice>{error}</Notice>}
@@ -317,8 +338,16 @@ export default function Home() {
           key={recordForm}
           onAcademyLock={setCreatingAcademy}
           kind={recordForm}
+          resumeAdmissionId={resumeAdmissionId}
+          role={role}
           batches={data.batches || []}
           onDone={refresh}
+          onViewStudent={admin ? (id) => {
+            setRecordForm(null);
+            setLead(undefined);
+            setNewStudentProfile(id);
+            navigate('Students');
+          } : undefined}
           lead={lead}
           onClose={() => {
             window.scrollTo(0, 0);

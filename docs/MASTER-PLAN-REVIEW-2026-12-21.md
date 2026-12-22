@@ -20,7 +20,7 @@ Source: [Master build plan (30 pages)](CohortOS-Master-Build-Plan-2026-12-21.pdf
 
 | Phase | Scope | Review status |
 |---|---|---|
-| 0 | Security baseline | 0.1–0.4 complete locally; 0.5 next |
+| 0 | Security baseline | 0.1–0.7 complete locally |
 | 1 | JEE/NEET configuration and student/guardian onboarding | Partial existing foundation |
 | 2 | Privileged authentication, academy onboarding, KYC and partners | Partial existing foundation |
 | 3 | Subscription billing, credit packages, payment and commission ledger | Major work pending |
@@ -35,9 +35,9 @@ Source: [Master build plan (30 pages)](CohortOS-Master-Build-Plan-2026-12-21.pdf
 - 0.2 Complete locally: durable OTP challenges and rate buckets with keyed hashes, expiration, atomic attempts, restart-safe limits and scheduled cleanup. Additive migration 202612210003_durable_auth applied and verified.
 - 0.3 Complete locally: production nonce CSP, security headers, dedicated camera-permitted attempt document, and disabled production source maps. Production TLS and provider-specific checkout policy need their deployment/integration gates.
 - 0.4 Complete locally: actual production startup rejects mock OTP/payment flags, demo academies and seeded owner, and unsafe saved OTP modes. Explicit local-only seed guards and reserved academy slugs verified using disposable production-process tests.
-- 0.5 Generic external errors with request IDs and redacted diagnostic logs.
-- 0.6 Least-privilege database access, protected environment, production key rotation and restricted database administration.
-- 0.7 Run the full security, build, migration and dependency checks against isolated data. Review the evidence before advancing.
+- 0.5 Complete locally: generic unexpected errors, request IDs, sanitized validation, structured API diagnostics and proxy error redaction. Forced failure, frontend error reference and full regression checks passed.
+- 0.6 Complete locally: restricted runtime, migration and backup accounts; root/excess-grant refusal; protected credentials; loopback-only XAMPP and local-only phpMyAdmin. Fresh production-key generation verified, with actual production credentials and private hosting applied at deployment.
+- 0.7 Complete locally. `npm run release:check` passed after `npm ci` in a clean source copy, with zero reported npm vulnerabilities, production header checks, fresh migration replay and the full isolated API security suite.
 
 ## Implementation decisions to reconcile before their phases
 

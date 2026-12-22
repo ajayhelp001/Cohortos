@@ -86,6 +86,10 @@ function issue(input: HTMLInputElement | HTMLTextAreaElement) {
       );
     return prompts[name] || 'Complete this field.';
   }
+  if (name === 'academy' && !/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(value.trim().toLowerCase()))
+    return 'Use your academy code: 3–50 letters, numbers or hyphens.';
+  if (name === 'identifier' && /^\+?\d+$/.test(value.trim()) && !/^(?:\d{6}|(?:\+91)?[6-9]\d{9})$/.test(value.trim()))
+    return 'Enter your six-digit user ID or a valid 10-digit Indian mobile number.';
   if (input.type === 'tel' && !/^(?:\+91)?[6-9]\d{9}$/.test(value))
     return 'Enter a 10-digit Indian mobile number.';
   if (name === 'otp' && !/^\d{6}$/.test(value)) return 'Enter the six-digit verification code.';
