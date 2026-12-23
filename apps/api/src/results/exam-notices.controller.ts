@@ -6,7 +6,7 @@ import { auth, db } from '../access';
 import { scope } from '../admissions';
 import { parse } from '../controller-utils';
 
-type Notice = {id:string;paperId:string;title:string;child:string;kind:'schedule'|'result';date:Date;series:boolean};
+type Notice = {id:string;paperId:string;title:string;child:string;kind:'schedule'|'result';date:Date;series:boolean;imported?:boolean};
 async function feed(req:Request) {
   const actor=await auth(req);
   const {tenantId,memberId,role}=actor;
@@ -34,6 +34,13 @@ async function feed(req:Request) {
     const id=createHash('sha256').update(JSON.stringify([role,studentId,kind,...key])).digest('hex');
     if(!notices.has(id))notices.set(id,{id,paperId:paper.id,child,kind,series,
       title:result&&series?paper.series:paper.title,date:result?paper.ends:paper.starts});
+  }
+  const importedResults=await db.examResult.findMany({where:{tenantId,studentId:{in:[...roster.keys()]}},select:{id:true,studentId:true,exam:true,publishedAt:true},orderBy:{publishedAt:'desc'},take:100});
+  for(const result of importedResults){
+    const student=roster.get(result.studentId);
+    if(!student)continue;
+    const id=createHash('sha256').update(JSON.stringify([role,result.studentId,'imported-result',result.id])).digest('hex');
+    notices.set(id,{id,paperId:result.id,title:result.exam,child:role==='PARENT'?student.member.user.name:'',kind:'result',date:result.publishedAt,series:false,imported:true});
   }
   return {tenantId,memberId,notices};
 }

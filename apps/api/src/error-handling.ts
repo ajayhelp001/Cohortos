@@ -66,7 +66,15 @@ export function sendError(req: Request, res: Response, exception: unknown, trust
     message = serviceMessages[exception.reason];
   } else if (exception instanceof HttpException && status < 500 && (route || trustedMiddleware)) {
     const response = exception.getResponse();
-    const detail = typeof response === 'string' ? response : (response as { message?: unknown }).message;
+    let decoded: unknown = response;
+    if (typeof response === 'string' && response.startsWith('{')) {
+      try { decoded = JSON.parse(response); } catch { /* keep normal string detail */ }
+    }
+    const detail = typeof decoded === 'string' ? decoded : (decoded as { message?: unknown }).message;
+    if (typeof decoded === 'object' && decoded !== null && 'studentVerified' in decoded && 'parentVerified' in decoded) {
+      res.status(status).json({ statusCode: status, message: detail, studentVerified: (decoded as { studentVerified: boolean }).studentVerified, parentVerified: (decoded as { parentVerified: boolean }).parentVerified, requestId: id });
+      return;
+    }
     // Controller messages are authored validation/domain messages. Never serialize the entire response or cause.
     if (typeof detail === 'string' && detail.length <= 2000) message = detail;
   }

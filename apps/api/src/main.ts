@@ -21,7 +21,9 @@ import cookieParser from 'cookie-parser';
 import { approvedOrigin } from './security';
 import { Admissions } from './admissions';
 import { AdmissionDiscounts } from './admission-discounts';
+import { AdmissionWorkDrafts } from './admission-work-drafts';
 import { Intake } from './intake';
+import { StaffRoles } from './staff-roles';
 import { Access, db } from './access';
 import { cleanupAuth } from './auth-challenges';
 import { WorkspaceController } from './workspace.controller';
@@ -69,8 +71,10 @@ class AuthCleanup implements OnModuleInit, OnModuleDestroy {
     StudentStatusController,
     Access,
     Intake,
+    StaffRoles,
     Admissions,
     AdmissionDiscounts,
+    AdmissionWorkDrafts,
   ],
 })
 class AppModule {}

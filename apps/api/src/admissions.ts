@@ -19,6 +19,7 @@ import { randomUUID, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import type { Request } from 'express';
 import { Auth, auth, db, mobile } from './access';
 import { issueId } from './identities';
+import { requireRight } from './staff-permissions';
 import { z } from 'zod';
 import { validate as read } from './validation';
 
@@ -26,6 +27,7 @@ import sharp from 'sharp';
 import { deliver } from './sms';
 import { authDigest } from './security';
 import { discountMobileHash, toPaise } from './admission-discounts';
+import { allocateTemplate, type TemplateRow } from './installment-template';
 
 const photo = z
   .string()
@@ -120,31 +122,54 @@ const verifiedRecord = z.strictObject({
   discountAmount: z.string().optional(),
   discountReason: z.string().trim().max(200).optional(),
   discountApprovalId: z.string().uuid().optional(),
+  workDraftId: z.string().uuid().optional(),
   enquiryCode: text.optional(),
 }).refine(x => !!x.guardianId !== !!x.guardianName, 'Choose an existing parent or enter a new parent name.')
   .refine(x => !x.totalFee || Math.round(Number(x.totalFee)*100) ===
     x.fees?.reduce((n,f)=>n+Math.round(Number(f.amount)*100),0), 'Installments must add up to the total fee.');
 type VerifiedRow = z.infer<typeof verifiedRecord>;
 type Tx = Prisma.TransactionClient;
+async function withProgramInstallments(client: Tx | typeof db, tenantId: string, x: VerifiedRow): Promise<VerifiedRow> {
+  if (x.fees?.length) return x;
+  const batch = await client.batch.findFirst({ where: { id: x.batchId, tenantId }, select: { program: true } });
+  if (!batch) throw new BadRequestException('Choose a batch from this academy.');
+  const program = await client.program.findUnique({ where: { tenantId_name: { tenantId, name: batch.program } },
+    select: { standardFeePaise: true, installmentTemplate: true, status: true } });
+  if (program?.status === 'CLOSED') throw new ConflictException('This program is closed to new admissions.');
+  const rows = program?.installmentTemplate;
+  if (!program?.standardFeePaise || !Array.isArray(rows) || !rows.length) return x;
+  const discountPaise = x.discountAmount ? toPaise(x.discountAmount) : 0;
+  const netFeePaise = program.standardFeePaise - discountPaise;
+  if (netFeePaise <= 0) throw new BadRequestException('Discount must be below the program fee.');
+  const fees = allocateTemplate(netFeePaise, rows as TemplateRow[]);
+  const totalFee = (netFeePaise / 100).toFixed(2);
+  if (x.totalFee && toPaise(x.totalFee) !== netFeePaise)
+    throw new BadRequestException('Installments must equal the program fee after discount.');
+  return { ...x, totalFee, fees };
+}
 async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor: Auth, x: VerifiedRow) {
   const batch = await client.batch.findFirst({ where: { id: x.batchId, tenantId }, select: { program: true } });
   if (!batch) throw new BadRequestException('Choose a batch from this academy.');
-  const program = await client.program.findUnique({ where: { tenantId_name: { tenantId, name: batch.program } }, select: { standardFeePaise: true } });
+  await client.$queryRaw`SELECT id FROM Program WHERE tenantId=${tenantId} AND name=${batch.program} FOR UPDATE`;
+  const program = await client.program.findUnique({ where: { tenantId_name: { tenantId, name: batch.program } }, select: { standardFeePaise: true, status: true } });
+  if (program?.status === 'CLOSED') throw new ConflictException('This program is closed to new admissions.');
   const listFeePaise = program?.standardFeePaise ?? null;
   const discountPaise = x.discountAmount ? toPaise(x.discountAmount) : 0;
   let discountReason = x.discountReason ?? null;
   if (discountPaise && (!listFeePaise || discountPaise >= listFeePaise)) throw new BadRequestException('Discount must be below the program fee.');
   if (!listFeePaise && (discountPaise || x.discountApprovalId)) throw new ConflictException('Set the program standard fee first.');
-  if (discountPaise && !x.discountReason && actor.role === 'ADMIN') throw new BadRequestException('Give a reason for the discount.');
-  if (actor.role === 'STAFF' && discountPaise) {
+  if (discountPaise && !x.discountApprovalId && !x.discountReason && actor.role === 'ADMIN') throw new BadRequestException('Give a reason for the discount.');
+  if (x.discountApprovalId && discountPaise) {
     if (!x.discountApprovalId) throw new ForbiddenException('Academy Admin approval is required for this discount.');
     const approval = await client.admissionDiscountRequest.findFirst({ where: {
-      id: x.discountApprovalId, tenantId, requesterId: actor.userId, batchId: x.batchId,
+      id: x.discountApprovalId, tenantId, ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}), batchId: x.batchId,
       studentMobileHash: discountMobileHash(tenantId, x.mobile), status: 'APPROVED', consumedAt: null,
       expiresAt: { gt: new Date() }, listFeePaise: listFeePaise!, discountPaise,
     }, select: { reason: true } });
     if (!approval) throw new ForbiddenException('Approved discount unavailable for this student and batch.');
     discountReason = approval.reason;
+  } else if (actor.role === 'STAFF' && discountPaise) {
+    throw new ForbiddenException('Academy Admin approval is required for this discount.');
   } else if (x.discountApprovalId) throw new BadRequestException('Approval ID does not match a staff discount.');
   const netFeePaise = listFeePaise == null ? null : listFeePaise - discountPaise;
   if (netFeePaise != null && (!x.totalFee || toPaise(x.totalFee) !== netFeePaise))
@@ -152,17 +177,19 @@ async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor
   return { listFeePaise, discountPaise: listFeePaise == null ? null : discountPaise,
     netFeePaise, discountReason: discountPaise ? discountReason : null };
 }
+async function admissionDraftAccess(client: Tx | typeof db, tenantId: string, actor: Auth, x: VerifiedRow) {
+  if (!x.workDraftId) return;
+  const row = await client.admissionWorkDraft.findFirst({ where: { id: x.workDraftId, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) },
+    select: { id: true, discountRequestId: true } });
+  if (!row) throw new ConflictException('Admission draft was cancelled or is unavailable.');
+  if (x.discountApprovalId && row.discountRequestId !== x.discountApprovalId) throw new ConflictException('Discount approval is not linked to this admission.');
+}
 function admin(a: Auth) {
   if (!a.tenantId || a.role !== 'ADMIN') throw new ForbiddenException();
   return a.tenantId;
 }
 async function admissionActor(a: Auth) {
-  if (!a.tenantId || !a.memberId) throw new ForbiddenException();
-  if (a.role === 'ADMIN') return a.tenantId;
-  if (a.role === 'STAFF' && await db.membership.findFirst({ where: {
-    id: a.memberId, tenantId: a.tenantId, role: 'STAFF', canAdmit: true,
-  }, select: { id: true } })) return a.tenantId;
-  throw new ForbiddenException();
+  return requireRight(a, 'admissions.create');
 }
 async function audit(tx: Tx, a: Auth, action: string) {
   await tx.auditEvent.create({ data: { tenantId: admin(a), actorId: a.userId, action } });
@@ -347,8 +374,9 @@ export class Admissions {
   }
   @Post('verification/send') async sendRegistrationCodes(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req), tenantId = await admissionActor(actor);
-    const x = read(verifiedRecord, body);
+    const x = await withProgramInstallments(db, tenantId, read(verifiedRecord, body));
     await verifiedPreflight(db, tenantId, x);
+    await admissionDraftAccess(db, tenantId, actor, x);
     await admissionFeeTerms(db, tenantId, actor, x);
     const id = randomBytes(32).toString('hex');
     const studentCode = registrationCode(), parentCode = registrationCode();
@@ -363,52 +391,64 @@ export class Admissions {
       studentCodeHash: registrationHash(id,'student','mockCode' in studentDelivery ? (studentDelivery.mockCode ?? studentCode) : studentCode),
       parentCodeHash: registrationHash(id,'parent','mockCode' in parentDelivery ? (parentDelivery.mockCode ?? parentCode) : parentCode),
       triesLeft: 5, expiresAt: new Date(now+300000), resendAt: new Date(now+60000),
+      studentResendAt: new Date(now+60000), parentResendAt: new Date(now+60000),
     } });
     return { id, expiresInSeconds: 300, resendInSeconds: 60,
       developmentCode: 'mockCode' in studentDelivery && 'mockCode' in parentDelivery ? '123456' : undefined };
   }
   @Post('verification/resend') async resendRegistrationCodes(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req), tenantId = await admissionActor(actor);
-    const { id } = read(z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/) }), body);
+    const { id, recipient } = read(z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), recipient: z.enum(['student', 'parent']) }), body);
     const now = new Date();
-    const draft = await db.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: now }, resendAt: { lte: now } } });
+    const resendField = recipient === 'student' ? 'studentResendAt' : 'parentResendAt';
+    const draft = await db.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: now }, [resendField]: { lte: now } } });
     if (!draft) throw new ConflictException('Codes are unavailable or the resend wait has not ended.');
-    const reserved = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, resendAt: { lte: now }, expiresAt: { gt: now } }, data: { resendAt: new Date(now.getTime()+60000) } });
+    const reserved = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, [resendField]: { lte: now }, expiresAt: { gt: now } }, data: { [resendField]: new Date(now.getTime()+60000) } });
     if (!reserved.count) throw new ConflictException('Codes were already resent.');
-    const studentCode = registrationCode(), parentCode = registrationCode();
-    await reserveRegistrationSms(tenantId, draft.studentPhone);
-    await reserveRegistrationSms(tenantId, draft.parentPhone);
-    const studentDelivery = await deliver(db, tenantId, actor.userId, 'student-registration', draft.studentPhone, studentCode);
-    const parentDelivery = await deliver(db, tenantId, actor.userId, 'parent-registration', draft.parentPhone, parentCode);
+    const code = registrationCode();
+    const phone = recipient === 'student' ? draft.studentPhone : draft.parentPhone;
+    await reserveRegistrationSms(tenantId, phone);
+    const delivery = await deliver(db, tenantId, actor.userId, recipient + '-registration', phone, code);
+    const codeField = recipient === 'student' ? 'studentCodeHash' : 'parentCodeHash';
     const updated = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() } }, data: {
-      studentCodeHash: registrationHash(id,'student','mockCode' in studentDelivery ? (studentDelivery.mockCode ?? studentCode) : studentCode),
-      parentCodeHash: registrationHash(id,'parent','mockCode' in parentDelivery ? (parentDelivery.mockCode ?? parentCode) : parentCode),
-      triesLeft: 5, expiresAt: new Date(Date.now()+300000),
+      [codeField]: registrationHash(id, recipient, 'mockCode' in delivery ? (delivery.mockCode ?? code) : code),
+      ...(recipient === 'student' ? { studentVerifiedAt: null } : { parentVerifiedAt: null }),
     } });
     if (!updated.count) throw new ConflictException('Registration codes expired. Start again.');
-    return { ok: true, expiresInSeconds: 300, resendInSeconds: 60,
-      developmentCode: 'mockCode' in studentDelivery && 'mockCode' in parentDelivery ? '123456' : undefined };
+    return { ok: true, recipient, expiresInSeconds: Math.max(0, Math.ceil((draft.expiresAt.getTime() - Date.now()) / 1000)), resendInSeconds: 60,
+      developmentCode: 'mockCode' in delivery ? '123456' : undefined };
   }
   @Post('verification/complete') async completeRegistration(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req), tenantId = await admissionActor(actor);
     const { id, studentCode, parentCode } = read(z.strictObject({
       id: z.string().regex(/^[a-f0-9]{64}$/),
-      studentCode: z.string().regex(/^\d{6}$/), parentCode: z.string().regex(/^\d{6}$/),
+      studentCode: z.string().regex(/^\d{6}$/).optional(), parentCode: z.string().regex(/^\d{6}$/).optional(),
     }), body);
     const attempted = await db.registrationDraft.updateMany({ where: {
       id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() }, triesLeft: { gt: 0 },
     }, data: { triesLeft: { decrement: 1 } } });
     if (!attempted.count) throw new UnauthorizedException('Codes expired or too many attempts. Start again.');
     const draft = await db.registrationDraft.findUniqueOrThrow({ where: { id } });
-    if (!registrationMatch(draft.studentCodeHash,id,'student',studentCode) ||
-      !registrationMatch(draft.parentCodeHash,id,'parent',parentCode))
-      throw new UnauthorizedException('Check both codes and try again.');
+    const studentValid = !!draft.studentVerifiedAt || (!!studentCode && registrationMatch(draft.studentCodeHash,id,'student',studentCode));
+    const parentValid = !!draft.parentVerifiedAt || (!!parentCode && registrationMatch(draft.parentCodeHash,id,'parent',parentCode));
+    if (!studentValid || !parentValid) {
+      await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() }, studentCodeHash: draft.studentCodeHash, parentCodeHash: draft.parentCodeHash }, data: {
+        ...(studentValid && !draft.studentVerifiedAt ? { studentVerifiedAt: new Date() } : {}),
+        ...(parentValid && !draft.parentVerifiedAt ? { parentVerifiedAt: new Date() } : {}),
+      } });
+      throw new UnauthorizedException(JSON.stringify({
+        message: !studentValid && !parentValid ? 'Both OTPs are incorrect. Check the codes and try again.' : !studentValid ? 'Student OTP is incorrect. Parent OTP is valid.' : 'Parent OTP is incorrect. Student OTP is valid.',
+        studentVerified: studentValid || !!draft.studentVerifiedAt,
+        parentVerified: parentValid || !!draft.parentVerifiedAt,
+      }));
+    }
     return transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM RegistrationDraft WHERE id=${id} FOR UPDATE`;
       const current = await tx.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: new Date() } } });
-      if (!current || current.studentCodeHash !== draft.studentCodeHash || current.parentCodeHash !== draft.parentCodeHash)
+      if (!current || current.studentCodeHash !== draft.studentCodeHash || current.parentCodeHash !== draft.parentCodeHash || (!!current.studentVerifiedAt && !studentValid) || (!!current.parentVerifiedAt && !parentValid))
         throw new ConflictException('Codes changed. Start again.');
       const x = read(verifiedRecord, JSON.parse(current.payload));
+      await admissionDraftAccess(tx, tenantId, actor, x);
       let parent = await verifiedPreflight(tx, tenantId, x);
       const feeTerms = await admissionFeeTerms(tx, tenantId, actor, x);
       const verifiedAt = new Date();
@@ -418,14 +458,21 @@ export class Admissions {
       } });
       const studentMember = await tx.membership.create({ data: { id: randomUUID(), tenantId, userId: user.id, role: 'STUDENT' } });
       const enrollment = await issueId(tx, tenantId, 'EID', studentMember.id);
+      const directDiscountProgram = actor.role === 'ADMIN' && feeTerms.discountPaise && !x.discountApprovalId
+        ? (await tx.batch.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: x.batchId } }, select: { program: true } })).program
+        : null;
       const student = await tx.student.create({ data: {
         id: randomUUID(), tenantId, memberId: studentMember.id, batchId: x.batchId, enrollment,
         photo: x.photo ? await portrait(x.photo) : undefined, address: x.address, birthDate: x.birthDate,
         ...feeTerms,
+        ...(directDiscountProgram ? {
+          directDiscountProgram,
+          directDiscountActorId: actor.userId, directDiscountAt: verifiedAt,
+        } : {}),
       } });
       if (x.discountApprovalId) {
         const used = await tx.admissionDiscountRequest.updateMany({ where: { id: x.discountApprovalId, tenantId,
-          requesterId: actor.userId, status: 'APPROVED', consumedAt: null, expiresAt: { gt: new Date() } },
+          ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}), status: 'APPROVED', consumedAt: null, expiresAt: { gt: new Date() } },
           data: { status: 'CONSUMED', consumedAt: new Date(), studentId: student.id } });
         if (!used.count) throw new ConflictException('Discount approval has already been used.');
       }
@@ -447,6 +494,14 @@ export class Admissions {
         if (!changed.count) throw new ConflictException('Enquiry unavailable or already admitted.');
       }
       await tx.registrationDraft.delete({ where: { id } });
+      if (x.workDraftId) {
+        if (!x.discountApprovalId) {
+          const pendingApproval = await tx.admissionWorkDraft.findUnique({ where: { id: x.workDraftId }, select: { discountRequestId: true } });
+          if (pendingApproval?.discountRequestId) await tx.admissionDiscountRequest.updateMany({ where: { id: pendingApproval.discountRequestId, tenantId, status: { in: ['PENDING','APPROVED'] } }, data: { status: 'CANCELLED' } });
+        }
+        const completed = await tx.admissionWorkDraft.updateMany({ where: { id: x.workDraftId, tenantId, status: 'ACTIVE' }, data: { status: 'COMPLETED', completedStudentId: student.id, payload: '' } });
+        if (!completed.count) throw new ConflictException('Admission draft changed. Please retry.');
+      }
       await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'VERIFIED_STUDENT_REGISTERED_' + enrollment } });
       if (feeTerms.discountPaise) await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'ADMISSION_DISCOUNT_APPLIED_' + enrollment } });
       return { id: student.id, enrollment, guardianId };
@@ -463,10 +518,29 @@ export class Admissions {
     const tenantId = await admissionActor(await auth(req));
     const [batches, programs] = await Promise.all([
       db.batch.findMany({ where: { tenantId }, select: { id: true, program: true }, take: 500 }),
-      db.program.findMany({ where: { tenantId }, select: { name: true, standardFeePaise: true }, take: 200 }),
+      db.program.findMany({ where: { tenantId }, select: { name: true, standardFeePaise: true, registrationFeePaise: true, installmentTemplate: true, status: true }, take: 200 }),
     ]);
-    const prices = new Map(programs.map(p => [p.name, p.standardFeePaise]));
-    return batches.map(b => ({ batchId: b.id, program: b.program, standardFeePaise: prices.get(b.program) ?? null }));
+    const prices = new Map(programs.map(p => [p.name, p]));
+    return batches.map(b => ({ batchId: b.id, program: b.program, standardFeePaise: prices.get(b.program)?.standardFeePaise ?? null, registrationFeePaise: prices.get(b.program)?.registrationFeePaise ?? null,
+      installmentTemplate: prices.get(b.program)?.installmentTemplate ?? null, status: prices.get(b.program)?.status ?? 'OPEN' }));
+  }
+  @Get('my-admissions') async myAdmissions(@Req() req: Request, @Query() query: unknown) {
+    const a = await auth(req);
+    await admissionActor(a);
+    const { page } = read(z.object({ page: z.coerce.number().int().min(1).max(100000).default(1) }), query);
+    const rows = await db.admissionWorkDraft.findMany({
+      where: { tenantId: a.tenantId!, status: 'COMPLETED', completedStudentId: { not: null }, ...(a.role === 'STAFF' ? { ownerId: a.userId } : {}) },
+      select: { id: true, ownerId: true, completedStudentId: true, updatedAt: true },
+      orderBy: { updatedAt: 'desc' }, take: 21, skip: (page - 1) * 20,
+    });
+    const [students, owners] = await Promise.all([
+      db.student.findMany({ where: { tenantId: a.tenantId!, id: { in: rows.flatMap(row => row.completedStudentId ? [row.completedStudentId] : []) }, deactivatedAt: null }, select: { id: true, enrollment: true, member: { select: { user: { select: { name: true } } } }, batch: { select: { name: true } } } }),
+      db.user.findMany({ where: { id: { in: rows.map(row => row.ownerId) } }, select: { id: true, name: true } }),
+    ]);
+    const byStudent = new Map(students.map(row => [row.id, row]));
+    const byOwner = new Map(owners.map(row => [row.id, row.name]));
+    return rows.flatMap(row => { const student = row.completedStudentId ? byStudent.get(row.completedStudentId) : null;
+      return student ? [{ id: student.id, enrollment: student.enrollment, name: student.member.user.name, batchName: student.batch.name, admittedAt: row.updatedAt, admittedBy: byOwner.get(row.ownerId) ?? 'Staff member', mine: row.ownerId === a.userId }] : []; });
   }
   @Get() async directory(@Req() req: Request, @Query() query: unknown) {
     const a = await auth(req),
@@ -598,6 +672,8 @@ export class Admissions {
     });
     if (!student) throw new NotFoundException('Student unavailable');
     if (!privateData) return student;
+    const attribution = a.role === 'ADMIN' ? await db.admissionWorkDraft.findFirst({ where: { tenantId: a.tenantId!, completedStudentId: id, status: 'COMPLETED' }, select: { ownerId: true, updatedAt: true } }) : null;
+    const admittedBy = attribution ? await db.user.findUnique({ where: { id: attribution.ownerId }, select: { name: true } }) : null;
     const guardians = await db.guardianLink.findMany({
       where: { tenantId: a.tenantId!, studentId: id },
       orderBy: { memberId: 'asc' },
@@ -619,6 +695,8 @@ export class Admissions {
     });
     return {
       ...student,
+      admittedBy: admittedBy?.name ?? null,
+      admittedAt: attribution?.updatedAt ?? null,
       cardColors,
       sandboxGateway: sandboxEnabled() && ['STUDENT','PARENT'].includes(a.role)
         ? (await db.integration.findUnique({

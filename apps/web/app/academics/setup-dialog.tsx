@@ -10,8 +10,9 @@ import type { Batch } from '../shared/types';
 
 type Item = { id: string; name: string };
 export type Setup = {
+  instituteType?: 'JEE' | 'NEET' | 'JEE_NEET' | null;
   years: (Item & { startsOn: string; endsOn: string })[];
-  programs: (Item & { standardFeePaise: number | null; _count: { batches: number } })[];
+  programs: (Item & { standardFeePaise: number | null; registrationFeePaise: number | null; installmentTemplate: { due: string; shareBps: number }[] | null; status: 'OPEN' | 'CLOSED'; yearLabel: string | null; examType: 'JEE' | 'NEET' | 'JEE_NEET' | null; level: '11TH' | '12TH' | 'DROPPER' | null; startsOn: string | null; endsOn: string | null; _count: { batches: number } })[];
   subjects: Item[];
   batches: (Batch & { activeStudents?: number })[];
   assignments: { yearId: string; batchId: string; subjectId: string }[];

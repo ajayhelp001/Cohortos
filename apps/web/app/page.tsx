@@ -2,8 +2,8 @@
 import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
 import { Notice } from './shared/feedback';
-import { useEffect, useState } from 'react';
-import { Layers } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Layers, Upload } from 'lucide-react';
 import { type Lead } from './admissions/intake';
 import { api } from './shared/request';
 import { type Session, type Data } from './shared/types';
@@ -27,12 +27,15 @@ const FacultySyllabus = dynamic(() => import('./academics/syllabus').then(module
 const InactiveStudents = dynamic(() => import('./students/inactive-students'));
 const Faculty = dynamic(() => import('./faculty/faculty'));
 const Fees = dynamic(() => import('./tuition/fees'));
+const StaffFees = dynamic(() => import('./tuition/staff-fees'));
 const Attendance = dynamic(() => import('./attendance/attendance'));
 const Timetable = dynamic(() => import('./timetable/timetable'));
 const Directory = dynamic(() => import('./students/directory'));
 const Intake = dynamic(() => import('./admissions/intake'));
 const StaffForm = dynamic(() => import('./admissions/staff-form').then(module => module.StaffForm));
+const StaffRoles = dynamic(() => import('./admissions/staff-roles'));
 const PendingAdmissions = dynamic(() => import('./admissions/pending-admissions').then(module => module.PendingAdmissions));
+const CompletedAdmissions = dynamic(() => import('./admissions/completed-admissions').then(module => module.CompletedAdmissions));
 import type { StaffRecord } from './admissions/staff-form';
 const Dashboard = dynamic(() => import('./dashboard/charts'), {
   loading: () => (
@@ -50,8 +53,10 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [query, setQuery] = useState('');
   const [recordForm, setRecordForm] = useState<'academy' | 'student' | null>(null);
+  const saveAdmissionRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const [resumeAdmissionId, setResumeAdmissionId] = useState('');
   const [newStudentProfile, setNewStudentProfile] = useState('');
+  const [staffStudentView, setStaffStudentView] = useState<'pending' | 'completed'>('pending');
   const [staffRecord, setStaffRecord] = useState<StaffRecord>();
   const [creatingAcademy, setCreatingAcademy] = useState(false);
   const [section, setSection] = useState('Branding');
@@ -60,7 +65,7 @@ export default function Home() {
     const d = await api<Data>('workspace');
     setSession(s);
     setData(d);
-    if (s.user.role === 'STAFF') setTab(s.user.canEnquire ? 'Enquiries' : 'Students');
+    if (s.user.role === 'STAFF') setTab(s.user.canEnquire ? 'Enquiries' : s.user.canAdmit ? 'Students' : s.user.canViewFees ? 'Fees' : 'Students');
     if (s.user.role === 'STUDENT' && new URLSearchParams(window.location.search).get('view') === 'exams') {
       setTab('Exams');
       setSection('All papers');
@@ -92,7 +97,7 @@ export default function Home() {
   const admin = role === 'ADMIN';
   const overview = admin && tab === 'Overview';
   const nav = role === 'STAFF'
-    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : [])] as Tab[])
+    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : []), ...(session.user.canViewFees ? ['Fees'] : [])] as Tab[])
     : menus[role];
   function navigate(t: Tab, part = 'Branding', filter = '') {
     if (creatingAcademy) {
@@ -100,6 +105,7 @@ export default function Home() {
       return;
     }
     if (!nav.includes(t)) return;
+    if (recordForm === 'student') void saveAdmissionRef.current?.().catch(() => toast.error('Admission draft could not be saved.'));
     setRecordForm(null);
     setStaffRecord(undefined);
     setLead(undefined);
@@ -121,15 +127,17 @@ export default function Home() {
     else { setResumeAdmissionId(''); setRecordForm(kind); }
   }
   const batchForm = tab === 'Batches' && (section === 'New batch' || section.startsWith('edit-batch:'));
-  const staffForm = tab === 'Staff' && (section === 'New staff' || section === 'Edit staff');
+  const staffForm = tab === 'Staff' && (section === 'New staff' || section === 'Edit staff' || section === 'Roles');
   const renderTab = () => {
     if (tab === 'Staff' && admin && section === 'New staff')
       return <StaffForm back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
     if (tab === 'Staff' && admin && section === 'Edit staff' && staffRecord)
       return <StaffForm record={staffRecord} back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
+    if (tab === 'Staff' && admin && section === 'Roles')
+      return <StaffRoles back={() => navigate('Staff')} />;
     if (tab === 'Students' && role === 'STAFF')
       return session.user.canAdmit
-        ? <PendingAdmissions open={id => { setResumeAdmissionId(id); setRecordForm('student'); }} />
+        ? <div className="space-y-4"><div role="group" aria-label="Admission views" className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"><button type="button" onClick={() => setStaffStudentView('pending')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold ' + (staffStudentView === 'pending' ? 'bg-white shadow-sm' : 'text-slate-600')}>Pending admissions</button><button type="button" onClick={() => setStaffStudentView('completed')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold ' + (staffStudentView === 'completed' ? 'bg-white shadow-sm' : 'text-slate-600')}>My admissions</button></div>{staffStudentView === 'pending' ? <PendingAdmissions open={id => { setResumeAdmissionId(id); setRecordForm('student'); }} /> : <CompletedAdmissions />}</div>
         : <div className="rounded-2xl border bg-white p-5 text-sm text-slate-600">No tasks are assigned yet. Ask your academy administrator for access.</div>;
     if (tab === 'Batches' && admin)
       return (
@@ -165,6 +173,8 @@ export default function Home() {
           revision={data}
         />
       );
+    if (tab === 'Fees' && role === 'STAFF' && session.user.canViewFees)
+      return <StaffFees canCollect={!!session.user.canCollectFees} />;
     if (tab === 'Timetable') {
       const [type, date, child] = section.split(':');
       return <Timetable key={section} role={role} revision={data} faculty={() => navigate('Faculty')}
@@ -179,6 +189,7 @@ export default function Home() {
     if (tab === 'Students')
       return (
         <Directory
+          openPendingAdmission={id => { setResumeAdmissionId(id); setRecordForm('student'); }}
           role={role}
           openId={newStudentProfile}
           batches={data.batches || []}
@@ -196,6 +207,7 @@ export default function Home() {
           admin={!!session.user.canAdmit}
           refreshKey={data}
           openStaff={tab === 'Staff' ? () => navigate('Staff', 'New staff') : undefined}
+          openRoles={tab === 'Staff' ? () => navigate('Staff', 'Roles') : undefined}
           editStaff={tab === 'Staff' ? (record) => { setStaffRecord(record); setSection('Edit staff'); window.scrollTo(0, 0); } : undefined}
           admit={(row) => {
             setLead(row);
@@ -252,6 +264,8 @@ export default function Home() {
     );
     if (tab === 'Batches' && role === 'FACULTY') return <>{records}<FacultySyllabus /></>;
     if (tab === 'Results' && ['ADMIN', 'FACULTY', 'STUDENT', 'PARENT'].includes(role))
+      if (admin && section === 'Import results') return <ResultImport refresh={refresh} back={() => setSection('Branding')} />;
+    if (tab === 'Results' && ['ADMIN', 'FACULTY', 'STUDENT', 'PARENT'].includes(role))
       return (
         <AssessmentResults
           key={role + section}
@@ -264,7 +278,7 @@ export default function Home() {
               <>
                 {admin && (
                   <div className="mb-3 flex justify-end">
-                    <ResultImport refresh={refresh} />
+                    <button type="button" onClick={() => setSection('Import results')} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium hover:bg-slate-50"><Upload size={16}/>Import results</button>
                   </div>
                 )}
                 <RecordsPanel
@@ -301,6 +315,7 @@ export default function Home() {
       }
       logout={async () => {
         try {
+          if (recordForm === 'student') await saveAdmissionRef.current?.();
           await api('logout', 'POST');
           setSession(null);
           setCreatingAcademy(false);
@@ -339,6 +354,7 @@ export default function Home() {
           onAcademyLock={setCreatingAcademy}
           kind={recordForm}
           resumeAdmissionId={resumeAdmissionId}
+          registerDraftSave={save => { saveAdmissionRef.current = save; }}
           role={role}
           batches={data.batches || []}
           onDone={refresh}

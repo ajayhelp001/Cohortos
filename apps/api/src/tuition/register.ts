@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '../access';
@@ -22,6 +22,7 @@ type Entry = {
   code: string;
   batch: string;
   id: string | null;
+  version: number | null;
   due: string | null;
   scheduled: number;
   paid: number;
@@ -35,8 +36,9 @@ type Totals = {
   count: number;
   today: number;
 };
-export async function register(tenantId: string, query: unknown) {
+export async function register(tenantId: string, query: unknown, allowExport = false) {
   const f = parse(filters, query) as z.infer<typeof filters>;
+  if (f.view === 'export' && !allowExport) throw new ForbiddenException('Fee export access is required.');
   if (f.from && f.to && f.from > f.to)
     throw new BadRequestException('Choose an end date on or after the start date.');
   const today = todayIST();
@@ -50,7 +52,7 @@ export async function register(tenantId: string, query: unknown) {
   if (f.from) criteria.push(sql`i.due>=${f.from}`);
   if (f.to) criteria.push(sql`i.due<=${f.to}`);
   // Aggregate receipts before joining so partial payments never multiply scheduled totals.
-  const base = sql`SELECT s.id studentId,u.name,COALESCE(pi.code,s.enrollment) code,b.name batch,i.id,i.due,
+  const base = sql`SELECT s.id studentId,u.name,COALESCE(pi.code,s.enrollment) code,b.name batch,i.id,i.version,i.due,
  COALESCE(i.paise,0) scheduled,COALESCE(p.received,0) paid,p.receivedAt
  FROM Student s JOIN Membership m ON m.tenantId=s.tenantId AND m.id=s.memberId
  JOIN User u ON u.id=m.userId JOIN Batch b ON b.tenantId=s.tenantId AND b.id=s.batchId

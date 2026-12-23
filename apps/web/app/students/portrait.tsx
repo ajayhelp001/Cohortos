@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Camera, ImagePlus } from 'lucide-react';
 import { Notice } from '../shared/feedback';
 
-export function Portrait({ initial }: { initial?: string | null }) {
+export function Portrait({ initial, onValueChange }: { initial?: string | null; onValueChange?: () => void }) {
   const [value, setValue] = useState<string | null | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,6 +34,7 @@ export function Portrait({ initial }: { initial?: string | null }) {
           const url = c.toDataURL('image/jpeg', q);
           if (url.length <= 85000) {
             setValue(url);
+            onValueChange?.();
             return;
           }
         }
@@ -88,6 +89,7 @@ export function Portrait({ initial }: { initial?: string | null }) {
                 disabled={busy}
                 onClick={() => {
                   setValue(initial ? null : undefined);
+                  onValueChange?.();
                   setError('');
                 }}
               >
@@ -98,7 +100,7 @@ export function Portrait({ initial }: { initial?: string | null }) {
         </div>
       </div>
       {busy && <input type="hidden" data-photo-busy="true" />}
-      {value !== undefined && <input type="hidden" name="photo" value={value ?? ''} />}
+      {(value !== undefined || initial) && <input type="hidden" name="photo" value={preview ?? ''} />}
       {error && <Notice>{error}</Notice>}
     </div>
   );

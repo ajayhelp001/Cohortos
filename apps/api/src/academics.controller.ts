@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { auth, db } from './access';
 import { admin, audit, label, parse } from './controller-utils';
 import { lockCalendar, shift, todayIST, weekday } from './calendar';
+import { installmentTemplateInput, parseTemplate } from './installment-template';
 
 const id = z.string().min(1).max(191);
 const item = z.discriminatedUnion('kind', [
@@ -43,6 +44,7 @@ export class AcademicsController {
     const where = { tenantId };
     const select = { id: true, name: true };
     const orderBy = { name: 'asc' as const };
+    const academy = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { instituteType: true } });
     const [years, programs, subjects, batches, assignments, terms, teaching, lessons, syllabus] =
       await db.$transaction([
         db.academicYear.findMany({
@@ -52,7 +54,7 @@ export class AcademicsController {
         }),
         db.program.findMany({
           where,
-          select: { ...select, standardFeePaise: true, _count: { select: { batches: true } } },
+          select: { ...select, standardFeePaise: true, registrationFeePaise: true, installmentTemplate: true, status: true, yearLabel: true, examType: true, level: true, startsOn: true, endsOn: true, _count: { select: { batches: true } } },
           orderBy,
         }),
         db.subject.findMany({ where, select, orderBy }),
@@ -110,6 +112,7 @@ export class AcademicsController {
         }),
       ]);
     return {
+      instituteType: academy.instituteType,
       years,
       programs,
       subjects,
@@ -131,15 +134,71 @@ export class AcademicsController {
   @Patch('programs/:id/fee')
   async setProgramFee(@Req() req: Request, @Param('id') programId: string, @Body() body: unknown) {
     const actor = await auth(req), tenantId = admin(actor);
-    const { amount } = parse(z.strictObject({ amount: z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/) }), body);
+    const { amount, registrationAmount } = parse(z.strictObject({ amount: z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/), registrationAmount: z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/).nullable().optional() }), body);
     const [rupees, fraction = ''] = amount.split('.');
     const standardFeePaise = Number(rupees) * 100 + Number(fraction.padEnd(2, '0'));
     if (standardFeePaise <= 0) throw new BadRequestException('Enter a positive program fee.');
     return db.$transaction(async tx => {
-      const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { standardFeePaise } });
+      await tx.$queryRaw`SELECT id FROM Program WHERE id=${programId} AND tenantId=${tenantId} FOR UPDATE`;
+      const current = await tx.program.findFirst({ where: { id: programId, tenantId }, select: { registrationFeePaise: true } });
+      if (!current) throw new BadRequestException('Program unavailable in this academy.');
+      const registrationFeePaise = registrationAmount === undefined ? current.registrationFeePaise : registrationAmount === null ? null : (() => { const [r, f = ''] = registrationAmount.split('.'); return Number(r) * 100 + Number(f.padEnd(2, '0')); })();
+      if (registrationFeePaise != null && (registrationFeePaise <= 0 || registrationFeePaise > standardFeePaise)) throw new BadRequestException('Admission payment must be positive and no more than the program fee.');
+      const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { standardFeePaise, ...(registrationAmount !== undefined ? { registrationFeePaise } : {}) } });
       if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
       await audit(tx, actor, tenantId, 'PROGRAM_STANDARD_FEE_UPDATED:' + programId);
-      return { id: programId, standardFeePaise };
+      return { id: programId, standardFeePaise, registrationFeePaise };
+    });
+  }
+
+  @Patch('programs/:id/installments')
+  async setInstallmentTemplate(@Req() req: Request, @Param('id') programId: string, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = admin(actor);
+    const { rows } = parse(installmentTemplateInput, body);
+    const template = parseTemplate(rows);
+    return db.$transaction(async tx => {
+      const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { installmentTemplate: template } });
+      if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
+      await audit(tx, actor, tenantId, 'PROGRAM_INSTALLMENT_TEMPLATE_UPDATED:' + programId);
+      return { id: programId, rows: template };
+    });
+  }
+  @Patch('programs/:id/status')
+  async setProgramStatus(@Req() req: Request, @Param('id') programId: string, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = admin(actor);
+    const { status } = parse(z.strictObject({ status: z.enum(['OPEN', 'CLOSED']) }), body);
+    return db.$transaction(async tx => {
+      const program = await tx.program.findFirst({ where: { id: programId, tenantId }, select: { status: true } });
+      if (!program) throw new BadRequestException('Program unavailable in this academy.');
+      if (program.status !== status) {
+        await tx.program.update({ where: { id: programId }, data: { status } });
+        await audit(tx, actor, tenantId, 'PROGRAM_' + status + ':' + programId);
+      }
+      return { id: programId, status };
+    });
+  }
+  @Patch('programs/:id/details')
+  async setProgramDetails(@Req() req: Request, @Param('id') programId: string, @Body() body: unknown) {
+    const actor = await auth(req), tenantId = admin(actor);
+    const details = parse(z.strictObject({
+      yearLabel: z.string().trim().min(4).max(20).nullable(),
+      examType: z.enum(['JEE', 'NEET', 'JEE_NEET']).nullable(),
+      level: z.enum(['11TH', '12TH', 'DROPPER']).nullable(),
+      startsOn: z.string().date().nullable(),
+      endsOn: z.string().date().nullable(),
+    }), body);
+    if (!!details.startsOn !== !!details.endsOn || (details.startsOn && details.endsOn && details.startsOn >= details.endsOn))
+      throw new BadRequestException('Choose both program dates, with the end after the start.');
+    return db.$transaction(async tx => {
+      const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { instituteType: true } });
+      if (details.examType && tenant.instituteType && tenant.instituteType !== 'JEE_NEET' && details.examType !== tenant.instituteType)
+        throw new BadRequestException('Exam type is unavailable for this academy.');
+      const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: {
+        ...details, startsOn: details.startsOn ? new Date(details.startsOn) : null, endsOn: details.endsOn ? new Date(details.endsOn) : null,
+      } });
+      if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
+      await audit(tx, actor, tenantId, 'PROGRAM_DETAILS_UPDATED:' + programId);
+      return { id: programId, ...details };
     });
   }
 

@@ -1,6 +1,7 @@
 import { api } from '../shared/request';
 export type Row = {
   id: string | null;
+  version: number | null;
   studentId: string;
   name: string;
   code: string;

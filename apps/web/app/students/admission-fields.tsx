@@ -1,6 +1,6 @@
 ﻿'use client';
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { money } from '../tuition/installment';
 import { Input, Hint, useValidation } from '../shared/feedback';
 
@@ -31,25 +31,43 @@ export function Fees({
   admission = false,
   basePaise,
   discountPaise = 0,
+  initialFee,
+  initialFees = [],
+  template,
 }: {
   required?: boolean;
   admission?: boolean;
   basePaise?: number | null;
   discountPaise?: number;
+  initialFee?: string;
+  initialFees?: { amount: string; due: string }[];
+  template?: { due: string; shareBps: number }[] | null;
 }) {
   const { clear } = useValidation();
-  const [total, setTotal] = useState('');
-  const [amounts, setAmounts] = useState<string[]>([]);
+  const [total, setTotal] = useState(initialFee ?? '');
+  const [amounts, setAmounts] = useState<string[]>(initialFees.map(fee => fee.amount));
+  const [dates, setDates] = useState<string[]>(initialFees.map(fee => fee.due));
+  const edited = useRef(initialFees.length > 0);
   const scheduled = amounts.reduce((sum, v) => sum + Math.round((Number(v) || 0) * 100), 0);
   const difference = Math.round((Number(total) || 0) * 100) - scheduled;
-  const [count, setCount] = useState(required ? 1 : 0);
+  const [count, setCount] = useState(initialFees.length || (required ? 1 : 0));
   const netPaise = basePaise == null ? null : Math.max(0, basePaise - discountPaise);
   useEffect(() => {
     if (netPaise == null) return;
     const next = (netPaise / 100).toFixed(2);
     setTotal(next);
-    setAmounts(old => count === 1 ? [next] : old);
-  }, [netPaise, count]);
+    if (!edited.current && !template?.length) setAmounts(old => count === 1 ? [next] : old);
+  }, [netPaise, count, template]);
+  useEffect(() => {
+    if (!admission || !template?.length || netPaise == null || edited.current) return;
+    let allocated = 0;
+    const next = template.map((row, index) => {
+      const paise = index === template.length - 1 ? netPaise - allocated : Math.floor(netPaise * row.shareBps / 10000);
+      allocated += paise;
+      return (paise / 100).toFixed(2);
+    });
+    setCount(template.length); setAmounts(next); setDates(template.map(row => row.due));
+  }, [admission, template, netPaise]);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
       {admission && basePaise != null && <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-3">
@@ -103,6 +121,7 @@ export function Fees({
               name={'amount' + i}
               value={amounts[i] ?? ''}
               onChange={(e) => {
+                edited.current = true;
                 const next = [...amounts];
                 next[i] = e.target.value;
                 setAmounts(next);
@@ -115,7 +134,7 @@ export function Fees({
           </label>
           <label className="grid min-w-0 gap-1 text-sm">
             Due date
-            <Input className={input} name={'due' + i} required type="date" />
+            <Input className={input} name={'due' + i} required type="date" value={dates[i] ?? ''} onChange={e => { edited.current = true; setDates(old => old.map((date, index) => index === i ? e.target.value : date)); }} />
             <Hint name={'due' + i} />
           </label>
         </div>
@@ -126,12 +145,14 @@ export function Fees({
             className={subtle}
             type="button"
             onClick={() => {
+              edited.current = true;
               if (admission && difference > 0)
                 setAmounts([
                   ...Array.from({ length: count }, (_, i) => amounts[i] ?? ''),
                   (difference / 100).toFixed(2),
                 ]);
               clear('totalFee');
+              setDates(old => [...old, '']);
               setCount(count + 1);
             }}
           >
@@ -144,7 +165,9 @@ export function Fees({
             className={subtle}
             type="button"
             onClick={() => {
+              edited.current = true;
               setAmounts(amounts.slice(0, count - 1));
+              setDates(dates.slice(0, count - 1));
               clear('totalFee');
               setCount(count - 1);
             }}

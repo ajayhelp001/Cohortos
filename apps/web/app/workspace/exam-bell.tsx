@@ -11,6 +11,7 @@ type ExamNotice = {
   date: string;
   kind: 'schedule' | 'result';
   series: boolean;
+  imported?: boolean;
   read: boolean;
 };
 type TimetableNotice = {
@@ -193,6 +194,7 @@ export function ExamBell({
                   void read([n]);
                   setOpen(false);
                   if (timetableNotice(n)) openTimetable(n.date, n.childId);
+                  else if (n.imported) go('imported-' + n.paperId, true);
                   else go((result && n.series ? 'series-' : 'paper-') + n.paperId, result && !n.series);
                 }}
                 className={

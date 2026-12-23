@@ -14,6 +14,8 @@ import { StudentStatusDialog } from './student-status-dialog';
 import { Portrait } from './portrait';
 import { StudentDetails, IdentityCard } from './student-card';
 import { PendingActivation } from './pending-activation';
+import { PendingAdmissions } from '../admissions/pending-admissions';
+import { CompletedAdmissions } from '../admissions/completed-admissions';
 import { SelectField } from '../shared/select-field';
 
 type Batch = { id: string; name: string; program: string };
@@ -35,6 +37,8 @@ export type CardColors = {
   cardText: string | null;
 };
 export type Profile = Row & {
+  admittedBy?: string | null;
+  admittedAt?: string | null;
   statusVersion?: number;
   cardColors?: CardColors;
   cardGuardian?: { name: string; mobile: string | null } | null;
@@ -53,6 +57,7 @@ export type Profile = Row & {
   attendance: { direction: string; occurredAt: string }[];
 };
 type Props = {
+  openPendingAdmission?: (id: string) => void;
   openId?: string;
   role: string;
   batches: Batch[];
@@ -457,7 +462,7 @@ export function Details({
 }
 export default function Directory(props: Props) {
   const family = props.role === 'PARENT' || props.role === 'STUDENT';
-  const [view, setView] = useState<'all' | 'pending'>('all');
+  const [view, setView] = useState<'all' | 'pending' | 'admissions' | 'completed'>('all');
   const [multiple, setMultiple] = useState(false);
   const initial = family ? '' : props.initial;
   const [q, setQ] = useState(initial),
@@ -522,8 +527,12 @@ export default function Directory(props: Props) {
       {props.role === 'ADMIN' && <div role="group" aria-label="Student views" className="flex w-fit max-w-full gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
         <button type="button" aria-pressed={view === 'all'} onClick={() => setView('all')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>All students</button>
         <button type="button" aria-pressed={view === 'pending'} onClick={() => setView('pending')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'pending' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Pending verification</button>
+        <button type="button" aria-pressed={view === 'admissions'} onClick={() => setView('admissions')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'admissions' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Pending admissions</button>
+        <button type="button" aria-pressed={view === 'completed'} onClick={() => setView('completed')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'completed' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Completed admissions</button>
       </div>}
       {props.role === 'ADMIN' && view === 'pending' && <PendingActivation />}
+      {props.role === 'ADMIN' && view === 'admissions' && <PendingAdmissions admin open={props.openPendingAdmission ?? (() => {})} />}
+      {props.role === 'ADMIN' && view === 'completed' && <CompletedAdmissions admin open={setId} />}
       {(props.role !== 'ADMIN' || view === 'all') && <>
       <div className="flex flex-wrap justify-between gap-3">
         <label className="relative min-w-0 flex-auto sm:max-w-sm">

@@ -18,3 +18,4 @@ dist/
 *.sql
 !apps/api/prisma/migrations/**/migration.sql
 *.zip
+/macbook-transfer/

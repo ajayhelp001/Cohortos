@@ -411,3 +411,32 @@ Added one-time academy roll prefixes and transactional PREFIX-YY-00001 student r
 - Moved staff creation and access editing out of the popup into full workspace pages under Staff > Register staff / Edit access. New staff has independently checked Enquiries and Student registration permissions; both default deny. Existing staff received canEnquire=true in additive migration 202612220005_staff_enquiry_permission so their current enquiry work is preserved. Admin-only permission edits update both flags transactionally and audit each changed grant. Enquiry APIs recheck canEnquire on every request; verified admission and next-roll APIs recheck canAdmit. Staff sidebar and command palette show only assigned tasks.
 - Expanded the shared Tailwind Checkbox with controlled, disabled and description states. Applied it to staff access, account security, SMS confirmation, academic filters, batch-plan copy and timetable repeat controls. Assessment answer choices retain their tailored multi-select/radio controls and use brand colors.
 - Created encrypted backup before local migration; restored historical upgrade and clean migration replay passed in npm.cmd run test:security. Local migration deployed to XAMPP, db:drift found no difference, existing staff backfill checked (2 of 2 have enquiry access), API branding query and web route returned 200. npm.cmd run check and npm.cmd run test:security passed. A stopped XAMPP mysql service was restarted as a hidden local mysqld process bound to 127.0.0.1; API resumed. Live desktop/mobile walkthrough still needs user review. Finance permissions remain in Phase 1.7.
+
+## 2026-12-23
+- Admission verification now resends OTP separately to Student or Parent. Each recipient has an independent cooldown; a resend leaves the other code and the original expiry untouched. The verification UI shows both registered mobile suffixes.
+- Fixed admission OTP validation and wrong-code feedback for Student and Parent separately.
+- Redesigned the admission completion screen with compact student and parent ID cards, verified status, password setup guidance and a prominent profile action.
+
+- Phase 1.6: Academy Admin can deactivate/reactivate staff; login and existing sessions are revoked while records remain preserved.
+
+- Phase 1.7: Program installment templates now prefill new admission schedules with exact-paise allocation.
+
+- Phase 1.7: Admission API now applies program installment defaults for clients that omit fee rows.
+
+- Phase 1.7: Academy Admin can close or reopen programs for new admissions without deleting enrolled students.
+
+- Phase 1.7: Academy Admin can edit optional program year, exam type, level and dates; tenant-scoped, audited and migration-tested.
+
+- Phase 1.7: Added an optional percent calculator to the admission discount form, retaining rupee-based approval and fee snapshots.
+
+- Phase 1.7: Optional suggested admission payment is included within the program fee and paid only after an audited collection confirmation.
+
+- Phase 1.7: Academy Admin Fees view gained a scoped monthly report of consumed staff-approved discounts by program and counsellor.
+
+- Phase 1.7: Monthly Fees discount report now separates direct Academy Admin discounts from consumed staff approvals, using admission-time snapshots.
+
+- Phase 1.6/1.7: Added an Academy Admin controlled Staff fee collection permission. Authorized Staff can view dues and record verified payments; export, refunds, installment changes and student academic profiles stay restricted. Grants and revocations are audited.
+
+- Phase 1.6: Added academy-specific named Staff roles, custom role editor and starter templates for live rights. Role assignments override legacy flags, update immediately in existing sessions and are audited. Fee viewing and payment collection are separate role rights.
+
+- Staff directory: grouped Manage roles beside Add staff and added distinct Active, Pending activation and Deactivated status badges.

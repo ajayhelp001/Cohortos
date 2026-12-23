@@ -13,8 +13,9 @@ import type { Request } from 'express';
 import { Prisma } from '@prisma/client';
 import { register } from './register';
 import { z } from 'zod';
-import { auth, db } from '../access';
+import { auth, db, type Auth } from '../access';
 import { admin, audit, parse } from '../controller-utils';
+import { requireRight } from '../staff-permissions';
 
 const target = {
   version: z.number().int().nonnegative(),
@@ -50,12 +51,16 @@ function toPaise(value: string) {
   if (!paise) throw new BadRequestException('Enter a positive amount.');
   return paise;
 }
+async function financeTenant(actor: Auth) {
+  return requireRight(actor, 'fees.collect');
+}
 
 @Controller('tuition')
 export class TuitionController {
   @Get('register')
   async list(@Req() req: Request, @Query() query: unknown) {
-    return register(admin(await auth(req)), query);
+    const actor = await auth(req);
+    return register(await requireRight(actor, 'fees.view'), query, actor.role === 'ADMIN');
   }
 
   @Post('revise')
@@ -122,7 +127,7 @@ export class TuitionController {
   @Post('manual')
   async manual(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);
-    const tenantId = admin(actor);
+    const tenantId = await financeTenant(actor);
     const x = parse(receipt, body);
     const paise = toPaise(x.amount);
     try {

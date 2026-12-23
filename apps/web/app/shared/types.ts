@@ -12,7 +12,7 @@ export type Branding = {
 };
 export type Role = 'STAFF' | 'PLATFORM' | 'ADMIN' | 'FACULTY' | 'STUDENT' | 'PARENT';
 export type Session = {
-  user: { name: string; role: Role; publicId?: string | null; canAdmit?: boolean; canEnquire?: boolean };
+  user: { name: string; role: Role; publicId?: string | null; canAdmit?: boolean; canEnquire?: boolean; canViewFees?: boolean; canCollectFees?: boolean };
   branding: Branding | null;
 };
 export type Student = {

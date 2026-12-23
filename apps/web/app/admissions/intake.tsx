@@ -1,6 +1,6 @@
 ﻿'use client';
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarDays, Plus, Search, Users, X } from 'lucide-react';
+import { CalendarDays, Plus, Search, Users, X, Power, ShieldCheck, CircleCheck, Clock3, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { useDialogMotion } from '../shared/use-dialog-motion';
@@ -17,9 +17,34 @@ export type Lead = {
   student: { enrollment: string } | null;
   notes: { note: string; createdAt: string }[];
 };
+function StaffStatusDialog({ record, close, saved }: { record: StaffRecord; close: () => void; saved: () => void }) {
+  const { dialog, motion, dismiss } = useDialogMotion();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = !!record.member.disabledAt;
+  useEffect(() => {
+    const node = dialog.current!, root = document.documentElement, old = root.style.overflow;
+    root.style.overflow = 'hidden'; node.showModal();
+    return () => { node.close(); root.style.overflow = old; };
+  }, [dialog]);
+  async function confirm() {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      await api('staff/' + encodeURIComponent(record.code) + '/status', 'PATCH', { active });
+      toast.success(active ? 'Staff access restored' : 'Staff access deactivated');
+      dismiss(saved);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+  return <dialog ref={dialog} aria-labelledby="staff-status-title" onCancel={e => { e.preventDefault(); if (!busy) dismiss(close); }} className={motion + 'm-auto w-[min(94vw,440px)] rounded-3xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40'}>
+    <div className="border-b p-5"><h2 id="staff-status-title" className="font-display text-lg font-bold">{active ? 'Reactivate staff?' : 'Deactivate staff?'}</h2></div>
+    <div className="space-y-3 p-5"><p className="text-sm text-slate-700">{record.member.user.name} · {record.code}</p><p className="text-sm text-slate-600">{active ? 'This person can sign in again with their existing credentials.' : 'Current sessions will end immediately. Records and history stay saved.'}</p>{error && <Notice>{error}</Notice>}</div>
+    <div className="flex justify-end gap-2 border-t p-4"><button type="button" className={secondary} disabled={busy} onClick={() => dismiss(close)}>Cancel</button><button type="button" className={action} disabled={busy} onClick={confirm}><Power size={16} /> {busy ? 'Saving…' : active ? 'Reactivate' : 'Deactivate'}</button></div>
+  </dialog>;
+}
 type Employee = {
   code: string;
-  member: { canAdmit: boolean; canEnquire: boolean; user: { name: string; email: string; mobile: string; pending: boolean } };
+  member: StaffRecord['member'];
 };
 const action =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 py-2 text-sm font-semibold text-[var(--ink)] transition hover:brightness-95 disabled:opacity-50';
@@ -159,6 +184,7 @@ export default function Intake({
   admit,
   refreshKey,
   openStaff,
+  openRoles,
   editStaff,
 }: {
   staff: boolean;
@@ -166,6 +192,7 @@ export default function Intake({
   admit: (lead: Lead) => void;
   refreshKey: unknown;
   openStaff?: () => void;
+  openRoles?: () => void;
   editStaff?: (record: StaffRecord) => void;
 }) {
   const [rows, setRows] = useState<(Lead | Employee)[]>([]);
@@ -173,6 +200,7 @@ export default function Intake({
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<Lead | true>();
+  const [statusRecord, setStatusRecord] = useState<StaffRecord>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -200,7 +228,7 @@ export default function Intake({
   }, [staff, page, query, revision, refreshKey]);
   return (
     <section className="grid min-w-0 grid-cols-1 gap-4">
-      <div className="flex flex-wrap justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="relative min-w-0 flex-auto sm:max-w-sm">
           <Search size={17} className="absolute left-3 top-3.5 text-slate-500" />
           <input
@@ -215,10 +243,13 @@ export default function Intake({
             }}
           />
         </label>
-        <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
-          <Plus size={17} />
-          {staff ? 'Add staff' : 'New enquiry'}
-        </button>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+          {staff && <button type="button" className={secondary + ' inline-flex items-center justify-center gap-2'} onClick={openRoles}><ShieldCheck size={16} /> Manage roles</button>}
+          <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
+            <Plus size={17} />
+            {staff ? 'Add staff' : 'New enquiry'}
+          </button>
+        </div>
       </div>
       {loading ? (
         <div role="status" className="rounded-2xl bg-white p-6 motion-safe:animate-pulse">
@@ -248,25 +279,19 @@ export default function Intake({
                   <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-xs font-semibold">
                     {row.code}
                   </span>
-                  <span className="text-xs font-medium text-slate-600">
-                    {'member' in row
-                      ? row.member.user.pending
-                        ? 'Pending activation'
-                        : 'Active'
-                      : row.student
-                        ? 'Admitted · ' + row.student.enrollment
-                        : 'Open'}
-                  </span>
+                  {'member' in row ? (
+                    row.member.disabledAt ? <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700"><Ban size={13} aria-hidden="true" /> Deactivated</span>
+                    : row.member.user.pending ? <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800"><Clock3 size={13} aria-hidden="true" /> Pending activation</span>
+                    : <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800"><CircleCheck size={13} aria-hidden="true" /> Active</span>
+                  ) : <span className="text-xs font-medium text-slate-600">{row.student ? 'Admitted · ' + row.student.enrollment : 'Open'}</span>}
                 </div>
                 <h3 className="mt-3 font-display text-lg font-bold">{person.name}</h3>
                 <p className="mt-1 text-sm text-slate-600">
                   {person.mobile} · {'member' in row ? row.member.user.email : row.program}
                 </p>
                 {'member' in row && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
-                  <span className="text-slate-600">{[row.member.canEnquire && 'Enquiries', row.member.canAdmit && 'Admissions'].filter(Boolean).join(' · ') || 'No task permissions'}</span>
-                  <button type="button" className={secondary} onClick={() => editStaff?.(row)}>
-                    Edit access
-                  </button>
+                  <span className="text-slate-600">{row.member.staffRole ? `${row.member.staffRole.name} · ${row.member.staffRole.permissions.length} rights` : [row.member.canEnquire && 'Enquiries', row.member.canAdmit && 'Admissions', row.member.canCollectFees && 'Fee collections'].filter(Boolean).join(' · ') || 'No task permissions'}</span>
+                  <div className="flex flex-wrap gap-2"><button type="button" className={secondary} onClick={() => editStaff?.(row)}>Edit access</button><button type="button" className={secondary} onClick={() => setStatusRecord(row)}><Power size={15} className="mr-1 inline" />{row.member.disabledAt ? 'Reactivate' : 'Deactivate'}</button></div>
                 </div>}
                 {'notes' in row && (
                   <>
@@ -344,6 +369,7 @@ export default function Intake({
           }}
         />
       )}
+      {statusRecord && <StaffStatusDialog record={statusRecord} close={() => setStatusRecord(undefined)} saved={() => { setStatusRecord(undefined); setRevision(r => r + 1); }} />}
     </section>
   );
 }

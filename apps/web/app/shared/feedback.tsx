@@ -1,7 +1,7 @@
 'use client';
 
 import { PickerInput } from './picker';
-import { createContext, useContext, useState, type ComponentProps, type SubmitEvent } from 'react';
+import { createContext, useContext, useState, type ComponentProps, type Ref, type SubmitEvent } from 'react';
 import { AlertCircle, TriangleAlert } from 'lucide-react';
 import { Toaster } from 'sonner';
 
@@ -93,6 +93,8 @@ function issue(input: HTMLInputElement | HTMLTextAreaElement) {
   if (input.type === 'tel' && !/^(?:\+91)?[6-9]\d{9}$/.test(value))
     return 'Enter a 10-digit Indian mobile number.';
   if (name === 'otp' && !/^\d{6}$/.test(value)) return 'Enter the six-digit verification code.';
+  if (name === 'studentCode' || name === 'parentCode')
+    return !/^\d{6}$/.test(value) ? 'Enter the six-digit OTP sent to this mobile.' : '';
   if (name === 'repeat' && value !== (form?.elements.namedItem('password') as HTMLInputElement)?.value)
     return 'Passwords must match.';
   if (!value) return '';
@@ -203,7 +205,7 @@ export function useValidation() {
   return useContext(Validation);
 }
 
-export function ValidatedForm({ children, onSubmit, ...props }: ComponentProps<'form'>) {
+export function ValidatedForm({ children, onSubmit, onInput, formRef, ...props }: ComponentProps<'form'> & { formRef?: Ref<HTMLFormElement> }) {
   const [errors, setErrors] = useState<Errors>({});
   function validate(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -232,10 +234,12 @@ export function ValidatedForm({ children, onSubmit, ...props }: ComponentProps<'
       value={{ errors, clear: (key) => setErrors((prev) => ({ ...prev, [key]: '' })) }}
     >
       <form
+        ref={formRef}
         {...props}
         noValidate
         onSubmit={validate}
         onInput={(e) => {
+          onInput?.(e);
           const input = e.target;
           if (input instanceof HTMLInputElement && errors.totalFee && input.name.startsWith('amount')) {
             const total = input.form?.elements.namedItem('totalFee');

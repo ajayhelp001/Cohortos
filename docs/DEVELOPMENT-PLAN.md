@@ -1,5 +1,7 @@
 # Phase plan
 
+> Historical v2 work tracker. For new work, `docs/CohortOS-Master-Build-Plan-2026-12-23.pdf` section 22 controls phase order and gates, and section 23 controls panel ownership. See `PHASE-PANEL-MAP.md`. The task numbers below are legacy labels; in particular, "1.10 Results" is not a Phase 1 task in the updated plan. Existing functionality remains, but does not prove a new master-plan phase complete.
+
 Use the 19-page v2 PDF with v2.1 amendments. Estimates are planning ranges. Review gates against evidence. Start each slice with a short user story, screen states, permissions, data changes, edge cases and click budget. Include migration, validated API, audit, UI, tests, documentation and staging demo as applicable.
 
 ## Work tracker • 16 December 2026

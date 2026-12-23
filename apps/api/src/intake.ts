@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { auth, db, mobile } from './access';
 import { issueId } from './identities';
 import { validate as read } from './validation';
+import { requireRight } from './staff-permissions';
 
 const label = z.string().trim().min(1).max(120);
 const followUp = z
@@ -36,9 +37,7 @@ async function authorize(req: Request, adminOnly = false) {
   const a = await auth(req);
   if (!a.tenantId || !a.memberId || (a.role !== 'ADMIN' && (adminOnly || a.role !== 'STAFF')))
     throw new ForbiddenException();
-  if (a.role === 'STAFF' && !await db.membership.findFirst({
-    where: { id: a.memberId, tenantId: a.tenantId, role: 'STAFF', canEnquire: true }, select: { id: true },
-  })) throw new ForbiddenException();
+  if (!adminOnly) await requireRight(a, 'enquiries.manage');
   return {
     tenantId: a.tenantId,
     memberId: a.memberId,
@@ -69,7 +68,9 @@ export class Intake {
       select: {
         code: true,
         member: {
-          select: { canAdmit: true, canEnquire: true, user: { select: { name: true, email: true, mobile: true, pending: true } } },
+          select: { canAdmit: true, canEnquire: true, canCollectFees: true, staffRoleId: true,
+            staffRole: { select: { name: true, permissions: { select: { key: true } } } },
+            disabledAt: true, user: { select: { name: true, email: true, mobile: true, pending: true } } },
         },
       },
     });
@@ -78,16 +79,19 @@ export class Intake {
     const { tenantId, actorId } = await authorize(req, true);
     const x = read(
       z.strictObject({ name: label, email: z.string().trim().email().max(180).toLowerCase(), mobile,
-        canAdmit: z.boolean().default(false), canEnquire: z.boolean().default(false) }),
+        canAdmit: z.boolean().default(false), canEnquire: z.boolean().default(false), canCollectFees: z.boolean().default(false),
+        staffRoleId: z.string().uuid().optional() }),
       body,
     );
     try {
       return await db.$transaction(async (tx) => {
+        if (x.staffRoleId && !await tx.staffRole.findFirst({ where: { id: x.staffRoleId, tenantId }, select: { id: true } }))
+          throw new BadRequestException('Choose a role from this academy.');
         const user = await tx.user.create({
           data: { name: x.name, email: x.email, mobile: x.mobile, id: randomUUID(), pending: true, passwordHash: 'pending' },
         });
         const member = await tx.membership.create({
-          data: { id: randomUUID(), tenantId, userId: user.id, role: 'STAFF', canAdmit: x.canAdmit, canEnquire: x.canEnquire },
+          data: { id: randomUUID(), tenantId, userId: user.id, role: 'STAFF', canAdmit: x.canAdmit, canEnquire: x.canEnquire, canCollectFees: x.canCollectFees, staffRoleId: x.staffRoleId },
         });
         const code = await issueId(tx, tenantId, 'SID', member.id);
         await tx.auditEvent.create({ data: { tenantId, actorId, action: 'STAFF_CREATED_' + code } });
@@ -102,21 +106,57 @@ export class Intake {
   @Patch('staff/:code/permissions')
   async staffPermissions(@Req() req: Request, @Param('code') code: string, @Body() body: unknown) {
     const { tenantId, actorId } = await authorize(req, true);
-    const { canAdmit, canEnquire } = read(z.strictObject({ canAdmit: z.boolean(), canEnquire: z.boolean() }), body);
+    const { canAdmit, canEnquire, canCollectFees } = read(z.strictObject({ canAdmit: z.boolean(), canEnquire: z.boolean(), canCollectFees: z.boolean().optional() }), body);
     return db.$transaction(async tx => {
       const staff = await tx.publicIdentity.findFirst({
         where: { tenantId, code, kind: 'SID', member: { role: 'STAFF' } },
-        select: { memberId: true, member: { select: { canAdmit: true, canEnquire: true } } },
+        select: { memberId: true, member: { select: { canAdmit: true, canEnquire: true, canCollectFees: true, staffRoleId: true } } },
       });
       if (!staff?.memberId || !staff.member) throw new BadRequestException('Staff ID unavailable.');
-      if (staff.member.canAdmit !== canAdmit || staff.member.canEnquire !== canEnquire) {
-        await tx.membership.update({ where: { id: staff.memberId }, data: { canAdmit, canEnquire } });
+      if (staff.member.canAdmit !== canAdmit || staff.member.canEnquire !== canEnquire || staff.member.staffRoleId || (canCollectFees !== undefined && staff.member.canCollectFees !== canCollectFees)) {
+        await tx.membership.update({ where: { id: staff.memberId }, data: { canAdmit, canEnquire, staffRoleId: null, ...(canCollectFees !== undefined ? { canCollectFees } : {}) } });
         if (staff.member.canAdmit !== canAdmit)
           await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ADMISSION_${canAdmit ? 'GRANTED' : 'REVOKED'}_${code}` } });
         if (staff.member.canEnquire !== canEnquire)
           await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ENQUIRY_${canEnquire ? 'GRANTED' : 'REVOKED'}_${code}` } });
+        if (canCollectFees !== undefined && staff.member.canCollectFees !== canCollectFees)
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_FEE_COLLECTION_${canCollectFees ? 'GRANTED' : 'REVOKED'}_${code}` } });
       }
-      return { code, canAdmit, canEnquire };
+      return { code, canAdmit, canEnquire, canCollectFees: canCollectFees ?? staff.member.canCollectFees };
+    });
+  }
+  @Patch('staff/:code/role')
+  async assignRole(@Req() req: Request, @Param('code') code: string, @Body() body: unknown) {
+    const { tenantId, actorId } = await authorize(req, true);
+    const { roleId } = read(z.strictObject({ roleId: z.string().uuid() }), body);
+    return db.$transaction(async tx => {
+      const role = await tx.staffRole.findFirst({ where: { tenantId, id: roleId }, select: { id: true, name: true } });
+      const staff = await tx.publicIdentity.findFirst({ where: { tenantId, code, kind: 'SID', member: { role: 'STAFF' } },
+        select: { memberId: true, member: { select: { staffRoleId: true } } } });
+      if (!role || !staff?.memberId || !staff.member) throw new BadRequestException('Staff or role unavailable in this academy.');
+      if (staff.member.staffRoleId !== roleId) {
+        await tx.membership.update({ where: { id: staff.memberId }, data: { staffRoleId: roleId } });
+        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ROLE_ASSIGNED:${code}:${roleId}` } });
+      }
+      return { code, roleId, roleName: role.name };
+    });
+  }
+  @Patch('staff/:code/status')
+  async staffStatus(@Req() req: Request, @Param('code') code: string, @Body() body: unknown) {
+    const { tenantId, actorId } = await authorize(req, true);
+    const { active } = read(z.strictObject({ active: z.boolean() }), body);
+    return db.$transaction(async tx => {
+      const staff = await tx.publicIdentity.findFirst({
+        where: { tenantId, code, kind: 'SID', member: { role: 'STAFF' } },
+        select: { memberId: true, member: { select: { disabledAt: true, userId: true } } },
+      });
+      if (!staff?.memberId || !staff.member) throw new BadRequestException('Staff ID unavailable.');
+      if (Boolean(staff.member.disabledAt) !== !active) {
+        await tx.membership.update({ where: { id: staff.memberId }, data: { disabledAt: active ? null : new Date() } });
+        if (!active) await tx.loginSession.deleteMany({ where: { tenantId, userId: staff.member.userId } });
+        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_${active ? 'REACTIVATED' : 'DEACTIVATED'}_${code}` } });
+      }
+      return { code, active };
     });
   }
   @Get('enquiries') async enquiries(@Req() req: Request, @Query() query: unknown) {

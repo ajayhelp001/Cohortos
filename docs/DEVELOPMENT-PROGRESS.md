@@ -191,10 +191,10 @@ Documentation only. Recorded owner-approved monthly payouts and separate tuition
 ## 2026-12-17 Â· 1.9A locally verified
 Encrypted snapshot of 30 tables and isolated upgrade and clean replay passed. Deployed incremental migration 202612170001_tuition to local XAMPP. Prisma drift, npm.cmd run check and isolated test:security passed. Tested duplicate references, concurrent overpayment, partial collections, tenant and role denial, masked family history and single sandbox selection. Chrome fixtures checked direct confirmation, Cashfree form submission and Razorpay field selection with layout at 320, 375, 768 and 1440 px. No physical device, provider calls, online collections, refund processing or payouts tested. The latest provider decision in V3 Markdown supersedes the earlier exports. Next 1.9B requires separate signed webhook and replay tests for both gateways.
 
-## 2026-12-17 · Installment revisions
+## 2026-12-17 ï¿½ Installment revisions
 Encrypted 31-table backup and db:verify passed before migration 202612170002_installment_revisions. db:drift and npm.cmd run check passed. Fixed a test fixture name collision. One concurrent test run failed at login with HTTP 500. A standalone test:security rerun passed including stale edits, duplicate dates, paid deletion and amount bounds, archived payment denial, date reuse and permission checks. Mocked Chrome checks covered edit, delete, payment history, reference privacy and directory navigation at widths from 320 to 1440 px. Physical devices and live payments were not tested.
 
-## 2026-12-17 · 1.9A fee register follow-up
+## 2026-12-17 ï¿½ 1.9A fee register follow-up
 npm.cmd run check and isolated test:security passed, including active schedule totals, partial payments, unpaid overdue balance, date and status filters, duplicate protection, excluded archives and tenant and role checks. One restore rehearsal failed at restored deploy. A fresh standalone run passed upgrade and clean replay. The unauthenticated export route returned 401. Chrome fixtures verified the dashboard, CSV content and filter retention, actions, mobile registration total mismatch and allocation, and direct versus multiple-child profile routing at widths spanning 320 to 1440 px. The first CSV browser wait timed out. Repeated downloads passed. No physical device or live payment testing. See START-HERE section 10. Online checkout remains 1.9B.
 
 ## 2026-12-17 Â· Manual payment receipt slice
@@ -561,3 +561,93 @@ npm run check passed schema validation, API types, production web build and head
 - Redesigned the Fees discount card with clear fee, discount, net amount, requester and reason. Decisions happen in the shared review dialog. Admin discount listing prioritizes pending rows so old decisions cannot crowd out active requests.
 - Students now has All students and Pending verification tabs. The pending view has its own name/ID/role filter above the list. Existing student search and CSV import remain in All students.
 - npm.cmd run check and npm.cmd run test:security passed after the UI and API changes. Desktop/mobile interactive review remains pending.
+
+## 2026-12-23 - Adjustable discount and resumable staff admission
+- Academy Admin may replace a requested discount with a smaller or larger amount before approval. The API validates exact paise, keeps the amount below the program fee, uses an atomic pending-to-approved transition and audits both requested and approved amounts. Staff registration uses the approved amount, not the original request amount.
+- Staff discount requests now carry an encrypted server-side admission draft, bound to the academy, requesting staff identity, batch and student mobile. Staff can resume saved registrations from Students after refresh or a later sign-in. Other staff, Academy Admin and other academies cannot retrieve the full draft. Pending/approved/rejected requests remain visible until consumed, and the resume form reflects the current approval amount. The student photo and installment fields are restored. The form saves further edits while open and before explicit sign-out.
+- Added migration 202612220008_discount_draft_and_adjustment (nullable encrypted draft column). Historical upgrade and fresh replay passed, followed by encrypted local backup, migration deploy and no-drift check. npm.cmd run check and npm.cmd run test:security passed, including encryption-at-rest, draft access denial, mismatched mobile denial, changed approval amount, fee calculation and one-time consumption.
+
+## 2026-12-23 - Incomplete admissions for Admin and authorized Staff
+- Enquiry and counselling remain separate from confirmed admission. Incomplete admission work now has its own encrypted, tenant-scoped draft; no student account or roll number is issued until verified completion. A direct walk-in admission can start without an enquiry.
+- Admission Staff can resume and cancel their own drafts. Academy Admin can see, edit and cancel every academy draft. The Students view has a Pending admissions tab for Admin and a pending list for Staff, with name search and a confirmation dialog requiring a cancellation reason. Cancelled drafts are scrubbed and cannot be completed using an earlier OTP; privileged actions are audited.
+- Discount requests are linked to the admission draft so the Admin sees the student's saved name and details. An approved amount is rechecked at completion. Legacy discount-only requests can be adopted into a work draft for correction or cancellation; names that were never saved cannot be reconstructed automatically.
+- Added migration 202612230001_admission_work_drafts. Historical and fresh migration rehearsal plus npm.cmd run check and npm.cmd run test:security passed. Encrypted backup preceded local deploy; npm.cmd run db:drift reported no difference. Desktop and mobile browser interaction review remains pending.
+
+## 2026-12-23 - Admission OTP screen
+- The two-mobile verification step now uses a compact responsive card with separate Student and Parent code groups, a clear expiry indicator and aligned actions. The last four digits are taken from the same validated admission payload used to send each code, so staff can confirm which registered numbers received them without exposing the full numbers.
+- Web TypeScript check (`npx.cmd tsc --noEmit -p apps/web/tsconfig.json`) passed. Interactive desktop/mobile review remains pending.
+
+## 2026-12-23 - Recipient-specific admission OTP resend
+- Student and Parent verification cards now have separate resend controls and cooldowns. Resending one code sends to only that registered mobile and replaces only that recipient's code hash. The other code, expiry, and remaining verification attempts stay unchanged.
+- Migration 202612230002_separate_registration_resend adds per-recipient cooldowns and preserves cooldown for existing in-flight drafts. Encrypted local backup preceded deploy; local drift check and historical restore rehearsal passed.
+- npm.cmd run check passed. Scratch API security suite passed, including separate resend isolation and registration completion. The first full restore-backed security attempts were interrupted by local MariaDB EOF / transaction timeout; a separate restore rehearsal and the full scratch API suite passed afterward. Interactive browser review remains pending.
+
+## 2026-12-23 - OTP field validation and recipient-specific errors
+- Registration OTP fields now validate as six-digit codes, not as mobile numbers. A wrong-code response identifies whether the Student or Parent code is invalid while keeping the other field value, valid hash and code intact. Full scratch security tests passed before this UI validation correction; API and web type checks passed afterward.
+
+## 2026-12-23 - Completed admission ownership
+- Admission Staff Students view now separates Pending admissions and My admissions. My admissions is scoped on the API to the signed-in staff member's completed admission drafts.
+- Academy Admin Students view has Completed admissions with the admitting staff name. The student profile shows Admission completed by for Admin. Attribution comes from the completed tenant-scoped work draft, not a client-supplied field. API and web TypeScript checks passed.
+- Admissions completed before work drafts existed have no reliable staff attribution and are not inferred.
+
+## 2026-12-23 - Admission verification gate and ownership checks
+- Corrected the isolated test fixture for partial Student/Parent OTP verification. One valid code is stored and the remaining code can complete the admission without re-entering the verified code. Independent resend checks and admission attribution isolation passed in the complete scratch API suite.
+- Added checks that the admitting Staff sees their completed admission, Academy Admin sees the staff name, and another academy cannot see the record. npm.cmd run check passed, including production web build and API types. The complete scratch restore/security suite passed. No provider-backed SMS test was run.
+
+## 2026-12-23 - Phase 1.10 results import page
+- Replaced the Admin's results CSV popup with a full page workflow. The page shows the exam name, all previewed rows in a scrollable table, per-row errors, file replacement and an explicit publish action. Existing validated preview/publish API and role permissions are unchanged; publishing remains blocked when any row is invalid.
+- Web TypeScript check passed. Browser interaction review remains pending; live provider tests are separate.
+
+## 2026-12-23 - Phase 1.10 imported result notices
+- Publishing an imported offline exam result now creates a derived in-app result notice for the student and each currently linked parent. The family feed uses tenant and student scope, a stable result ID for deduplication, and the existing per-member read state. Opening the notice routes to Results. No outbound SMS or email is sent.
+- API and web TypeScript checks passed. Complete isolated API security suite passed, including imported notice visibility, one notice per result, and read persistence. No migration was required.
+
+## 2026-12-23 - Updated Phase 1.6 staff deactivation
+- Saved the updated 60-page master plan in docs and corrected phase ownership. Academy Admin can deactivate or reactivate Staff from a confirmation dialog. Disabled membership is checked at login and on every authenticated request; deactivation deletes current tenant sessions and writes an audit event. Records remain intact.
+- Migration 202612230004_staff_deactivation was rehearsed on clean and restored databases, then applied locally after an encrypted 48-table backup. Local drift: none. npm.cmd run check, test:security:scratch and test:security passed. Local web and API health returned 200. Desktop/mobile browser interaction is unverified. The complete named-role matrix remains open.
+
+## 2026-12-23 - Updated Phase 1.7 program installment templates
+- Confirmed the existing Phase 1.6 Enquiries and Admission checkbox permissions, server enforcement and revocation tests. Continued on Phase 1.7. Academy Admin can save dated percentage installment templates on a program. New admission pre-fills dates and amounts from the net fee; staff can edit before saving. Existing student fee schedules stay unchanged. Exact-paise allocation puts rounding in the last installment.
+- Migration 202612230005_program_installment_template was tested on fresh and restored databases, then locally applied after encrypted backup of 48 tables. db:drift, npm.cmd run check, test:security:scratch and test:security passed. Tests cover tenant/admin scope, duplicate dates, 100% sum, and arithmetic. Interactive mobile/desktop form review remains pending.
+
+## 2026-12-23 - Phase 1.7 server-side installment defaults
+- Admission verification/send now applies the academy-scoped program installment template on the API when a client omits fee rows. The draft stores the derived exact-paise schedule and total; completion still rechecks the current program fee and discount, then saves installments atomically with the student. Explicit staff-entered rows remain supported and validated. The web form no longer overwrites manually edited single-installment amounts on later fee updates.
+- API/web TypeScript and Prisma validation passed. Full scratch security suite passed, including new tenant-scoped template allocation assertion. No database migration was needed for this slice. Interactive UI review remains pending.
+
+## 2026-12-23 - Phase 1.7 program admission status
+- Academy Admin can close or reopen a program through a confirmation dialog. Closed programs remain visible for existing students and retain fee/installment history, but new admission OTP starts and completion are refused server-side. Program state is academy-scoped and audited.
+- Migration 202612230006_program_status defaults existing programs to OPEN. Encrypted 48-table backup, local deploy, no-drift check, clean and restored migration rehearsal, npm.cmd run check, test:security:scratch and test:security passed. Tests include owner/foreign academy denial, closed-program refusal and idempotent audit. Interactive browser review remains pending.
+
+## 2026-12-23 - Phase 1.7 program details
+- Inspected existing fee, installment, admission and status workflows before making additive changes. Academy Admin can now edit program year label, JEE/NEET exam type, level and date range on a full Academic setup page. Program names, existing fees, admission snapshots and batches are preserved. Existing program rows default to null for the new optional fields.
+- The API validates dates and institute-type compatibility, scopes updates by academy, requires Academy Admin access and audits each edit. Security tests assert legacy null defaults, foreign-academy denial, Company owner denial, invalid dates and isolation.
+- Migration 202612230007_program_details passed scratch and restored historical rehearsal, then deployed locally after an encrypted 48-table backup. db:drift found no difference; npm.cmd run build, check, test:security:scratch and test:security passed. Interactive desktop/mobile review remains pending. Program dates are stored metadata; they do not yet drive access or timetable rules.
+
+## 2026-12-23 - Phase 1.7 admission percent helper
+- Checked the existing program-fee, staff discount approval, admission snapshot and installment flow before editing. Admission staff and Academy Admin can enter a percent and apply it to the current program fee; the resulting rupee amount remains visible and follows the existing server-validated approval path. The helper rejects invalid or 100% discounts, and changing the batch clears the calculation.
+- npm.cmd run check passed, including Prisma schema validation, API TypeScript, Next production build and production header checks. No database or API contract change. Interactive mobile/desktop acceptance remains pending.
+
+## 2026-12-23 - Phase 1.7 included admission payment
+- Owner clarified that an admission payment is part of the program fee: if the net fee is INR 50,000 and INR 2,000 is actually received, the outstanding balance is INR 48,000. The amount must never be added on top of the fee.
+- Academy Admin can save an optional suggested payment amount alongside the program standard fee. The admission form shows it as a suggestion, capped at the discounted net fee. Admission does not record money as paid. After an actual collection, Academy Admin uses the existing audited manual tuition payment action; the installment ledger, receipt and family balances then reflect the payment.
+- Existing program fees and student snapshots are preserved. Migration 202612230008_program_registration_fee added a nullable column. The fee API rejects amounts above the program fee, is academy-scoped and audited. Scratch and historical restore rehearsals, encrypted 48-table backup, local deploy, no-drift check, npm.cmd run check and both security suites passed. Tests include legacy null value, owner/foreign-academy denial, excessive amount rejection and existing-fee protection. Interactive desktop/mobile review remains pending.
+
+## 2026-12-23 - Phase 1.7 staff discount report
+- Inspected existing Fees register, discount approvals and staff permissions before adding a read-only Academy Admin report. Fees now shows a month selector with staff-approved discounts actually consumed by completed admissions, grouped by captured program and counsellor, with admission count and exact-paise total. Pending, rejected and cancelled requests are excluded. Direct Admin discounts are explicitly outside this report.
+- New requests capture the program name when made so later batch edits do not change their reporting group. Historical requests without a captured program are labeled as legacy, not guessed. The API scopes by authenticated academy, uses an IST month boundary and denies Staff, Company owner and other academy access. The month/status/tenant index bounds report queries.
+- Migration 202612230009_discount_report_snapshot passed clean and restored rehearsals, then deployed locally after an encrypted 48-table backup. db:drift had no difference. npm.cmd run check, test:security:scratch and test:security passed, including aggregation and cross-tenant denial. Interactive desktop/mobile review remains pending. The complete finance permission matrix and direct Admin discount reporting remain open.
+
+## 2026-12-23 - Phase 1.7 direct Admin discount reporting
+- Extended the Academy Admin Fees monthly report to include discounts entered directly by Academy Admin at verified admission completion. The student stores a nullable program name, admin actor ID and applied timestamp snapshot in the same transaction as the fee snapshot. The report separates staff-approved and direct Admin rows, aggregates exact paise in the selected IST month, and remains Academy Admin/tenant scoped. Historical direct discounts without a structured actor/program snapshot are not guessed.
+- Migration 202612230010_direct_discount_report was rehearsed on clean and historical restored databases, then locally applied after an encrypted 48-table backup. db:drift returned no difference; npm.cmd run check, test:security:scratch and test:security passed. Tests cover a new direct Admin discount, staff-approved discount, role denial and foreign academy isolation. Desktop/mobile interactive review remains open. Full staff finance rights remain a Phase 1.6/1.7 gate.
+
+## 2026-12-23 - Restricted staff fee collections
+- Academy Admin can grant or revoke a separate fee collection permission for Staff. It defaults off, is checked against the current tenant membership on every fee request, and records grant/revoke audit events. Authorized Staff get a limited fee register and can record actual cash, UPI or bank payments through the existing locked, audited receipt path. Student academic profiles, CSV exports, installment changes and refunds remain unavailable to Staff.
+- Migration `202612230011_staff_fee_collection` was rehearsed on fresh and restored databases, then applied locally after an encrypted 48-table backup. Prisma drift was zero. `npm.cmd run db:validate`, `npm.cmd run check`, `npm.cmd run test:security:scratch` and `npm.cmd run test:security` passed. Tests cover default denial, grant/revoke in an existing session, academy isolation, export/profile/revision denial and audit events. Interactive desktop/mobile review is pending. The full named Accountant role and scoped permission matrix remain open.
+
+## 2026-12-23 - Phase 1.6 named staff roles
+- Added academy-owned `StaffRole`, `RolePermission`, and a nullable staff role assignment. Academy Admin can create custom roles from currently live rights, use Counsellor/Accountant/Front desk/Data entry starter templates, edit rights, assign a role to Staff, and delete an unassigned role. Role assignment and writes are audited. Role rights take precedence over old boolean flags; existing staff keep their prior access until an admin assigns a role. The four live rights are own enquiries, admissions, fee viewing, and fee collection. Fee collection requires fee viewing. Unsupported future rights cannot be granted through this UI or API.
+- Shared request-time `can`/`requireRight` checks now guard the existing admission, discount, draft, enquiry and fee paths; the Staff menu uses session rights. Role edits revoke access on the next request in an existing session. Migration `202612230012_staff_roles` was rehearsed on clean and restored MariaDB after fixing explicit table collation, then deployed locally after encrypted backup of 48 tables. Prisma drift: none. `npm.cmd run test:security:scratch` and `npm.cmd run test:security` passed, including legacy access, role assignment, revocation, academy isolation and fee view/collect separation. Desktop/mobile interaction review and full phase 1.6 permission catalogue/feature coupling remain open.
+
+## 2026-12-23 - Staff directory clarity
+- Grouped Manage roles next to Add staff instead of leaving it centered between search and the primary action. Staff status now uses icon, text and accessible color for Active, Pending activation and Deactivated. The toolbar wraps as one action group on mobile. Web TypeScript check passed; browser visual interaction remains to be reviewed.

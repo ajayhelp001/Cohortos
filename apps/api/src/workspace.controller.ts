@@ -5,6 +5,7 @@ import { dashboard } from './dashboard';
 import { scope, facultyBatches } from './admissions';
 import { auth, db } from './access';
 import { brand, admin } from './controller-utils';
+import { can } from './staff-permissions';
 
 @Controller()
 export class WorkspaceController {
@@ -26,14 +27,11 @@ export class WorkspaceController {
             select: { code: true },
           })
         : null;
-    const canAdmit = a.role === 'ADMIN' || (a.role === 'STAFF' && !!a.memberId && !!await db.membership.findFirst({
-      where: { id: a.memberId, tenantId: a.tenantId!, role: 'STAFF', canAdmit: true }, select: { id: true },
-    }));
-    const canEnquire = a.role === 'ADMIN' || (a.role === 'STAFF' && !!a.memberId && !!await db.membership.findFirst({
-      where: { id: a.memberId, tenantId: a.tenantId!, role: 'STAFF', canEnquire: true }, select: { id: true },
-    }));
+    const [canAdmit, canEnquire, canViewFees, canCollectFees] = await Promise.all([
+      can(a, 'admissions.create'), can(a, 'enquiries.manage'), can(a, 'fees.view'), can(a, 'fees.collect'),
+    ]);
     return {
-      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire },
+      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire, canViewFees, canCollectFees },
       branding: t ? brand(t) : null,
     };
   }
@@ -43,7 +41,7 @@ export class WorkspaceController {
   @Get('workspace') async workspace(@Req() req: Request) {
     const a = await auth(req);
     if (a.role === 'STAFF') {
-      const permission = await db.membership.findFirst({ where: { id: a.memberId!, tenantId: a.tenantId!, role: 'STAFF', canAdmit: true }, select: { id: true } });
+      const permission = await can(a, 'admissions.create');
       return { counts: {}, integrations: [], batches: permission ? await db.batch.findMany({
         where: { tenantId: a.tenantId! }, select: { id: true, name: true, program: true }, orderBy: { name: 'asc' }, take: 500,
       }) : [] };

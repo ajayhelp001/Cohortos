@@ -515,6 +515,7 @@ export function IdentityCard({
 export function StudentDetails({ data }: { data: Profile }) {
   const student = data.member.user;
   const rows = [
+    { label: 'Admission completed by', value: data.admittedBy, Icon: GraduationCap },
     { label: 'Email address', value: student.email, Icon: Mail },
     { label: 'Mobile number', value: student.mobile, Icon: Phone },
     { label: 'Date of birth', value: data.birthDate, Icon: CalendarDays },

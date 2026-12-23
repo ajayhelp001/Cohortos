@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { Plus, CalendarDays, BookOpen, Layers, GraduationCap, Pencil, ArrowLeft, Save } from 'lucide-react';
+import { Plus, CalendarDays, BookOpen, Layers, GraduationCap, Pencil, ArrowLeft, Save, LockKeyhole, LockKeyholeOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Notice, Input, Hint, ValidatedForm } from '../shared/feedback';
@@ -9,6 +9,9 @@ import { SetupForm, type Kind, type Setup } from './setup-dialog';
 import { BatchPlan } from './batch-plan';
 import { Progress, SyllabusTracker, type SyllabusTarget } from './syllabus';
 import { today, shift } from '../timetable/calendar';
+import { InstallmentTemplateForm } from './installment-template-form';
+import { ProgramDetailsForm } from './program-details-form';
+import { Modal } from '../students/modal';
 
 const button =
   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold transition hover:bg-slate-50';
@@ -26,6 +29,9 @@ function Catalogue({
   add,
   label,
   edit,
+  editTemplate,
+  editDetails,
+  changeStatus,
 }: {
   title: string;
   icon: typeof Plus;
@@ -33,6 +39,9 @@ function Catalogue({
   add: () => void;
   label: string;
   edit?: (id: string) => void;
+  editTemplate?: (id: string) => void;
+  editDetails?: (id: string) => void;
+  changeStatus?: (id: string) => void;
 }) {
   return (
     <section className="min-w-0 rounded-2xl border border-black/5 bg-white p-4 shadow-sm">
@@ -47,7 +56,7 @@ function Catalogue({
             <span className="min-w-0 break-words">{i.name}
               {i.detail && <span className="mt-1 block text-xs font-normal text-slate-500">{i.detail}</span>}
             </span>
-            {edit && <button type="button" onClick={() => edit(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><Pencil size={14} /> Set fee</button>}
+            {(edit || editTemplate || editDetails || changeStatus) && <span className="flex flex-wrap gap-2">{editDetails && <button type="button" onClick={() => editDetails(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><Pencil size={14} /> Details</button>}{edit && <button type="button" onClick={() => edit(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><Pencil size={14} /> Set fee</button>}{editTemplate && <button type="button" onClick={() => editTemplate(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><CalendarDays size={14} /> Installments</button>}{changeStatus && <button type="button" onClick={() => changeStatus(i.id)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2 text-xs font-semibold hover:bg-slate-50"><LockKeyhole size={14} /> Access</button>}</span>}
           </li>
         ))}
         {!items.length && <li className="py-4 text-slate-500">No {title.toLowerCase()} yet.</li>}
@@ -83,6 +92,11 @@ export default function AcademicSetup({
   const [onlyIncomplete, setOnlyIncomplete] = useState(false);
   const [syllabusTarget, setSyllabusTarget] = useState<SyllabusTarget>();
   const [feeProgram, setFeeProgram] = useState<Setup['programs'][number]>();
+  const [templateProgram, setTemplateProgram] = useState<Setup['programs'][number]>();
+  const [detailsProgram, setDetailsProgram] = useState<Setup['programs'][number]>();
+  const [statusProgram, setStatusProgram] = useState<Setup['programs'][number]>();
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusError, setStatusError] = useState('');
   const [feeBusy, setFeeBusy] = useState(false);
   const [feeError, setFeeError] = useState('');
   useEffect(() => {
@@ -114,6 +128,8 @@ export default function AcademicSetup({
         Loading academic setup…
       </div>
     );
+  if (templateProgram) return <InstallmentTemplateForm program={templateProgram} back={() => setTemplateProgram(undefined)} saved={async () => { const updated = await api<Setup>('academics'); setData(updated); setTemplateProgram(undefined); }} />;
+  if (detailsProgram) return <ProgramDetailsForm program={detailsProgram} instituteType={data.instituteType} back={() => setDetailsProgram(undefined)} saved={async () => { const updated = await api<Setup>('academics'); setData(updated); setDetailsProgram(undefined); }} />;
   if (feeProgram) return <div className="mx-auto max-w-3xl space-y-4 motion-safe:animate-reveal">
     <button type="button" onClick={() => setFeeProgram(undefined)} className={button}><ArrowLeft size={16} /> Academic setup</button>
     <ValidatedForm onSubmit={async e => {
@@ -121,8 +137,10 @@ export default function AcademicSetup({
       if (feeBusy) return;
       setFeeBusy(true); setFeeError('');
       try {
-        const amount = String(new FormData(e.currentTarget).get('standardFee') ?? '');
-        await api('academics/programs/' + encodeURIComponent(feeProgram.id) + '/fee', 'PATCH', { amount });
+        const form = new FormData(e.currentTarget);
+        const amount = String(form.get('standardFee') ?? '');
+        const registrationAmount = String(form.get('registrationFee') ?? '').trim() || null;
+        await api('academics/programs/' + encodeURIComponent(feeProgram.id) + '/fee', 'PATCH', { amount, registrationAmount });
         const updated = await api<Setup>('academics');
         setData(updated); setFeeProgram(undefined);
         toast.success('Program fee saved', { description: 'New admissions will use the current standard fee.' });
@@ -132,6 +150,9 @@ export default function AcademicSetup({
       <header className="border-b p-5 sm:p-6"><h1 className="font-display text-xl font-bold">Program standard fee</h1><p className="mt-1 text-sm text-slate-600">{feeProgram.name} · Changes apply to future admissions. Existing student schedules remain unchanged.</p></header>
       <div className="grid gap-3 p-5 sm:p-6"><label className="grid gap-2 text-sm font-medium">Standard fee (₹)
         <Input name="standardFee" required inputMode="decimal" defaultValue={feeProgram.standardFeePaise == null ? '' : (feeProgram.standardFeePaise / 100).toFixed(2)} className="h-11 rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)]" placeholder="0.00" /><Hint name="standardFee" /></label>
+        <label className="grid gap-2 text-sm font-medium">Suggested payment at admission (₹, optional)
+          <Input name="registrationFee" inputMode="decimal" defaultValue={feeProgram.registrationFeePaise == null ? '' : (feeProgram.registrationFeePaise / 100).toFixed(2)} className="h-11 rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)]" placeholder="Leave blank if none" /><Hint name="registrationFee" /></label>
+        <p className="text-xs text-slate-600">This is part of the program fee, not an extra charge. The balance decreases only after Academy Admin records the actual payment against an installment.</p>
         {feeError && <Notice>{feeError}</Notice>}
       </div>
       <footer className="flex justify-end gap-2 border-t bg-slate-50 p-4"><button type="button" onClick={() => setFeeProgram(undefined)} className={button}>Cancel</button><button disabled={feeBusy} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] disabled:opacity-50"><Save size={16} /> {feeBusy ? 'Saving…' : 'Save standard fee'}</button></footer>
@@ -264,11 +285,14 @@ export default function AcademicSetup({
           icon={Layers}
           items={programs.map((p) => ({
             ...p,
-            detail: `${p._count.batches} ${p._count.batches === 1 ? 'batch' : 'batches'} · ${p.standardFeePaise == null ? 'Fee not set' : '₹' + (p.standardFeePaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
+            detail: `${p.status === 'CLOSED' ? 'Closed to new admissions' : 'Open for admissions'} · ${p._count.batches} ${p._count.batches === 1 ? 'batch' : 'batches'} · ${p.standardFeePaise == null ? 'Fee not set' : '₹' + (p.standardFeePaise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
           }))}
           label="Add program"
           add={() => setKind('program')}
           edit={id => setFeeProgram(programs.find(p => p.id === id))}
+          editTemplate={id => setTemplateProgram(programs.find(p => p.id === id))}
+          editDetails={id => setDetailsProgram(programs.find(p => p.id === id))}
+          changeStatus={id => { setStatusError(''); setStatusProgram(programs.find(p => p.id === id)); }}
         />
         <Catalogue
           title="Subjects"
@@ -503,6 +527,17 @@ export default function AcademicSetup({
           </>
         )}
       </section>
+      {statusProgram && <Modal title={(statusProgram.status === 'OPEN' ? 'Close' : 'Reopen') + ' program?'} busy={statusBusy} close={() => setStatusProgram(undefined)} button={<><LockKeyholeOpen size={16} /> {statusProgram.status === 'OPEN' ? 'Close program' : 'Reopen program'}</>} submit={async e => {
+        e.preventDefault(); if (statusBusy) return;
+        setStatusBusy(true); setStatusError('');
+        try {
+          const status = statusProgram.status === 'OPEN' ? 'CLOSED' : 'OPEN';
+          await api('academics/programs/' + encodeURIComponent(statusProgram.id) + '/status', 'PATCH', { status });
+          setData(await api<Setup>('academics')); setStatusProgram(undefined);
+          toast.success(status === 'CLOSED' ? 'Program closed to new admissions' : 'Program reopened');
+        } catch (cause) { setStatusError((cause as Error).message); }
+        finally { setStatusBusy(false); }
+      }}><p className="text-sm text-slate-700">{statusProgram.name}</p><p className="text-sm text-slate-600">{statusProgram.status === 'OPEN' ? 'New admissions to batches in this program will stop. Existing students, installments and history remain available.' : 'New admissions to this program will be allowed again.'}</p>{statusError && <Notice>{statusError}</Notice>}</Modal>}
     </div>
   );
 }

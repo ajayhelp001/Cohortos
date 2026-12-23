@@ -6,7 +6,7 @@ import { api } from '../shared/request';
 import { Modal } from '../students/modal';
 import { money } from './installment';
 
-export type DiscountRequest = { id: string; batchId: string; batchName: string; requestedBy: string; listFeePaise: number; discountPaise: number; reason: string; status: string; createdAt: string; expiresAt: string };
+export type DiscountRequest = { id: string; batchId: string; batchName: string; studentName: string; requestedBy: string; listFeePaise: number; discountPaise: number; reason: string; status: string; createdAt: string; expiresAt: string };
 export const pendingDiscounts = (rows: DiscountRequest[]) => rows.filter(row => row.status === 'PENDING' && new Date(row.expiresAt).getTime() > Date.now());
 export const getDiscountRequests = () => api<DiscountRequest[]>('admission-discounts');
 
@@ -32,6 +32,7 @@ export function DiscountReview({ request, batch, close, decided }: { request: Di
     <p className="text-sm text-slate-600">Check this staff request before allowing the discount.</p>
     <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-slate-600">Batch</span><strong>{batch}</strong></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-slate-600">Student</span><strong>{request.studentName}</strong></div>
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-slate-600">Requested by</span><strong>{request.requestedBy}</strong></div>
       <div className="border-t border-slate-200 pt-3"><span className="text-slate-600">Reason</span><p className="mt-1 break-words font-medium">{request.reason}</p></div>
     </div>

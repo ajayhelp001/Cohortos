@@ -1,6 +1,8 @@
 # Phase-to-panel map (2026-12-22)
 
-Source: `C:\Users\HIPL-Ajay\Downloads\CohortOS master build plan (1).pdf`, section 23. This map controls UI ownership. Read the source for task details and gates; a backend-only task adds no screen.
+Source: `docs/CohortOS-Master-Build-Plan-2026-12-23.pdf`, sections 22-23. Section 22 overrides earlier phase-placement sections; section 23 controls UI ownership. The owner's later six-digit academy-scoped roll decision overrides the PDF's open prefix/year-format decision. A backend-only task adds no screen.
+
+Phase 1 contains only 1.1-1.7. Phase 2 is company security/KYC/mail; Phase 3 plans/billing/referral; Phase 4 product depth; Phase 5 import/export/devices; Phase 6 hardening; Phase 7 company website. The older `DEVELOPMENT-PLAN.md` numbering, including "1.10 Results", is historical. Existing results/assessment work stays, but does not advance the updated phase gate.
 
 Panel codes: Co = Company owner, Pt = Partner, Ad = Academy admin, St = Academy staff, Fa = Faculty, Su = Student, Pa = Parent.
 

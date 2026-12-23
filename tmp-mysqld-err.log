@@ -52,3 +52,8 @@ Version: '10.4.32-MariaDB'  socket: ''  port: 3306  mariadb.org binary distribut
 2026-12-22 17:59:56 39 [Warning] Aborted connection 39 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
 2026-12-22 17:59:56 38 [Warning] Aborted connection 38 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
 2026-12-22 18:00:00 40 [Warning] Aborted connection 40 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
+2026-12-22 18:05:40 43 [Warning] Aborted connection 43 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
+2026-12-22 18:05:41 45 [Warning] Aborted connection 45 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
+2026-12-22 18:05:41 41 [Warning] Aborted connection 41 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
+2026-12-22 18:05:41 42 [Warning] Aborted connection 42 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)
+2026-12-22 18:05:41 44 [Warning] Aborted connection 44 to db: 'cohortos' user: 'cohortos_app' host: 'localhost' (Got an error reading communication packets)

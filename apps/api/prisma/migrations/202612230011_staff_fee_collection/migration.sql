@@ -1,0 +1,1 @@
+ALTER TABLE `Membership` ADD COLUMN `canCollectFees` BOOLEAN NOT NULL DEFAULT false;

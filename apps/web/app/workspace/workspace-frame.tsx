@@ -50,7 +50,7 @@ export function WorkspaceFrame({
   const admin = role === 'ADMIN';
   const [account, setAccount] = useState(false);
   const links = role === 'STAFF'
-    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : [])] as Tab[])
+    ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : []), ...(session.user.canViewFees ? ['Fees'] : [])] as Tab[])
     : menus[role];
   const sidebar = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);

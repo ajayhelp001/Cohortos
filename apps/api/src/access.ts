@@ -60,6 +60,7 @@ async function find(academy: string, id: string) {
           memberships: {
             some: {
               tenant: { slug: academy, active: true },
+              disabledAt: null,
               NOT: { student: { is: { deactivatedAt: { not: null } } } },
             },
           },
@@ -70,7 +71,7 @@ async function find(academy: string, id: string) {
       ? { email: id.toLowerCase() }
       : {
           memberships: {
-            some: { tenant: { slug: academy, active: true }, identities: { some: { code: id.toUpperCase() } } },
+            some: { tenant: { slug: academy, active: true }, disabledAt: null, identities: { some: { code: id.toUpperCase() } } },
           },
         };
   const users = await db.user.findMany({
@@ -78,7 +79,7 @@ async function find(academy: string, id: string) {
     take: 2,
     include: {
       memberships: {
-        where: { tenant: { slug: academy, active: true } },
+        where: { tenant: { slug: academy, active: true }, disabledAt: null },
         include: { student: { select: { statusVersion: true } } },
       },
     },
@@ -105,7 +106,7 @@ export async function auth(req: Request): Promise<Auth> {
     return { ...base, role: 'PLATFORM', memberId: null, roles: ['PLATFORM'] };
   if (!s.tenantId) throw fail();
   const m = await db.membership.findUnique({
-    where: { tenant: { active: true }, tenantId_userId: { tenantId: s.tenantId, userId: s.userId } },
+    where: { tenant: { active: true }, disabledAt: null, tenantId_userId: { tenantId: s.tenantId, userId: s.userId } },
     include: { grants: true, student: { select: { deactivatedAt: true } } },
   });
   if (!m || m.student?.deactivatedAt || (m.role === 'ADMIN' && !s.id.startsWith('otp-'))) throw fail();

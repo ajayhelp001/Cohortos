@@ -47,6 +47,7 @@ model Tenant {
   createdAt DateTime @default(now())
   counters IdentityCounter[]
   memberships Membership[]
+  staffRoles StaffRole[]
   batches Batch[]
   students Student[]
   integrations Integration[]
@@ -80,9 +81,13 @@ model RegistrationDraft {
   parentPhone String @db.VarChar(16)
   studentCodeHash String @db.Char(64)
   parentCodeHash String @db.Char(64)
+  studentVerifiedAt DateTime? @db.DateTime(3)
+  parentVerifiedAt DateTime? @db.DateTime(3)
   triesLeft Int @default(5)
   expiresAt DateTime @db.DateTime(3)
   resendAt DateTime @db.DateTime(3)
+  studentResendAt DateTime? @db.DateTime(3)
+  parentResendAt DateTime? @db.DateTime(3)
   @@index([tenantId,expiresAt])
 }
 model AuthChallenge {
@@ -113,6 +118,10 @@ model RateBucket {
 model Membership {
   canAdmit Boolean @default(false)
   canEnquire Boolean @default(false)
+  canCollectFees Boolean @default(false)
+  staffRoleId String?
+  staffRole StaffRole? @relation(fields: [tenantId, staffRoleId], references: [tenantId, id], onDelete: Restrict)
+  disabledAt DateTime? @db.DateTime(3)
   savedQuestions SavedQuestion[]
   lessons WeeklyLesson[]
   teaching TeachingAssignment[]
@@ -130,6 +139,27 @@ model Membership {
   identities PublicIdentity[]
   @@unique([tenantId,userId])
   @@unique([tenantId,id])
+  @@index([tenantId,staffRoleId])
+}
+model StaffRole {
+  id String @id @db.VarChar(191)
+  tenantId String
+  name String @db.VarChar(80)
+  template String? @db.VarChar(40)
+  system Boolean @default(false)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  permissions RolePermission[]
+  members Membership[]
+  @@unique([tenantId,id])
+  @@unique([tenantId,name])
+}
+model RolePermission {
+  roleId String @db.VarChar(191)
+  key String @db.VarChar(60)
+  scope String @default("OWN") @db.VarChar(20)
+  role StaffRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([roleId,key])
 }
 model Batch {
   terms BatchTerm[]
@@ -152,6 +182,9 @@ model Student {
   discountPaise Int?
   netFeePaise Int?
   discountReason String? @db.VarChar(200)
+  directDiscountProgram String? @db.VarChar(120)
+  directDiscountActorId String? @db.VarChar(191)
+  directDiscountAt DateTime? @db.DateTime(3)
   classMarks ClassMark[]
   deactivatedAt DateTime?
   inactiveReason String? @db.VarChar(40)
@@ -179,6 +212,7 @@ model Student {
   @@unique([tenantId,enrollment])
   @@unique([tenantId,id])
   @@index([tenantId,batchId])
+  @@index([tenantId,directDiscountAt])
 }
 model GuardianLink {
   tenantId String
@@ -372,6 +406,14 @@ model Program {
   id String @id @default(uuid())
   tenantId String
   standardFeePaise Int?
+  registrationFeePaise Int?
+  installmentTemplate Json?
+  status String @default("OPEN") @db.VarChar(8)
+  yearLabel String? @db.VarChar(20)
+  examType InstituteType?
+  level String? @db.VarChar(12)
+  startsOn DateTime? @db.Date
+  endsOn DateTime? @db.Date
   tenant Tenant @relation(fields:[tenantId], references:[id])
   name String
   batches Batch[]
@@ -380,6 +422,7 @@ model Program {
 model AdmissionDiscountRequest {
   id String @id @default(uuid())
   tenantId String
+  programName String? @db.VarChar(120)
   requesterId String
   approverId String?
   batchId String
@@ -396,6 +439,23 @@ model AdmissionDiscountRequest {
   expiresAt DateTime @db.DateTime(3)
   @@index([tenantId,status,createdAt])
   @@index([tenantId,requesterId,status])
+  @@index([tenantId,status,consumedAt])
+}
+
+model AdmissionWorkDraft {
+  id String @id @default(uuid())
+  tenantId String
+  ownerId String
+  name String @db.VarChar(100)
+  batchId String?
+  payload String @db.LongText
+  discountRequestId String? @unique
+  status String @default("ACTIVE") @db.VarChar(16)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  completedStudentId String?
+  @@index([tenantId,status,updatedAt])
+  @@index([tenantId,ownerId,status])
 }
 
 model Subject {
