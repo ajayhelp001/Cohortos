@@ -6,7 +6,7 @@ import { auth, db } from './access';
 import { openDraft, sealDraft } from './admission-draft-crypto';
 import { discountMobileHash } from './admission-discounts';
 import { validate } from './validation';
-import { requireRight } from './staff-permissions';
+import { requireRight, requireBatchRight, allowedBatches } from './staff-permissions';
 
 const field = z.string().max(300).optional();
 const draftSchema = z.strictObject({
@@ -43,6 +43,7 @@ export class AdmissionWorkDrafts {
       const request = await tx.admissionDiscountRequest.findFirst({ where: { id: requestId, tenantId, status: { in: ['PENDING','APPROVED','REJECTED'] }, ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}) },
         select: { requesterId: true, batchId: true, draftPayload: true } });
       if (!request) throw new ConflictException('Earlier request unavailable.');
+      await requireBatchRight(actor, 'admissions.create', request.batchId);
       const existing = await tx.admissionWorkDraft.findUnique({ where: { discountRequestId: requestId }, select: { id: true } });
       if (existing) return existing;
       let draft: Record<string, unknown> = { batchId: request.batchId };
@@ -57,7 +58,8 @@ export class AdmissionWorkDrafts {
   }
   @Get() async list(@Req() req: Request) {
     const actor = await actorFor(req), tenantId = actor.tenantId!;
-    const rows = await db.admissionWorkDraft.findMany({ where: { tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) },
+    const allowed = await allowedBatches(actor, 'admissions.create');
+    const rows = await db.admissionWorkDraft.findMany({ where: { tenantId, status: 'ACTIVE', ...(allowed === undefined ? {} : { batchId: { in: allowed } }), ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) },
       orderBy: { updatedAt: 'desc' }, take: 100,
       select: { id: true, ownerId: true, name: true, batchId: true, discountRequestId: true, createdAt: true, updatedAt: true } });
     const [owners, batches, discounts] = await Promise.all([
@@ -76,6 +78,7 @@ export class AdmissionWorkDrafts {
   @Post() async create(@Req() req: Request, @Body() body: unknown) {
     const actor = await actorFor(req), tenantId = actor.tenantId!, x = parseDraft(body);
     const batchId = await batchFor(tenantId, x.batchId);
+    if (batchId) await requireBatchRight(actor, 'admissions.create', batchId);
     const id = randomUUID();
     return db.$transaction(async tx => {
       const result = await tx.admissionWorkDraft.create({ data: { id, tenantId, ownerId: actor.userId,
@@ -87,17 +90,20 @@ export class AdmissionWorkDrafts {
   @Get(':id') async one(@Req() req: Request, @Param('id') id: string) {
     const actor = await actorFor(req), tenantId = actor.tenantId!;
     const row = await db.admissionWorkDraft.findFirst({ where: { id, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) },
-      select: { payload: true, discountRequestId: true } });
+      select: { payload: true, batchId: true, discountRequestId: true } });
     if (!row) throw new ConflictException('Admission draft unavailable.');
+    if (row.batchId) await requireBatchRight(actor, 'admissions.create', row.batchId);
     const discount = row.discountRequestId ? await db.admissionDiscountRequest.findFirst({ where: { id: row.discountRequestId, tenantId }, select: { id: true, status: true, discountPaise: true, expiresAt: true } }) : null;
     return { draft: openDraft(tenantId, id, row.payload), discount };
   }
   @Patch(':id') async save(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await actorFor(req), tenantId = actor.tenantId!, x = parseDraft(body);
     const batchId = await batchFor(tenantId, x.batchId);
+    if (batchId) await requireBatchRight(actor, 'admissions.create', batchId);
     return db.$transaction(async tx => {
-      const row = await tx.admissionWorkDraft.findFirst({ where: { id, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) }, select: { discountRequestId: true, ownerId: true } });
+      const row = await tx.admissionWorkDraft.findFirst({ where: { id, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) }, select: { discountRequestId: true, ownerId: true, batchId: true } });
       if (!row) throw new ConflictException('Admission draft unavailable.');
+      if (row.batchId) await requireBatchRight(actor, 'admissions.create', row.batchId);
       let discountRequestId = row.discountRequestId;
       if (discountRequestId) {
         const approval = await tx.admissionDiscountRequest.findFirst({ where: { id: discountRequestId, tenantId }, select: { batchId: true, studentMobileHash: true } });
@@ -119,8 +125,9 @@ export class AdmissionWorkDrafts {
     const actor = await actorFor(req), tenantId = actor.tenantId!;
     validate(z.strictObject({ confirmed: z.literal(true), reason: z.string().trim().min(3).max(200) }), body);
     return db.$transaction(async tx => {
-      const row = await tx.admissionWorkDraft.findFirst({ where: { id, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) }, select: { discountRequestId: true } });
+      const row = await tx.admissionWorkDraft.findFirst({ where: { id, tenantId, status: 'ACTIVE', ...(actor.role === 'STAFF' ? { ownerId: actor.userId } : {}) }, select: { discountRequestId: true, batchId: true } });
       if (!row) throw new ConflictException('Admission draft unavailable.');
+      if (row.batchId) await requireBatchRight(actor, 'admissions.create', row.batchId);
       await tx.admissionWorkDraft.update({ where: { id }, data: { status: 'CANCELLED', name: 'Cancelled admission', payload: '', discountRequestId: null } });
       if (row.discountRequestId) await tx.admissionDiscountRequest.updateMany({ where: { id: row.discountRequestId, tenantId, status: { in: ['PENDING','APPROVED'] } }, data: { status: 'CANCELLED', draftPayload: null } });
       await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'ADMISSION_DRAFT_CANCELLED:' + id } });

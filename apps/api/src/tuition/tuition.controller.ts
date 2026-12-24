@@ -16,6 +16,8 @@ import { z } from 'zod';
 import { auth, db, type Auth } from '../access';
 import { admin, audit, parse } from '../controller-utils';
 import { requireRight } from '../staff-permissions';
+import { can } from '../staff-permissions';
+import { todayIST } from '../calendar';
 
 const target = {
   version: z.number().int().nonnegative(),
@@ -40,6 +42,7 @@ const correction = {
   reason: z.string().trim().min(1).max(200),
   confirmed: z.literal(true),
   expectedPaid: z.number().int().nonnegative(),
+  offset: z.strictObject({ installmentId: z.string().min(1).max(191), version: z.number().int().nonnegative(), expectedPaid: z.number().int().nonnegative() }).optional(),
 };
 const revision = z.discriminatedUnion('action', [
   z.strictObject({ ...correction, action: z.literal('edit'), due: z.string().date(), amount }),
@@ -57,20 +60,62 @@ async function financeTenant(actor: Auth) {
 
 @Controller('tuition')
 export class TuitionController {
+  @Get('program-report')
+  async programReport(@Req() req: Request, @Query() query: unknown) {
+    const actor = await auth(req);
+    const tenantId = await requireRight(actor, 'fees.report');
+    const { period } = parse(z.object({ period: z.enum(['week', 'month']).default('week') }), query);
+    const today = todayIST();
+    const current = new Date(today + 'T00:00:00Z');
+    const end = new Date(current);
+    if (period === 'week') end.setUTCDate(end.getUTCDate() + (6 - ((end.getUTCDay() + 6) % 7)));
+    else { end.setUTCMonth(end.getUTCMonth() + 1, 0); }
+    const through = end.toISOString().slice(0, 10);
+    const rows = await db.$queryRaw<Array<{ program: string; admissions: bigint; knownFeeAdmissions: bigint; programFee: bigint | null; discounts: bigint | null; netFee: bigint | null; scheduled: bigint | null; collected: bigint | null; overdue: bigint | null; duePeriod: bigint | null }>>`
+      SELECT COALESCE(s.admissionProgram,'Unspecified') program, COUNT(*) admissions,
+        SUM(IF(s.netFeePaise IS NULL,0,1)) knownFeeAdmissions,
+        SUM(COALESCE(s.listFeePaise,0)) programFee, SUM(COALESCE(s.discountPaise,0)) discounts,
+        SUM(COALESCE(s.netFeePaise,0)) netFee, SUM(COALESCE(f.scheduled,0)) scheduled,
+        SUM(COALESCE(f.collected,0)) collected, SUM(COALESCE(f.overdue,0)) overdue,
+        SUM(COALESCE(f.duePeriod,0)) duePeriod
+      FROM Student s LEFT JOIN (
+        SELECT i.studentId, SUM(i.paise) scheduled, SUM(COALESCE(p.collected,0)) collected,
+          SUM(IF(i.due < ${today}, GREATEST(0,i.paise-COALESCE(p.collected,0)),0)) overdue,
+          SUM(IF(i.due >= ${today} AND i.due <= ${through}, GREATEST(0,i.paise-COALESCE(p.collected,0)),0)) duePeriod
+        FROM Installment i LEFT JOIN (
+          SELECT installmentId,SUM(paise-refundedPaise) collected FROM TuitionPayment
+          WHERE tenantId=${tenantId} GROUP BY installmentId
+        ) p ON p.installmentId=i.id
+        WHERE i.tenantId=${tenantId} AND i.archiveKey='' GROUP BY i.studentId
+      ) f ON f.studentId=s.id WHERE s.tenantId=${tenantId}
+      GROUP BY s.admissionProgram ORDER BY admissions DESC,program`;
+    return { period, today, through, rows: rows.map(row => ({ program: row.program, admissions: Number(row.admissions), knownFeeAdmissions: Number(row.knownFeeAdmissions),
+      programFee: Number(row.programFee), discounts: Number(row.discounts), netFee: Number(row.netFee),
+      scheduled: Number(row.scheduled), collected: Number(row.collected), remaining: Number(row.scheduled) - Number(row.collected),
+      overdue: Number(row.overdue), duePeriod: Number(row.duePeriod) })) };
+  }
   @Get('register')
   async list(@Req() req: Request, @Query() query: unknown) {
     const actor = await auth(req);
-    return register(await requireRight(actor, 'fees.view'), query, actor.role === 'ADMIN');
+    const tenantId = await requireRight(actor, 'fees.view');
+    const exportRequested = new URL(req.url, 'http://localhost').searchParams.get('view') === 'export';
+    const allowExport = actor.role === 'ADMIN' || await can(actor, 'exports.request');
+    const result = await register(tenantId, query, allowExport);
+    if (exportRequested) await db.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'FEE_REGISTER_EXPORTED' } });
+    return result;
   }
 
   @Post('revise')
   async revise(@Req() req: Request, @Body() body: unknown) {
-    const actor = await auth(req),
-      tenantId = admin(actor);
+    const actor = await auth(req);
     const x = parse(revision, body);
+    const tenantId = x.action === 'delete' ? admin(actor) : await requireRight(actor, 'fees.edit_plan');
     try {
       return await db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM Installment WHERE tenantId=${tenantId} AND id=${x.installmentId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM Student WHERE tenantId=${tenantId} AND id=${x.studentId} FOR UPDATE`;
+        if (x.offset?.installmentId === x.installmentId) throw new BadRequestException('Choose another installment to balance this correction.');
+        const lockedIds = [x.installmentId, ...(x.offset ? [x.offset.installmentId] : [])].sort();
+        await tx.$queryRaw`SELECT id FROM Installment WHERE tenantId=${tenantId} AND id IN (${Prisma.join(lockedIds)}) ORDER BY id FOR UPDATE`;
         const row = await tx.installment.findFirst({
           where: {
             tenantId,
@@ -84,6 +129,7 @@ export class TuitionController {
             version: true,
             due: true,
             paise: true,
+            student: { select: { netFeePaise: true } },
             payments: { select: { paise: true, refundedPaise: true } },
           },
         });
@@ -94,9 +140,36 @@ export class TuitionController {
         if (x.action === 'delete' && row.payments.length)
           throw new ConflictException('An installment with payments cannot be deleted.');
         const paise = x.action === 'edit' ? toPaise(x.amount) : row.paise;
+        if (x.action === 'edit' && actor.role === 'STAFF' && paise !== row.paise)
+          throw new BadRequestException('Staff can reschedule an installment, but changing its amount requires Academy Admin.');
         if (paise < paid) throw new BadRequestException('Amount cannot be less than payments received.');
         if (x.action === 'edit' && row.due === x.due && row.paise === paise)
           throw new BadRequestException('Change the due date or amount first.');
+        const delta = x.action === 'delete' ? -row.paise : paise - row.paise;
+        if (delta && row.student.netFeePaise != null && !x.offset) throw new BadRequestException('Choose another installment to keep the student fee total balanced.');
+        let offsetVersion: number | undefined;
+        if (x.offset && delta) {
+          const other = await tx.installment.findFirst({ where: { tenantId, id: x.offset.installmentId,
+            studentId: x.studentId, archiveKey: '' }, select: { id: true, version: true, due: true, paise: true,
+            payments: { select: { paise: true, refundedPaise: true } } } });
+          if (!other) throw new NotFoundException('Balancing installment unavailable.');
+          const otherPaid = other.payments.reduce((sum, p) => sum + p.paise - p.refundedPaise, 0);
+          if (other.version !== x.offset.version || otherPaid !== x.offset.expectedPaid)
+            throw new ConflictException('Balancing installment changed. Refresh before continuing.');
+          const otherAmount = other.paise - delta;
+          if (otherAmount <= 0 || otherAmount < otherPaid)
+            throw new BadRequestException('Balancing installment would be below its received amount.');
+          if (row.student.netFeePaise != null) {
+            const all = await tx.installment.findMany({ where: { tenantId, studentId: x.studentId, archiveKey: '' }, select: { paise: true } });
+            if (all.reduce((sum, item) => sum + item.paise, 0) !== row.student.netFeePaise)
+              throw new ConflictException('The student fee schedule needs an administrator review before changing amounts.');
+          }
+          offsetVersion = other.version + 1;
+          await tx.installmentRevision.create({ data: { tenantId, installmentId: other.id, version: offsetVersion,
+            previousDue: other.due, previousPaise: other.paise, actorId: actor.userId,
+            reason: x.reason, action: 'edit' } });
+          await tx.installment.update({ where: { tenantId_id: { tenantId, id: other.id } }, data: { paise: otherAmount, version: offsetVersion } });
+        }
         const version = row.version + 1;
         const log = await tx.installmentRevision.create({
           data: {
@@ -116,7 +189,7 @@ export class TuitionController {
           data: { version, ...(x.action === 'edit' ? { due: x.due, paise } : { archiveKey: log.id }) },
         });
         await audit(tx, actor, tenantId, 'INSTALLMENT_' + x.action.toUpperCase() + ':' + log.id);
-        return { version };
+        return { version, offsetVersion };
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
@@ -150,6 +223,10 @@ export class TuitionController {
             student: {
               select: {
                 enrollment: true,
+                admissionProgram: true,
+                listFeePaise: true,
+                discountPaise: true,
+                netFeePaise: true,
                 member: {
                   select: {
                     user: { select: { name: true } },
@@ -184,6 +261,10 @@ export class TuitionController {
             issuer: issuer.name,
             studentName: row.student.member.user.name,
             studentCode: row.student.member.identities[0]?.code ?? row.student.enrollment,
+            programName: row.student.admissionProgram,
+            programFeePaise: row.student.listFeePaise,
+            discountPaise: row.student.discountPaise,
+            netFeePaise: row.student.netFeePaise,
             dueAtPayment: row.due,
             scheduledPaise: row.paise,
             remainingPaise: balance - paise,

@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Auth, auth, db } from './access';
 import { seedInstituteDefaults } from './institute-defaults';
+import { enqueueMail } from './mail-outbox';
 import { brand, admin, parse, audit, label } from './controller-utils';
 const email = z
   .string()
@@ -218,6 +219,10 @@ export class ManagementController {
         const adminId = await issueId(tx, t.id, 'AID', adminMember.id);
         await audit(tx, a, t.id, 'ACADEMY_CREATED');
         await seedInstituteDefaults(tx,t.id,x.instituteType);
+        await enqueueMail(tx, {
+          tenantId: t.id, recipient: x.adminEmail, template: 'ACADEMY_REGISTERED',
+          text: `${x.adminName}, your ${x.name} CohortOS academy record was created. Your company administrator will provide account setup instructions separately.`,
+        });
         if (x.gift) await audit(tx, a, t.id, 'WELCOME_CREDITS:' + x.gift);
         return { ...brand(t), adminId, setupCode };
       });

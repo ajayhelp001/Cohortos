@@ -4,8 +4,11 @@ import { toast } from 'sonner';
 import { api } from '../shared/request';
 import type { Academy } from '../shared/types';
 import { subtle } from '../students/admission-fields';
+import { SelectField } from '../shared/select-field';
+import { useState } from 'react';
 
 export function AcademyStatus({ academy, refresh }: { academy: Academy; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
   const action = academy.active ? 'Deactivate' : 'Activate';
   async function change() {
     await api('academies/status', 'POST', { id: academy.id, active: !academy.active });
@@ -13,8 +16,21 @@ export function AcademyStatus({ academy, refresh }: { academy: Academy; refresh:
 
     await refresh().catch(() => toast.error('Saved. Refresh to see the latest status.'));
   }
+  async function setType(value: string) {
+    if (!value || value === academy.instituteType || busy) return;
+    setBusy(true);
+    try {
+      await api('academies/' + academy.id + '/institute-type', 'PATCH', { instituteType: value });
+      toast.success(academy.name + ' institute type updated');
+      await refresh();
+    } catch (error) { toast.error((error as Error).message); }
+    finally { setBusy(false); }
+  }
   return (
-    <div className="max-w-72 whitespace-normal">
+    <div className="min-w-[200px] max-w-40 whitespace-normal space-y-2">
+      <SelectField name={'instituteType-' + academy.id} label="Institute type" defaultValue={academy.instituteType ?? ''}
+        placeholder="Choose type" onValueChange={value => void setType(value)}
+        options={[{value:'JEE',label:'JEE'},{value:'NEET',label:'NEET'},{value:'JEE_NEET',label:'JEE + NEET'}]} />
       <div className="flex items-center gap-3">
         <span className={academy.active ? 'text-emerald-700' : 'text-rose-700'}>
           {academy.active ? 'Active' : 'Inactive'}

@@ -6,6 +6,7 @@ import { auth, db } from '../access';
 import { facultyBatches, scope } from '../admissions';
 import { audit, parse } from '../controller-utils';
 import { logBackgroundError } from '../error-handling';
+import { subjectNames } from '../institute-defaults';
 
 const label = z.string().trim().min(1).max(100);
 const question = z.strictObject({
@@ -109,6 +110,23 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     const org = await db.tenant.findUniqueOrThrow({ where: { id: actor.tenantId } });
     if (!org.testsEnabled && !org.examsEnabled) throw new ForbiddenException();
     return actor.memberId;
+  }
+
+  @Get('defaults')
+  async defaults(@Req() req: Request) {
+    const actor = await auth(req);
+    if (actor.role !== 'FACULTY' || !actor.tenantId) throw new ForbiddenException();
+    const org = await db.tenant.findUniqueOrThrow({ where: { id: actor.tenantId },
+      select: { instituteType: true, examsEnabled: true, testsEnabled: true } });
+    if (!org.examsEnabled && !org.testsEnabled) throw new ForbiddenException();
+    if (!org.instituteType) return { instituteType: null, templates: [] };
+    const templates = await db.instituteDefault.findMany({
+      where: { tenantId: actor.tenantId, kind: 'TEST', subject: { in: subjectNames(org.instituteType) } },
+      select: { id: true, name: true, subject: true, marks: true, penalty: true },
+      orderBy: [{ subject: 'asc' }, { name: 'asc' }],
+      take: 40,
+    });
+    return { instituteType: org.instituteType, templates };
   }
 
   @Get('bank')

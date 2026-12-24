@@ -27,11 +27,14 @@ export class WorkspaceController {
             select: { code: true },
           })
         : null;
-    const [canAdmit, canEnquire, canViewFees, canCollectFees] = await Promise.all([
-      can(a, 'admissions.create'), can(a, 'enquiries.manage'), can(a, 'fees.view'), can(a, 'fees.collect'),
+    const [canAdmit, canManageEnquiries, canViewOwnEnquiries, canViewAllEnquiries, canViewFees, canCollectFees, canReportFees, canEditInstallments, canDiscount, canExportFees] = await Promise.all([
+      can(a, 'admissions.create'), can(a, 'enquiries.manage'), can(a, 'enquiries.view_own'), can(a, 'enquiries.view_all'), can(a, 'fees.view'), can(a, 'fees.collect'),
+      can(a, 'fees.report'), can(a, 'fees.edit_plan'),
+      can(a, 'fees.discount'),
+      can(a, 'exports.request'),
     ]);
     return {
-      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire, canViewFees, canCollectFees },
+      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire: canManageEnquiries || canViewOwnEnquiries || canViewAllEnquiries, canManageEnquiries, canViewFees, canCollectFees, canReportFees, canEditInstallments, canDiscount, canExportFees },
       branding: t ? brand(t) : null,
     };
   }
@@ -52,7 +55,7 @@ export class WorkspaceController {
         take: 200,
         select: {
           id: true,
-          slug: true, active: true, examGift: true,
+          slug: true, active: true, examGift: true, instituteType: true,
           name: true,
           displayName: true,
           primary: true,

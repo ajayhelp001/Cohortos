@@ -52,6 +52,7 @@ model Tenant {
   students Student[]
   integrations Integration[]
   audit AuditEvent[]
+  mailOutbox MailOutbox[]
   resources Resource[]
 }
 model User {
@@ -136,6 +137,7 @@ model Membership {
   facultyBatches FacultyBatch[]
   enquiries Enquiry[]
   grants ExtraRole[]
+  staffBatches StaffBatchGrant[]
   identities PublicIdentity[]
   @@unique([tenantId,userId])
   @@unique([tenantId,id])
@@ -173,11 +175,23 @@ model Batch {
   tenant Tenant @relation(fields: [tenantId], references: [id])
   students Student[]
   teachers FacultyBatch[]
+  staffGrants StaffBatchGrant[]
   resources Resource[]
   @@unique([tenantId,id])
   @@unique([tenantId,name])
 }
+model StaffBatchGrant {
+  tenantId String
+  memberId String
+  batchId String
+  member Membership @relation(fields: [tenantId,memberId], references: [tenantId,id], onDelete: Cascade)
+  batch Batch @relation(fields: [tenantId,batchId], references: [tenantId,id], onDelete: Cascade)
+  @@id([tenantId,memberId,batchId])
+  @@index([tenantId,batchId])
+}
 model Student {
+  admissionProgram String? @db.VarChar(120)
+  discountApproverId String? @db.VarChar(191)
   listFeePaise Int?
   discountPaise Int?
   netFeePaise Int?
@@ -213,6 +227,7 @@ model Student {
   @@unique([tenantId,id])
   @@index([tenantId,batchId])
   @@index([tenantId,directDiscountAt])
+  @@index([tenantId,admissionProgram])
 }
 model GuardianLink {
   tenantId String
@@ -277,6 +292,23 @@ model AuditEvent {
   action String
   createdAt DateTime @default(now())
   tenant Tenant @relation(fields: [tenantId], references: [id])
+  @@index([tenantId,createdAt])
+}
+
+model MailOutbox {
+  id String @id @default(cuid())
+  tenantId String?
+  recipient String @db.VarChar(254)
+  template String @db.VarChar(64)
+  payload String @db.Text
+  status String @default("PENDING") @db.VarChar(16)
+  attempts Int @default(0)
+  lastError String? @db.VarChar(160)
+  nextAttemptAt DateTime @default(now()) @db.DateTime(3)
+  sentAt DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+  @@index([status,nextAttemptAt])
   @@index([tenantId,createdAt])
 }
 
@@ -611,6 +643,10 @@ model ClassMark {
 }
 
 model TuitionPayment {
+  programName String? @db.VarChar(120)
+  programFeePaise Int?
+  discountPaise Int?
+  netFeePaise Int?
   refundedPaise Int @default(0)
   refunds TuitionRefund[]
   @@unique([tenantId,id])

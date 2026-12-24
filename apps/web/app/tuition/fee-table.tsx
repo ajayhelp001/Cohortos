@@ -21,15 +21,19 @@ function Manage({
   close: () => void;
 }) {
   const [fee, setFee] = useState<Installment>();
+  const [allFees, setAllFees] = useState<Installment[]>([]);
+  const [netFeePaise, setNetFeePaise] = useState<number | null>();
   const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
-    api<{ fees: Installment[] }>('students/' + row.studentId)
+    api<{ fees: Installment[]; netFeePaise: number | null }>('students/' + row.studentId)
       .then((data) => {
         if (!active) return;
         const match = data.fees.find((x) => x.id === row.id);
         if (!match) throw Error('This schedule changed. Refresh the register.');
         setFee(match);
+        setAllFees(data.fees);
+        setNetFeePaise(data.netFeePaise);
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -53,6 +57,8 @@ function Manage({
         <FeeCard
           admin
           fees={[fee]}
+          balanceFees={allFees}
+          netFeePaise={netFeePaise}
           name={row.name}
           studentId={row.studentId}
           reload={() => {

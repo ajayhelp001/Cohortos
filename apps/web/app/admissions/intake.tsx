@@ -8,6 +8,7 @@ import { ValidatedForm, Input, Hint, Notice } from '../shared/feedback';
 import type { StaffRecord } from './staff-form';
 
 export type Lead = {
+  editable?: boolean;
   code: string;
   name: string;
   mobile: string;
@@ -181,6 +182,7 @@ function Editor({
 export default function Intake({
   staff,
   admin,
+  canManageEnquiries,
   admit,
   refreshKey,
   openStaff,
@@ -189,6 +191,7 @@ export default function Intake({
 }: {
   staff: boolean;
   admin: boolean;
+  canManageEnquiries: boolean;
   admit: (lead: Lead) => void;
   refreshKey: unknown;
   openStaff?: () => void;
@@ -245,10 +248,10 @@ export default function Intake({
         </label>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
           {staff && <button type="button" className={secondary + ' inline-flex items-center justify-center gap-2'} onClick={openRoles}><ShieldCheck size={16} /> Manage roles</button>}
-          <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
+          {(staff || canManageEnquiries) && <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
             <Plus size={17} />
             {staff ? 'Add staff' : 'New enquiry'}
-          </button>
+          </button>}
         </div>
       </div>
       {loading ? (
@@ -317,11 +320,11 @@ export default function Intake({
                         ))}
                       </details>
                     )}
-                    {!row.student && (
+                    {!row.student && (row.editable || admin) && (
                       <div className="mt-4 flex flex-wrap gap-2">
-                        <button className={secondary} onClick={() => setEditor(row)}>
+                        {row.editable && <button className={secondary} onClick={() => setEditor(row)}>
                           Add follow-up
-                        </button>
+                        </button>}
                         {admin && (
                           <button className={action} onClick={() => admit(row)}>
                             Admit student

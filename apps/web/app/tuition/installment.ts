@@ -8,6 +8,10 @@ export type Payment = {
   createdAt: string;
   reference?: string;
   receiptNumber: number;
+  programName?: string | null;
+  programFeePaise?: number | null;
+  discountPaise?: number | null;
+  netFeePaise?: number | null;
   issuer: string;
   studentName: string;
   studentCode: string;

@@ -1,6 +1,6 @@
 ﻿import { QuestionBank } from './question-bank';
 import { QuestionEditor, readQuestion } from './question-editor';
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { toast } from 'sonner';
 import { Checkbox } from '../shared/checkbox';
 import { Field } from '../shared/field';
@@ -103,6 +103,8 @@ type EditablePaper = {
   minutes: number;
   questions?: Question[];
 };
+type PaperTemplate = { id: string; name: string; subject: string; marks: number; penalty: number };
+type TemplateResponse = { instituteType: 'JEE' | 'NEET' | 'JEE_NEET' | null; templates: PaperTemplate[] };
 const ist = (iso: string) => new Date(Date.parse(iso) + 330 * 60000).toISOString();
 
 export function PaperBuilder({
@@ -119,7 +121,16 @@ export function PaperBuilder({
   );
   const nextId = useRef(ids.length);
   const [error, setError] = useState('');
+  const [templates, setTemplates] = useState<PaperTemplate[]>([]);
+  const [instituteType, setInstituteType] = useState<TemplateResponse['instituteType']>();
+  const [templateError, setTemplateError] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api<TemplateResponse>('papers/defaults').then(result => { if (live) { setTemplates(result.templates); setInstituteType(result.instituteType); } })
+      .catch(cause => { if (live) setTemplateError((cause as Error).message); });
+    return () => { live = false; };
+  }, []);
   return (
     <ValidatedForm
       onSubmit={async (event) => {
@@ -236,6 +247,19 @@ export function PaperBuilder({
           subtitle="Include the correct answer and marking rules for each question."
         >
           <div className="grid gap-4">
+            {(templates.length > 0 || instituteType === null) && <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
+              <h3 className="text-sm font-semibold">Start with your institute's test template</h3>
+              {instituteType === null ? <p className="mt-1 text-sm text-amber-800">Institute type is not configured yet. Ask the Company Admin to choose JEE, NEET or JEE + NEET; subject templates will appear here after that.</p> : <><p className="mt-1 text-xs text-slate-600">Adds a blank question with the subject and marking filled in. You can edit both marks and deduction.</p>
+              <div className="mt-3 flex flex-wrap gap-2">{templates.map(template => <button key={template.id} type="button"
+                className={subtle} disabled={ids.length >= 150}
+                onClick={() => { setIds(current => current.length >= 150 ? current : [...current, { id: nextId.current++, initial: {
+                  prompt: '', subject: template.subject, type: 'Single', options: [], key: [], marks: template.marks ?? 4,
+                  penalty: template.penalty ?? 1,
+                } }]); }}>
+                <Plus size={15} /> {template.subject} <span className="text-xs opacity-70">+{template.marks} / -{template.penalty}</span>
+              </button>)}</div></>}
+            </div>}
+            {templateError && <Notice warning>Test templates could not load: {templateError}. You can still create questions manually.</Notice>}
             <QuestionBank
               add={(initial) => {
                 const id = nextId.current++;

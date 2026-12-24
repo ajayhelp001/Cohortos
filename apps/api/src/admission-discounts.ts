@@ -8,7 +8,7 @@ import { authDigest } from './security';
 import { validate } from './validation';
 import { openDraft, sealDraft } from './admission-draft-crypto';
 import { admin } from './controller-utils';
-import { can, requireRight } from './staff-permissions';
+import { can, requireRight, requireBatchRight, allowedBatches } from './staff-permissions';
 
 export const toPaise = (amount: string) => {
   if (!/^(?:0|[1-9]\d{0,6})(?:\.\d{1,2})?$/.test(amount)) throw new BadRequestException('Enter a valid amount in rupees.');
@@ -34,7 +34,7 @@ function boundDraft(value: string, tenantId: string, batchId: string, mobileHash
 export class AdmissionDiscounts {
   @Get('report')
   async report(@Req() req: Request, @Query() query: unknown) {
-    const tenantId = admin(await auth(req));
+    const tenantId = await requireRight(await auth(req), 'fees.report');
     const { month } = validate(z.strictObject({ month: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/) }), query);
     const [year, number] = month.split('-').map(Number);
     const from = new Date(Date.UTC(year, number - 1, 1) - 330 * 60000);
@@ -60,8 +60,9 @@ export class AdmissionDiscounts {
     const actor = await auth(req);
     if (!actor.tenantId || !actor.memberId || !['ADMIN', 'STAFF'].includes(actor.role)) throw new ForbiddenException();
     await requireRight(actor, 'admissions.create');
+    const allowed = await allowedBatches(actor, 'admissions.create');
     const rows = await db.admissionDiscountRequest.findMany({
-      where: { tenantId: actor.tenantId, status: { notIn: ['CONSUMED','CANCELLED'] }, ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}) },
+      where: { tenantId: actor.tenantId, status: { notIn: ['CONSUMED','CANCELLED'] }, ...(allowed === undefined ? {} : { batchId: { in: allowed } }), ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}) },
       orderBy: { createdAt: 'desc' }, take: 100,
       select: { id: true, requesterId: true, batchId: true, draftPayload: true, listFeePaise: true, discountPaise: true, reason: true, status: true, createdAt: true, expiresAt: true, studentId: true },
     });
@@ -78,9 +79,10 @@ export class AdmissionDiscounts {
   @Post()
   async request(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);
-    if (actor.role !== 'STAFF' || !actor.tenantId || !actor.memberId || !await can(actor, 'admissions.create')) throw new ForbiddenException();
+    if (actor.role !== 'STAFF' || !actor.tenantId || !actor.memberId || !await can(actor, 'admissions.create') || !await can(actor, 'fees.discount')) throw new ForbiddenException();
     const x = validate(z.strictObject({ batchId: z.string().min(1).max(191), studentMobile: mobile,
       amount: z.string(), reason: z.string().trim().min(5).max(200), draft: z.string().max(160000).optional(), workDraftId: z.string().uuid().optional() }), body);
+    await requireBatchRight(actor, 'admissions.create', x.batchId);
     const discountPaise = toPaise(x.amount);
     const batch = await db.batch.findFirst({ where: { id: x.batchId, tenantId: actor.tenantId }, select: { program: true } });
     if (!batch) throw new BadRequestException('Choose a batch in your academy.');
@@ -111,8 +113,9 @@ export class AdmissionDiscounts {
     const actor = await auth(req);
     if (actor.role !== 'STAFF' || !actor.tenantId || !actor.memberId || !await can(actor, 'admissions.create')) throw new ForbiddenException();
     const row = await db.admissionDiscountRequest.findFirst({ where: { id, tenantId: actor.tenantId, requesterId: actor.userId, status: { not: 'CONSUMED' } },
-      select: { draftPayload: true, discountPaise: true, status: true, expiresAt: true } });
+      select: { batchId: true, draftPayload: true, discountPaise: true, status: true, expiresAt: true } });
     if (!row) throw new ConflictException('Admission draft unavailable.');
+    await requireBatchRight(actor, 'admissions.create', row.batchId);
     return { draft: row.draftPayload ? openDraft(actor.tenantId, id, row.draftPayload) : {}, discountPaise: row.discountPaise, status: row.status, expiresAt: row.expiresAt };
   }
   @Patch(':id/draft') async saveDraft(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
@@ -121,6 +124,7 @@ export class AdmissionDiscounts {
     const { draft } = validate(draftBody, body);
     const current = await db.admissionDiscountRequest.findFirst({ where: { id, tenantId: actor.tenantId, requesterId: actor.userId, status: { in: ['PENDING','APPROVED'] } }, select: { batchId: true, studentMobileHash: true } });
     if (!current) throw new ConflictException('Admission draft unavailable.');
+    await requireBatchRight(actor, 'admissions.create', current.batchId);
     const payload = sealDraft(actor.tenantId, id, boundDraft(draft, actor.tenantId, current.batchId, current.studentMobileHash));
     const changed = await db.admissionDiscountRequest.updateMany({ where: { id, tenantId: actor.tenantId, requesterId: actor.userId, status: { in: ['PENDING','APPROVED'] } },
       data: { draftPayload: payload } });

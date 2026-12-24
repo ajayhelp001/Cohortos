@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, rmSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createServer } from 'node:net';
@@ -33,7 +33,7 @@ async function verify(){
   try{
     run(join(bin,'mysql_install_db.exe'),['--datadir='+data,'--port='+port,'--password='+pass],{cwd:dir});
     server=spawn(join(bin,'mysqld.exe'),['--no-defaults','--basedir='+dirname(bin),'--datadir='+data,'--tmpdir='+dir,
-      '--bind-address=127.0.0.1','--port='+port,'--skip-log-bin','--secure-file-priv='+dir,'--innodb-buffer-pool-size=32M'],
+      '--bind-address=127.0.0.1','--port='+port,'--skip-log-bin','--secure-file-priv='+dir,'--innodb-buffer-pool-size=128M'],
       {cwd:dir,windowsHide:true,stdio:'ignore'});
     let ready=false;
     for(let i=0;i<80&&server.exitCode===null;i++){
@@ -50,7 +50,14 @@ async function verify(){
         cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)}
       });
     }
-    const diff=schema=>prisma(schema,'migrate','diff','--from-schema-datasource','prisma/schema.prisma','--to-schema-datamodel','prisma/schema.prisma','--exit-code');
+    const diff=schema=>{
+      const result=spawnSync(process.execPath,[resolve('node_modules/prisma/build/index.js'),'migrate','diff','--from-schema-datasource','prisma/schema.prisma','--to-schema-datamodel','prisma/schema.prisma','--exit-code'],
+        {cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024});
+      if(result.status!==0){
+        const report=(result.stdout+'\n'+result.stderr).replaceAll(pass,'[private]').replace(/mysql:\/\/[^\s]+/g,'[private]');
+        throw Error('Schema drift in '+schema+': '+report.slice(0,10000));
+      }
+    };
     if(sql){
       mysql('CREATE DATABASE restored CHARACTER SET utf8mb4;');
       mysql(sql,'restored');

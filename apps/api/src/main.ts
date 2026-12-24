@@ -26,6 +26,7 @@ import { Intake } from './intake';
 import { StaffRoles } from './staff-roles';
 import { Access, db } from './access';
 import { cleanupAuth } from './auth-challenges';
+import { drainMailOutbox } from './mail-outbox';
 import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
@@ -50,8 +51,25 @@ class AuthCleanup implements OnModuleInit, OnModuleDestroy {
     await this.running;
   }
 }
+@Injectable()
+class MailDelivery implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
+  private running?: Promise<void>;
+  onModuleInit() {
+    this.timer = setInterval(() => {
+      if (!this.running) this.running = drainMailOutbox(db)
+        .catch(error => console.error(JSON.stringify({ event: 'mail_delivery_failed', category: errorCategory(error) })))
+        .then(() => { this.running = undefined; });
+    }, 30000);
+    this.timer.unref();
+  }
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await this.running;
+  }
+}
 @Module({
-  providers: [AuthCleanup],
+  providers: [AuthCleanup, MailDelivery],
   controllers: [
     WorkspaceController,
     ResultsController,

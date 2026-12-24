@@ -12,7 +12,7 @@ export type Branding = {
 };
 export type Role = 'STAFF' | 'PLATFORM' | 'ADMIN' | 'FACULTY' | 'STUDENT' | 'PARENT';
 export type Session = {
-  user: { name: string; role: Role; publicId?: string | null; canAdmit?: boolean; canEnquire?: boolean; canViewFees?: boolean; canCollectFees?: boolean };
+  user: { name: string; role: Role; publicId?: string | null; canAdmit?: boolean; canEnquire?: boolean; canManageEnquiries?: boolean; canViewFees?: boolean; canCollectFees?: boolean; canReportFees?: boolean; canEditInstallments?: boolean; canDiscount?: boolean; canExportFees?: boolean };
   branding: Branding | null;
 };
 export type Student = {
@@ -41,6 +41,7 @@ export type Resource = { id: string; title: string; subject: string; batch: { na
 export type Integration = { provider: string; label: string; updatedAt: string };
 export type Academy = {
   active:boolean; examGift:number|null;
+  instituteType: 'JEE' | 'NEET' | 'JEE_NEET' | null;
   id: string;
   slug: string;
   name: string;

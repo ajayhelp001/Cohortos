@@ -373,6 +373,7 @@ export function Details({
                 studentId={id}
                 name={data.member.user.name}
                 fees={data.fees}
+                netFeePaise={data.netFeePaise}
                 sandboxGateway={data.sandboxGateway}
                 admin={role === 'ADMIN'}
                 reload={() => setVersion((v) => v + 1)}

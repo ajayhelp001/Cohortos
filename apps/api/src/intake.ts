@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { auth, db, mobile } from './access';
 import { issueId } from './identities';
 import { validate as read } from './validation';
-import { requireRight } from './staff-permissions';
+import { can, requireRight } from './staff-permissions';
 
 const label = z.string().trim().min(1).max(120);
 const followUp = z
@@ -33,16 +33,19 @@ const listing = z.object({
   q: z.string().trim().max(120).default(''),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
-async function authorize(req: Request, adminOnly = false) {
+async function authorize(req: Request, adminOnly = false, readOnly = false) {
   const a = await auth(req);
   if (!a.tenantId || !a.memberId || (a.role !== 'ADMIN' && (adminOnly || a.role !== 'STAFF')))
     throw new ForbiddenException();
-  if (!adminOnly) await requireRight(a, 'enquiries.manage');
+  if (!adminOnly && !(readOnly && (await can(a, 'enquiries.view_own') || await can(a, 'enquiries.view_all'))))
+    await requireRight(a, 'enquiries.manage');
   return {
     tenantId: a.tenantId,
     memberId: a.memberId,
     actorId: a.userId,
-    own: a.role === 'STAFF' ? a.memberId : undefined,
+    canManage: await can(a, 'enquiries.manage'),
+    isAdmin: a.role === 'ADMIN',
+    own: a.role === 'STAFF' && (!readOnly || !await can(a, 'enquiries.view_all')) ? a.memberId : undefined,
   };
 }
 @Controller()
@@ -69,10 +72,30 @@ export class Intake {
         code: true,
         member: {
           select: { canAdmit: true, canEnquire: true, canCollectFees: true, staffRoleId: true,
+            staffBatches: { select: { batchId: true } },
             staffRole: { select: { name: true, permissions: { select: { key: true } } } },
             disabledAt: true, user: { select: { name: true, email: true, mobile: true, pending: true } } },
         },
       },
+    });
+  }
+  @Get('staff-batches') async staffBatches(@Req() req: Request) {
+    const { tenantId } = await authorize(req, true);
+    return db.batch.findMany({ where: { tenantId }, orderBy: { name: 'asc' }, select: { id: true, name: true, program: true } });
+  }
+  @Patch('staff/:code/batches') async assignStaffBatches(@Req() req: Request, @Param('code') code: string, @Body() body: unknown) {
+    const { tenantId, actorId } = await authorize(req, true);
+    const { batchIds } = read(z.strictObject({ batchIds: z.array(z.string().min(1).max(191)).max(200) }), body);
+    if (new Set(batchIds).size !== batchIds.length) throw new BadRequestException('Choose each batch once.');
+    return db.$transaction(async tx => {
+      const staff = await tx.publicIdentity.findFirst({ where: { tenantId, code, kind: 'SID', member: { role: 'STAFF' } }, select: { memberId: true } });
+      if (!staff?.memberId) throw new BadRequestException('Staff ID unavailable.');
+      const count = await tx.batch.count({ where: { tenantId, id: { in: batchIds } } });
+      if (count !== batchIds.length) throw new BadRequestException('Choose batches from this academy.');
+      await tx.staffBatchGrant.deleteMany({ where: { tenantId, memberId: staff.memberId } });
+      if (batchIds.length) await tx.staffBatchGrant.createMany({ data: batchIds.map(batchId => ({ tenantId, memberId: staff.memberId!, batchId })) });
+      await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_BATCH_SCOPE_UPDATED:${code}:${batchIds.length}` } });
+      return { code, batchIds };
     });
   }
   @Post('staff') async createStaff(@Req() req: Request, @Body() body: unknown) {
@@ -80,13 +103,15 @@ export class Intake {
     const x = read(
       z.strictObject({ name: label, email: z.string().trim().email().max(180).toLowerCase(), mobile,
         canAdmit: z.boolean().default(false), canEnquire: z.boolean().default(false), canCollectFees: z.boolean().default(false),
-        staffRoleId: z.string().uuid().optional() }),
+        staffRoleId: z.string().uuid().optional(), batchIds: z.array(z.string().min(1).max(191)).max(200).default([]) }),
       body,
     );
     try {
       return await db.$transaction(async (tx) => {
         if (x.staffRoleId && !await tx.staffRole.findFirst({ where: { id: x.staffRoleId, tenantId }, select: { id: true } }))
           throw new BadRequestException('Choose a role from this academy.');
+        if (new Set(x.batchIds).size !== x.batchIds.length || await tx.batch.count({ where: { tenantId, id: { in: x.batchIds } } }) !== x.batchIds.length)
+          throw new BadRequestException('Choose each assigned academy batch once.');
         const user = await tx.user.create({
           data: { name: x.name, email: x.email, mobile: x.mobile, id: randomUUID(), pending: true, passwordHash: 'pending' },
         });
@@ -94,6 +119,7 @@ export class Intake {
           data: { id: randomUUID(), tenantId, userId: user.id, role: 'STAFF', canAdmit: x.canAdmit, canEnquire: x.canEnquire, canCollectFees: x.canCollectFees, staffRoleId: x.staffRoleId },
         });
         const code = await issueId(tx, tenantId, 'SID', member.id);
+        if (x.batchIds.length) await tx.staffBatchGrant.createMany({ data: x.batchIds.map(batchId => ({ tenantId, memberId: member.id, batchId })) });
         await tx.auditEvent.create({ data: { tenantId, actorId, action: 'STAFF_CREATED_' + code } });
         return { code };
       });
@@ -160,10 +186,10 @@ export class Intake {
     });
   }
   @Get('enquiries') async enquiries(@Req() req: Request, @Query() query: unknown) {
-    const { tenantId, own } = await authorize(req);
+    const { tenantId, own, memberId, canManage, isAdmin } = await authorize(req, false, true);
     const { q, page } = read(listing, query);
     const term = { contains: q };
-    return db.enquiry.findMany({
+    const rows = await db.enquiry.findMany({
       where: {
         tenantId,
         creatorId: own,
@@ -173,6 +199,7 @@ export class Intake {
       skip: (page - 1) * 20,
       take: 21,
       select: {
+        creatorId: true,
         name: true,
         mobile: true,
         code: true,
@@ -184,6 +211,7 @@ export class Intake {
         notes: { orderBy: { createdAt: 'desc' }, select: { note: true, createdAt: true } },
       },
     });
+    return rows.map(({ creatorId, ...row }) => ({ ...row, editable: canManage && (isAdmin || creatorId === memberId) }));
   }
   @Post('enquiries') async create(@Req() req: Request, @Body() body: unknown) {
     const { tenantId, memberId, actorId } = await authorize(req);

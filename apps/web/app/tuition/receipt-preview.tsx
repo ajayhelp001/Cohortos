@@ -22,6 +22,12 @@ export function ReceiptPreview({ payments, close }: { payments: Payment[]; close
   const fields = [
     ['Student', p.studentName],
     ['Student ID', p.studentCode],
+    ...(p.programName ? [['Program', p.programName]] : []),
+    ...(p.programFeePaise != null && p.netFeePaise != null ? [
+      ['Program fee', money(p.programFeePaise)],
+      ['Admission discount', money(p.discountPaise ?? 0)],
+      ['Net program fee', money(p.netFeePaise)],
+    ] : []),
     ['Payment date', timestamp(p.createdAt) + ' IST'],
     ['Payment method', channels.find((c) => c.value === p.channel)?.label ?? p.channel],
     ['Installment due', dateLabel(p.dueAtPayment)],

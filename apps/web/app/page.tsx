@@ -174,7 +174,7 @@ export default function Home() {
         />
       );
     if (tab === 'Fees' && role === 'STAFF' && session.user.canViewFees)
-      return <StaffFees canCollect={!!session.user.canCollectFees} />;
+      return <StaffFees canCollect={!!session.user.canCollectFees} canReport={!!session.user.canReportFees} canEdit={!!session.user.canEditInstallments} canExport={!!session.user.canExportFees} />;
     if (tab === 'Timetable') {
       const [type, date, child] = section.split(':');
       return <Timetable key={section} role={role} revision={data} faculty={() => navigate('Faculty')}
@@ -205,6 +205,7 @@ export default function Home() {
           key={tab}
           staff={tab === 'Staff'}
           admin={!!session.user.canAdmit}
+          canManageEnquiries={!!session.user.canManageEnquiries}
           refreshKey={data}
           openStaff={tab === 'Staff' ? () => navigate('Staff', 'New staff') : undefined}
           openRoles={tab === 'Staff' ? () => navigate('Staff', 'Roles') : undefined}
@@ -356,6 +357,7 @@ export default function Home() {
           resumeAdmissionId={resumeAdmissionId}
           registerDraftSave={save => { saveAdmissionRef.current = save; }}
           role={role}
+          canDiscount={!!session.user.canDiscount}
           batches={data.batches || []}
           onDone={refresh}
           onViewStudent={admin ? (id) => {

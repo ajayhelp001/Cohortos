@@ -19,7 +19,7 @@ import { randomUUID, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import type { Request } from 'express';
 import { Auth, auth, db, mobile } from './access';
 import { issueId } from './identities';
-import { requireRight } from './staff-permissions';
+import { can, requireRight, requireBatchRight, allowedBatches } from './staff-permissions';
 import { z } from 'zod';
 import { validate as read } from './validation';
 
@@ -155,7 +155,10 @@ async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor
   if (program?.status === 'CLOSED') throw new ConflictException('This program is closed to new admissions.');
   const listFeePaise = program?.standardFeePaise ?? null;
   const discountPaise = x.discountAmount ? toPaise(x.discountAmount) : 0;
+  if (discountPaise && actor.role === 'STAFF' && !await can(actor, 'fees.discount'))
+    throw new ForbiddenException('Discount permission is required.');
   let discountReason = x.discountReason ?? null;
+  let discountApproverId: string | null = discountPaise && actor.role === 'ADMIN' && !x.discountApprovalId ? actor.userId : null;
   if (discountPaise && (!listFeePaise || discountPaise >= listFeePaise)) throw new BadRequestException('Discount must be below the program fee.');
   if (!listFeePaise && (discountPaise || x.discountApprovalId)) throw new ConflictException('Set the program standard fee first.');
   if (discountPaise && !x.discountApprovalId && !x.discountReason && actor.role === 'ADMIN') throw new BadRequestException('Give a reason for the discount.');
@@ -165,9 +168,10 @@ async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor
       id: x.discountApprovalId, tenantId, ...(actor.role === 'STAFF' ? { requesterId: actor.userId } : {}), batchId: x.batchId,
       studentMobileHash: discountMobileHash(tenantId, x.mobile), status: 'APPROVED', consumedAt: null,
       expiresAt: { gt: new Date() }, listFeePaise: listFeePaise!, discountPaise,
-    }, select: { reason: true } });
+    }, select: { reason: true, approverId: true } });
     if (!approval) throw new ForbiddenException('Approved discount unavailable for this student and batch.');
     discountReason = approval.reason;
+    discountApproverId = approval.approverId;
   } else if (actor.role === 'STAFF' && discountPaise) {
     throw new ForbiddenException('Academy Admin approval is required for this discount.');
   } else if (x.discountApprovalId) throw new BadRequestException('Approval ID does not match a staff discount.');
@@ -175,7 +179,7 @@ async function admissionFeeTerms(client: Tx | typeof db, tenantId: string, actor
   if (netFeePaise != null && (!x.totalFee || toPaise(x.totalFee) !== netFeePaise))
     throw new BadRequestException('Installments must equal the program fee after discount.');
   return { listFeePaise, discountPaise: listFeePaise == null ? null : discountPaise,
-    netFeePaise, discountReason: discountPaise ? discountReason : null };
+    netFeePaise, discountReason: discountPaise ? discountReason : null, discountApproverId };
 }
 async function admissionDraftAccess(client: Tx | typeof db, tenantId: string, actor: Auth, x: VerifiedRow) {
   if (!x.workDraftId) return;
@@ -274,6 +278,7 @@ async function admit(tx: Tx, a: Auth, x: Row, fromImport = false) {
   const enrollment = await issueId(tx, tenantId, 'EID', memberId, undefined, 1, x.rollNumber);
   const studentId = randomUUID(),
     batchId = x.batchId;
+  const admissionBatch = await tx.batch.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: batchId } }, select: { program: true } });
   await tx.student.create({
     data: {
       id: studentId,
@@ -281,6 +286,7 @@ async function admit(tx: Tx, a: Auth, x: Row, fromImport = false) {
       memberId,
       batchId,
       enrollment,
+      admissionProgram: admissionBatch.program,
       photo: x.photo ? await portrait(x.photo) : undefined,
       address: x.address,
       birthDate: x.birthDate,
@@ -375,6 +381,7 @@ export class Admissions {
   @Post('verification/send') async sendRegistrationCodes(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req), tenantId = await admissionActor(actor);
     const x = await withProgramInstallments(db, tenantId, read(verifiedRecord, body));
+    await requireBatchRight(actor, 'admissions.create', x.batchId);
     await verifiedPreflight(db, tenantId, x);
     await admissionDraftAccess(db, tenantId, actor, x);
     await admissionFeeTerms(db, tenantId, actor, x);
@@ -429,6 +436,8 @@ export class Admissions {
     }, data: { triesLeft: { decrement: 1 } } });
     if (!attempted.count) throw new UnauthorizedException('Codes expired or too many attempts. Start again.');
     const draft = await db.registrationDraft.findUniqueOrThrow({ where: { id } });
+    const savedRecord = JSON.parse(draft.payload) as { batchId: string };
+    await requireBatchRight(actor, 'admissions.create', savedRecord.batchId);
     const studentValid = !!draft.studentVerifiedAt || (!!studentCode && registrationMatch(draft.studentCodeHash,id,'student',studentCode));
     const parentValid = !!draft.parentVerifiedAt || (!!parentCode && registrationMatch(draft.parentCodeHash,id,'parent',parentCode));
     if (!studentValid || !parentValid) {
@@ -458,11 +467,10 @@ export class Admissions {
       } });
       const studentMember = await tx.membership.create({ data: { id: randomUUID(), tenantId, userId: user.id, role: 'STUDENT' } });
       const enrollment = await issueId(tx, tenantId, 'EID', studentMember.id);
-      const directDiscountProgram = actor.role === 'ADMIN' && feeTerms.discountPaise && !x.discountApprovalId
-        ? (await tx.batch.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: x.batchId } }, select: { program: true } })).program
-        : null;
+      const admissionProgram = (await tx.batch.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id: x.batchId } }, select: { program: true } })).program;
+      const directDiscountProgram = actor.role === 'ADMIN' && feeTerms.discountPaise && !x.discountApprovalId ? admissionProgram : null;
       const student = await tx.student.create({ data: {
-        id: randomUUID(), tenantId, memberId: studentMember.id, batchId: x.batchId, enrollment,
+        id: randomUUID(), tenantId, memberId: studentMember.id, batchId: x.batchId, enrollment, admissionProgram,
         photo: x.photo ? await portrait(x.photo) : undefined, address: x.address, birthDate: x.birthDate,
         ...feeTerms,
         ...(directDiscountProgram ? {
@@ -515,9 +523,10 @@ export class Admissions {
     return { rollNumber: String(next).padStart(6, '0') };
   }
   @Get('admission-programs') async admissionPrograms(@Req() req: Request) {
-    const tenantId = await admissionActor(await auth(req));
+    const actor = await auth(req), tenantId = await admissionActor(actor);
+    const allowed = await allowedBatches(actor, 'admissions.create');
     const [batches, programs] = await Promise.all([
-      db.batch.findMany({ where: { tenantId }, select: { id: true, program: true }, take: 500 }),
+      db.batch.findMany({ where: { tenantId, ...(allowed === undefined ? {} : { id: { in: allowed } }) }, select: { id: true, program: true }, take: 500 }),
       db.program.findMany({ where: { tenantId }, select: { name: true, standardFeePaise: true, registrationFeePaise: true, installmentTemplate: true, status: true }, take: 200 }),
     ]);
     const prices = new Map(programs.map(p => [p.name, p]));
@@ -527,9 +536,10 @@ export class Admissions {
   @Get('my-admissions') async myAdmissions(@Req() req: Request, @Query() query: unknown) {
     const a = await auth(req);
     await admissionActor(a);
+    const allowed = await allowedBatches(a, 'admissions.create');
     const { page } = read(z.object({ page: z.coerce.number().int().min(1).max(100000).default(1) }), query);
     const rows = await db.admissionWorkDraft.findMany({
-      where: { tenantId: a.tenantId!, status: 'COMPLETED', completedStudentId: { not: null }, ...(a.role === 'STAFF' ? { ownerId: a.userId } : {}) },
+      where: { tenantId: a.tenantId!, status: 'COMPLETED', completedStudentId: { not: null }, ...(allowed === undefined ? {} : { batchId: { in: allowed } }), ...(a.role === 'STAFF' ? { ownerId: a.userId } : {}) },
       select: { id: true, ownerId: true, completedStudentId: true, updatedAt: true },
       orderBy: { updatedAt: 'desc' }, take: 21, skip: (page - 1) * 20,
     });
@@ -605,6 +615,7 @@ export class Admissions {
         statusVersion: a.role === 'ADMIN',
         id: true,
         enrollment: true,
+        admissionProgram: privateData,
         listFeePaise: privateData,
         discountPaise: privateData,
         netFeePaise: privateData,
@@ -635,6 +646,10 @@ export class Admissions {
                     refundedPaise: true,
                     refunds: { select: { id:true,paise:true,status:true,reason:true,createdAt:true,completedAt:true } },
                     receiptNumber: true,
+                    programName: true,
+                    programFeePaise: true,
+                    discountPaise: true,
+                    netFeePaise: true,
                     issuer: true,
                     studentCode: true,
                     studentName: true,

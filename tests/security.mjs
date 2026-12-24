@@ -1131,7 +1131,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('tuition/manual',403,staff,payment);
     assert.equal(await isolated.auditEvent.count({where:{action:'STAFF_FEE_COLLECTION_GRANTED_'+sid}}),1);
     assert.equal(await isolated.auditEvent.count({where:{action:'STAFF_FEE_COLLECTION_REVOKED_'+sid}}),1);
-    const role=(await call('staff-roles',201,admin,{name:'Accountant',permissions:['fees.view','fees.collect']})).data;
+    const role=(await call('staff-roles',201,admin,{name:'Accountant',permissions:['fees.view','fees.collect','fees.report','fees.edit_plan']})).data;
     await call('staff-roles',403,staff,{name:'Escalated',permissions:['fees.collect']});
     assert.equal((await call('staff-roles',200,other)).data.roles.some(r=>r.id===role.id),false);
     const patch=async(path,cookie,body)=>fetch(origin+'/'+path,{method:'PATCH',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1139,18 +1139,64 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await patch('staff/'+sid+'/role',other,{roleId:role.id})).status,400);
     assert.equal((await patch('staff/'+sid+'/role',admin,{roleId:role.id})).status,200);
     assert.equal((await call('session',200,staff)).data.user.canCollectFees,true);
+    assert.equal((await call('session',200,staff)).data.user.canReportFees,true);
+    assert.equal((await call('session',200,staff)).data.user.canEditInstallments,true);
     assert.equal((await call('session',200,staff)).data.user.canAdmit,false);
     await call('enquiries',403,staff);
     await call('tuition/register',200,staff);
+    const rightsMonth='2026-12';
+    await call('admission-discounts/report?month='+rightsMonth,200,staff);
+    await call('admission-discounts/report?month='+rightsMonth,403,owner.cookie);
+    await call('tuition/revise',400,staff,{action:'edit',confirmed:true,version:0,studentId:child.id,installmentId:payment.installmentId,reason:'Amount escalation blocked',expectedPaid:0,due:'2027-02-03',amount:'100.00'});
+    await call('tuition/revise',403,staff,{action:'delete',confirmed:true,version:0,studentId:child.id,installmentId:payment.installmentId,reason:'Deletion blocked',expectedPaid:0});
     await call('tuition/manual',400,staff,{...payment,confirmed:false});
+    assert.equal((await call('session',200,staff)).data.user.canExportFees,false);
+    const exportsBefore=await isolated.auditEvent.count({where:{action:'FEE_REGISTER_EXPORTED'}});
+    assert.equal((await patch('staff-roles/'+role.id,admin,{name:'Accountant',permissions:['fees.view','fees.collect','fees.report','fees.edit_plan','exports.request']})).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canExportFees,true);
+    await call('tuition/register?view=export',200,staff);
+    assert.equal(await isolated.auditEvent.count({where:{action:'FEE_REGISTER_EXPORTED'}}),exportsBefore+1);
     assert.equal((await patch('staff-roles/'+role.id,admin,{name:'Accountant',permissions:['fees.view']})).status,200);
     assert.equal((await call('session',200,staff)).data.user.canCollectFees,false);
+    assert.equal((await call('session',200,staff)).data.user.canExportFees,false);
+    await call('tuition/register?view=export',403,staff);
+    assert.equal((await call('session',200,staff)).data.user.canReportFees,false);
+    assert.equal((await call('session',200,staff)).data.user.canEditInstallments,false);
+    await call('admission-discounts/report?month='+rightsMonth,403,staff);
     assert.equal((await call('session',200,staff)).data.user.canViewFees,true);
     await call('tuition/register',200,staff);
     await call('tuition/manual',403,staff,{...payment,amount:'1.00',reference:'ROLE-002'});
     assert.equal((await patch('staff/'+sid+'/permissions',admin,{canAdmit:true,canEnquire:true,canCollectFees:false})).status,200);
     assert.equal((await call('session',200,staff)).data.user.canAdmit,true);
     assert.equal((await fetch(origin+'/staff-roles/'+role.id,{method:'DELETE',headers:{Origin:origin,Cookie:admin}})).status,200);
+    const admissionRole=(await call('staff-roles',201,admin,{name:'Admission desk',permissions:['admissions.create']})).data;
+    assert.equal((await patch('staff/'+sid+'/role',admin,{roleId:admissionRole.id})).status,200);
+    const catalog=(await call('staff-roles',200,admin)).data.catalog;
+    assert(catalog.some(item=>item.key==='store.sell'&&item.available===false));
+    await call('staff-roles',400,admin,{name:'Premature store access',permissions:['store.sell']});
+    assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create'],batchScoped:['admissions.create']})).status,200);
+    assert.equal((await call('students/admission-programs',200,staff)).data.length,0);
+    assert.equal((await patch('staff/'+sid+'/batches',other,{batchIds:[pricedBatch.id]})).status,400);
+    assert.equal((await patch('staff/'+sid+'/batches',admin,{batchIds:[pricedBatch.id]})).status,200);
+    assert((await call('students/admission-programs',200,staff)).data.every(item=>item.batchId===pricedBatch.id));
+    await call('admission-discounts',403,staff,{...discountRequest,batchId:created.id,draft:undefined,workDraftId:undefined});
+    assert.equal((await patch('staff/'+sid+'/batches',admin,{batchIds:[]})).status,200);
+    assert.equal((await call('students/admission-programs',200,staff)).data.length,0);
+    assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create']})).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canDiscount,false);
+    await call('admission-discounts',403,staff,discountRequest);
+    assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create','fees.discount']})).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canDiscount,true);
+    assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create']})).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canDiscount,false);
+    const enquiryViewer=(await call('staff-roles',201,admin,{name:'Enquiry viewer',permissions:['enquiries.view_all']})).data;
+    assert.equal((await patch('staff/'+sid+'/role',admin,{roleId:enquiryViewer.id})).status,200);
+    assert.equal((await call('session',200,staff)).data.user.canEnquire,true);
+    const allLeads=(await call('enquiries',200,staff)).data;
+    assert.equal(allLeads.some(row=>row.code===hidden&&row.editable===false),true);
+    await call('enquiries',403,staff,enquiry);
+    await call('enquiries/'+hidden+'/notes',403,staff,note);
+    assert.equal((await patch('staff/'+sid+'/permissions',admin,{canAdmit:true,canEnquire:true,canCollectFees:false})).status,200);
     await call('tuition/manual',404,other,payment);
     await call('tuition/manual',400,admin,{...payment,confirmed:false});
     assert.equal((await call('tuition/manual',201,admin,payment)).data.remaining,10000);
@@ -1294,6 +1340,12 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const secondSession=await byId('demo',second,guardianPass);
     assert.equal((await call(path,200,secondSession.cookie)).data.guardians.length,2);
     const faculty=await login('demo','faculty');
+    await call('papers/defaults',403,admin);
+    await call('papers/defaults',403,owner.cookie);
+    const facultyTemplates=(await call('papers/defaults',200,faculty)).data;
+    assert.equal(facultyTemplates.instituteType,'JEE_NEET');
+    assert(Array.isArray(facultyTemplates.templates));
+    assert(facultyTemplates.templates.every(item=>item.subject&&Number.isInteger(item.marks)&&Number.isInteger(item.penalty)));
     const visible=(await call('students',200,faculty)).data;
     assert(visible.some(row=>row.id===child.id));
     const jpeg=await (await import('sharp')).default({create:{width:120,height:150,channels:3,background:'#635BDF'}}).jpeg().toBuffer();
@@ -1466,6 +1518,50 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call('students/'+directStudent.id,200,admin)).data.discountPaise,10000);
     const combinedRows=(await call(reportPath,200,admin)).data.rows;
     assert(combinedRows.some(row=>row.program===pricedBatch.program&&row.source==='Admin direct'&&row.discountPaise===10000&&row.admissions===1));
+    await call('tuition/program-report?period=week',403,staff);
+    await call('tuition/program-report?period=month',403,owner.cookie);
+    const programBefore=(await call('tuition/program-report?period=week',200,admin)).data.rows.find(row=>row.program===pricedBatch.program);
+    const balancedDraft=(await call('students/verification/send',201,admin,{name:'Balanced schedule',mobile:'9876543250',batchId:pricedBatch.id,
+      guardianName:'Balanced parent',guardianMobile:'9876543251'})).data;
+    const balancedStudent=(await call('students/verification/complete',201,admin,{id:balancedDraft.id,studentCode:'123456',parentCode:'123456'})).data;
+    const balanceProfile=(await call('students/'+balancedStudent.id,200,admin)).data;
+    assert.equal(balanceProfile.admissionProgram,pricedBatch.program);
+    assert.equal(balanceProfile.fees.length,2);
+    assert.equal(balanceProfile.fees.reduce((sum,item)=>sum+item.paise,0),100025);
+    const [firstFee,secondFee]=balanceProfile.fees;
+    await call('tuition/revise',400,admin,{action:'edit',studentId:balancedStudent.id,installmentId:firstFee.id,
+      version:0,expectedPaid:0,confirmed:true,reason:'Balance correction',due:firstFee.due,amount:'550.12'});
+    await call('tuition/revise',404,admin,{action:'edit',studentId:balancedStudent.id,installmentId:firstFee.id,
+      version:0,expectedPaid:0,confirmed:true,reason:'Foreign offset',due:firstFee.due,amount:'550.12',
+      offset:{installmentId:payment.installmentId,version:0,expectedPaid:0}});
+    await call('tuition/revise',201,admin,{action:'edit',studentId:balancedStudent.id,installmentId:firstFee.id,
+      version:0,expectedPaid:0,confirmed:true,reason:'Balance correction',due:firstFee.due,amount:'550.12',
+      offset:{installmentId:secondFee.id,version:0,expectedPaid:0}});
+    const balancedFees=(await call('students/'+balancedStudent.id,200,admin)).data.fees;
+    assert.equal(balancedFees.reduce((sum,item)=>sum+item.paise,0),100025);
+    assert.deepEqual(balancedFees.map(item=>item.paise),[55012,45013]);
+    const received=(await call('tuition/manual',201,admin,{studentId:balancedStudent.id,installmentId:firstFee.id,
+      version:1,amount:'100.00',channel:'CASH',reference:'PROG-001',confirmed:true})).data;
+    const paidProfile=(await call('students/'+balancedStudent.id,200,admin)).data;
+    const receiptSnapshot=paidProfile.fees.find(item=>item.id===firstFee.id).payments.find(item=>item.id===received.id);
+    assert.equal(receiptSnapshot.programName,pricedBatch.program);
+    assert.equal(receiptSnapshot.programFeePaise,100025);
+    assert.equal(receiptSnapshot.discountPaise,0);
+    assert.equal(receiptSnapshot.netFeePaise,100025);
+    await call('tuition/revise',400,admin,{action:'delete',studentId:balancedStudent.id,installmentId:secondFee.id,
+      version:1,expectedPaid:0,confirmed:true,reason:'Merge remaining dues'});
+    await call('tuition/revise',201,admin,{action:'delete',studentId:balancedStudent.id,installmentId:secondFee.id,
+      version:1,expectedPaid:0,confirmed:true,reason:'Merge remaining dues',
+      offset:{installmentId:firstFee.id,version:1,expectedPaid:10000}});
+    const merged=(await call('students/'+balancedStudent.id,200,admin)).data.fees;
+    assert.equal(merged.length,1);
+    assert.equal(merged[0].paise,100025);
+    const programAfter=(await call('tuition/program-report?period=week',200,admin)).data.rows.find(row=>row.program===pricedBatch.program);
+    assert.equal(programAfter.admissions,programBefore.admissions+1);
+    assert.equal(programAfter.knownFeeAdmissions,programBefore.knownFeeAdmissions+1);
+    assert.equal(programAfter.collected,programBefore.collected+10000);
+    assert.equal(programAfter.remaining,programAfter.scheduled-programAfter.collected);
+    assert.equal((await call('tuition/program-report?period=week',200,other)).data.rows.some(row=>row.program===pricedBatch.program),false);
     assert.equal((await call(reportPath,200,other)).data.rows.length,0);
     assert.equal((await call('admission-work-drafts',200,staff)).data.some(row=>row.id===work.id),false);
     await call('admission-work-drafts/'+work.id,409,staff);

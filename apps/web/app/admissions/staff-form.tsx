@@ -8,16 +8,19 @@ import { Hint, Input, Notice, ValidatedForm } from '../shared/feedback';
 import { SelectField } from '../shared/select-field';
 import type { StaffRole } from './staff-roles';
 
-export type StaffRecord = { code: string; member: { canAdmit: boolean; canEnquire: boolean; canCollectFees: boolean; staffRoleId: string | null; staffRole: { name: string; permissions: { key: string }[] } | null; disabledAt: string | null; user: { name: string; email: string; mobile: string; pending: boolean } } };
+export type StaffRecord = { code: string; member: { canAdmit: boolean; canEnquire: boolean; canCollectFees: boolean; staffRoleId: string | null; staffBatches: { batchId: string }[]; staffRole: { name: string; permissions: { key: string }[] } | null; disabledAt: string | null; user: { name: string; email: string; mobile: string; pending: boolean } } };
 export function StaffForm({ record, back, saved }: { record?: StaffRecord; back: () => void; saved: () => void }) {
   const [canAdmit, setCanAdmit] = useState(record?.member.canAdmit ?? false);
   const [canEnquire, setCanEnquire] = useState(record?.member.canEnquire ?? false);
   const [canCollectFees, setCanCollectFees] = useState(record?.member.canCollectFees ?? false);
   const [roleId, setRoleId] = useState(record?.member.staffRoleId ?? '');
   const [roles, setRoles] = useState<StaffRole[]>([]);
+  const [batches, setBatches] = useState<{ id: string; name: string; program: string }[]>([]);
+  const [batchIds, setBatchIds] = useState<string[]>(record?.member.staffBatches?.map(item => item.batchId) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { let live = true; api<{ roles: StaffRole[] }>('staff-roles').then(result => { if (live) setRoles(result.roles); }).catch(cause => { if (live) setError((cause as Error).message); }); return () => { live = false; }; }, []);
+  useEffect(() => { let live = true; api<{ id: string; name: string; program: string }[]>('staff-batches').then(result => { if (live) setBatches(result); }).catch(cause => { if (live) setError((cause as Error).message); }); return () => { live = false; }; }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -26,10 +29,12 @@ export function StaffForm({ record, back, saved }: { record?: StaffRecord; back:
       if (record) {
         if (roleId) await api('staff/' + encodeURIComponent(record.code) + '/role', 'PATCH', { roleId });
         else await api('staff/' + encodeURIComponent(record.code) + '/permissions', 'PATCH', { canAdmit, canEnquire, canCollectFees });
+        await api('staff/' + encodeURIComponent(record.code) + '/batches', 'PATCH', { batchIds });
         toast.success('Staff permissions updated');
       } else {
-        const values = Object.fromEntries(new FormData(event.currentTarget));
-        const result = await api<{ code: string }>('staff', 'POST', { ...values, canAdmit: roleId ? false : canAdmit, canEnquire: roleId ? false : canEnquire, canCollectFees: roleId ? false : canCollectFees, ...(roleId ? { staffRoleId: roleId } : {}) });
+        const data = new FormData(event.currentTarget);
+        const values = { name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), mobile: String(data.get('mobile') ?? '') };
+        const result = await api<{ code: string }>('staff', 'POST', { ...values, batchIds, canAdmit: roleId ? false : canAdmit, canEnquire: roleId ? false : canEnquire, canCollectFees: roleId ? false : canCollectFees, ...(roleId ? { staffRoleId: roleId } : {}) });
         toast.success('Staff account created', { description: result.code });
       }
       saved();
@@ -53,6 +58,7 @@ export function StaffForm({ record, back, saved }: { record?: StaffRecord; back:
           <Checkbox name="canAdmit" label="Register students" description="Verify student and parent mobiles, then complete an admission." checked={canAdmit} onChange={setCanAdmit} />
           <Checkbox name="canCollectFees" label="Fee register and collections" description="View academy fee balances and record verified cash, UPI or bank collections. No installment edits, refunds, exports or student academic profiles." checked={canCollectFees} onChange={setCanCollectFees} />
           </>}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><h3 className="font-semibold">Assigned batches</h3><p className="mt-1 text-xs text-slate-600">Used when a role right is limited to assigned batches. An empty selection grants no access for those rights.</p><div className="mt-3 grid gap-2 sm:grid-cols-2">{batches.map(batch => <Checkbox key={batch.id} name={'batch-' + batch.id} label={batch.name} description={batch.program} checked={batchIds.includes(batch.id)} onChange={checked => setBatchIds(current => checked ? [...current, batch.id] : current.filter(id => id !== batch.id))} />)}</div></div>
         </section>
         {error && <Notice>{error}</Notice>}
       </div>

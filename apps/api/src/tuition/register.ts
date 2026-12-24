@@ -78,7 +78,7 @@ export async function register(tenantId: string, query: unknown, allowExport = f
       ? sql`receivedAt DESC,due,studentId`
       : sql`CASE WHEN paid<scheduled THEN 0 WHEN id IS NULL THEN 2 ELSE 1 END, due,studentId`;
   const limit = f.view === 'dashboard' ? 5 : 20;
-  const slice = f.view === 'export' ? Prisma.empty : sql`LIMIT ${limit} OFFSET ${(f.page - 1) * limit}`;
+  const slice = f.view === 'export' ? sql`LIMIT 10001` : sql`LIMIT ${limit} OFFSET ${(f.page - 1) * limit}`;
   const [totals, entries] = await db.$transaction([
     db.$queryRaw<
       Totals[]
@@ -86,6 +86,8 @@ export async function register(tenantId: string, query: unknown, allowExport = f
  SUM(IF(due<${today},scheduled-paid,0)) overdue,SUM(IF(due=${today},scheduled-paid,0)) today ${totalsSource}`),
     db.$queryRaw<Entry[]>(sql`SELECT * ${source} ORDER BY ${order} ${slice}`),
   ]);
+  if (f.view === 'export' && entries.length > 10000)
+    throw new BadRequestException('Export is limited to 10,000 installments. Narrow the filters and retry.');
   const t = totals[0];
   const rows = entries.map((x) => {
     const scheduled = Number(x.scheduled),

@@ -17,17 +17,21 @@ export type { Installment } from './installment';
 export function FeeCard({
   sandboxGateway,
   fees,
+  balanceFees,
   admin,
   reload,
   studentId,
   name,
+  netFeePaise,
 }: {
   fees: Installment[];
+  balanceFees?: Installment[];
   sandboxGateway?: string;
   admin: boolean;
   reload: () => void;
   studentId: string;
   name: string;
+  netFeePaise?: number | null;
 }) {
   const [change, setChange] = useState<{ fee: Installment; action: 'edit' | 'delete' }>();
   const [selected, select] = useState<Installment>();
@@ -115,6 +119,8 @@ export function FeeCard({
       {admin && change && (
         <ReviseInstallment
           {...change}
+          fees={balanceFees ?? fees}
+          netFeePaise={netFeePaise}
           name={name}
           studentId={studentId}
           close={() => setChange(undefined)}

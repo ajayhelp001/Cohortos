@@ -16,6 +16,7 @@ export function RecordForm({
   onAcademyLock,
   kind,
   role,
+  canDiscount,
   resumeAdmissionId,
   registerDraftSave,
   batches,
@@ -28,6 +29,7 @@ export function RecordForm({
   lead?: Lead;
   kind: 'academy' | 'student';
   role: string;
+  canDiscount: boolean;
   resumeAdmissionId?: string;
   registerDraftSave?: (save: () => Promise<void>) => void;
   batches: Batch[];
@@ -53,6 +55,7 @@ export function RecordForm({
   const [nextRoll, setNextRoll] = useState<string>();
   const [programFees, setProgramFees] = useState<{ batchId: string; standardFeePaise: number | null; registrationFeePaise: number | null; installmentTemplate: { due: string; shareBps: number }[] | null; status: 'OPEN' | 'CLOSED' }[]>([]);
   const [batchId, setBatchId] = useState('');
+  const [selectedProgram, setSelectedProgram] = useState('');
   const [discount, setDiscount] = useState('');
   const [discountPercent, setDiscountPercent] = useState('');
   const [percentError, setPercentError] = useState('');
@@ -69,6 +72,7 @@ export function RecordForm({
   const formRef = useRef<HTMLFormElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initial = (name: string) => typeof restored?.[name] === 'string' ? restored[name] as string : undefined;
+  const program = selectedProgram || batches.find(b => b.id === batchId)?.program || '';
   const restoredFees = Array.isArray(restored?.fees) ? restored.fees.filter((fee): fee is { amount: string; due: string } => !!fee && typeof fee.amount === 'string' && typeof fee.due === 'string') : [];
   const basePaise = programFees.find(p => p.batchId === batchId)?.standardFeePaise;
   const registrationFeePaise = programFees.find(p => p.batchId === batchId)?.registrationFeePaise;
@@ -189,6 +193,7 @@ export function RecordForm({
     }
     const payload: Record<string, unknown> = formPayload(e.currentTarget);
     if (student) {
+      delete payload.programChoice;
       if (!discount) { delete payload.discountAmount; delete payload.discountReason; }
       if (discount) {
         payload.discountAmount = discount;
@@ -469,13 +474,23 @@ export function RecordForm({
                     <Field name="name" label="Student name" defaultValue={initial('name') ?? lead?.name} />
 
                     <SelectField
+                      label="Program"
+                      name="programChoice"
+                      defaultValue={program}
+                      onValueChange={value => { setSelectedProgram(value); setBatchId(''); setDiscount(''); setDiscountApprovalId(''); setDiscountStatus(''); }}
+                      required
+                      placeholder="Choose a program first"
+                      options={[...new Set(batches.map(b => b.program))].sort().map(value => ({ value, label: value }))}
+                    />
+                    <SelectField
+                      key={program}
                       label="Batch"
                       name="batchId"
                       defaultValue={initial('batchId')}
                       onValueChange={value => { setBatchId(value); setDiscount(''); setDiscountPercent(''); setPercentError(''); setDiscountApprovalId(''); setDiscountStatus(''); setRequestId(''); }}
                       required
                       placeholder="Select a batch"
-                      options={batches.map((b) => ({
+                      options={batches.filter(b => b.program === program).map((b) => ({
                         value: b.id,
                         label: b.name + ' \u00b7 ' + b.program + (programFees.find(p => p.batchId === b.id)?.status === 'CLOSED' ? ' · Closed' : ''),
                       }))}
@@ -557,7 +572,7 @@ export function RecordForm({
                     <strong className="block">Suggested admission payment: ₹{(Math.min(registrationFeePaise, Math.max(0, basePaise - discountPaise)) / 100).toFixed(2)}</strong>
                     <span className="text-slate-600">Included in the program fee. After admission, Academy Admin records the received payment and the remaining balance updates automatically. No payment is marked received on this form.</span>
                   </div>}
-                  {basePaise != null && <div className="grid gap-3 rounded-xl border border-slate-200 p-4">
+                  {basePaise != null && canDiscount && <div className="grid gap-3 rounded-xl border border-slate-200 p-4">
                     <p className="text-sm font-semibold">Program discount</p>
                     <p className="text-xs text-slate-600">Program fee: ₹{(basePaise / 100).toFixed(2)}. Leave discount blank when none applies.</p>
                     <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">

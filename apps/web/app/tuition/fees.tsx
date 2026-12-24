@@ -14,6 +14,7 @@ import { FeeTotals } from './fee-totals';
 import { FeeTable } from './fee-table';
 import { DiscountRequests } from './discount-requests';
 import { DiscountReport } from './discount-report';
+import { ProgramReport } from './program-report';
 import { type Report, defaults, getReport, statuses, download } from './report';
 
 const Details = dynamic(() => import('../students/directory').then((m) => m.Details), {
@@ -85,6 +86,7 @@ export default function Fees({ revision, brand, batches, refresh, initial = '', 
     <>
     {!dashboard && <DiscountRequests batches={batches} />}
     {!dashboard && <DiscountReport />}
+    {!dashboard && <ProgramReport />}
     <Panel
       title={dashboard ? 'Fee overview' : 'Fee register'}
       subtitle={

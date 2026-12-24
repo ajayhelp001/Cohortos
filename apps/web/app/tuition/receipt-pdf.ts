@@ -55,13 +55,13 @@ export async function downloadReceipt(payment: Payment, fields: string[][], colo
     color: rgb(0.03, 0.45, 0.29),
   });
   for (const [i, [key, value]] of fields.entries()) {
-    const y = 548 - i * 48;
-    text(key, y, 12, false, false, muted);
+    const y = 558 - i * 32;
+    text(key, y, 11, false, false, muted);
     if (i === 0 || /[^\x20-\x7e₹\u00a0\u202f]/.test(value)) await name(value, y - 7, 13, 310, true);
     else text(value, y, 12, true, true);
     page.drawLine({
-      start: { x: 50, y: y - 16 },
-      end: { x: 545, y: y - 16 },
+      start: { x: 50, y: y - 11 },
+      end: { x: 545, y: y - 11 },
       color: line,
       thickness: 1,
     });
