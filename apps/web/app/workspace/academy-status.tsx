@@ -1,21 +1,15 @@
 import { ConfirmAction } from '../shared/confirm-action';
-import { Power } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import type { Academy } from '../shared/types';
-import { subtle } from '../students/admission-fields';
 import { SelectField } from '../shared/select-field';
 import { useState } from 'react';
+import { Power } from 'lucide-react';
 
-export function AcademyStatus({ academy, refresh }: { academy: Academy; refresh: () => Promise<void> }) {
+type Props = { academy: Academy; refresh: () => Promise<void> };
+
+export function AcademyType({ academy, refresh }: Props) {
   const [busy, setBusy] = useState(false);
-  const action = academy.active ? 'Deactivate' : 'Activate';
-  async function change() {
-    await api('academies/status', 'POST', { id: academy.id, active: !academy.active });
-    toast.success(academy.name + (academy.active ? ' deactivated' : ' activated'));
-
-    await refresh().catch(() => toast.error('Saved. Refresh to see the latest status.'));
-  }
   async function setType(value: string) {
     if (!value || value === academy.instituteType || busy) return;
     setBusy(true);
@@ -27,30 +21,37 @@ export function AcademyStatus({ academy, refresh }: { academy: Academy; refresh:
     finally { setBusy(false); }
   }
   return (
-    <div className="min-w-[200px] max-w-40 whitespace-normal space-y-2">
-      <SelectField name={'instituteType-' + academy.id} label="Institute type" defaultValue={academy.instituteType ?? ''}
+    <div className="w-[180px] whitespace-normal">
+      <SelectField name={'instituteType-' + academy.id} label={'Institute type for ' + academy.name} hideLabel defaultValue={academy.instituteType ?? ''}
         placeholder="Choose type" onValueChange={value => void setType(value)}
         options={[{value:'JEE',label:'JEE'},{value:'NEET',label:'NEET'},{value:'JEE_NEET',label:'JEE + NEET'}]} />
-      <div className="flex items-center gap-3">
-        <span className={academy.active ? 'text-emerald-700' : 'text-rose-700'}>
-          {academy.active ? 'Active' : 'Inactive'}
-        </span>
-        <ConfirmAction
-          key={action}
-          label={action}
-          danger={academy.active}
-          icon={<Power size={15} />}
-          title={action + ' ' + academy.name + '?'}
-          run={change}
-          className={
-            academy.active ? undefined : subtle + ' inline-flex items-center gap-2 text-emerald-700'
-          }
-        >
-          {academy.active
-            ? 'Everyone in this academy will be signed out. Records and credits will be preserved.'
-            : 'Members of this academy will be able to sign in again.'}
-        </ConfirmAction>
-      </div>
     </div>
+  );
+}
+
+export function AcademyAccess({ academy, refresh }: Props) {
+  const action = academy.active ? 'Deactivate' : 'Activate';
+  async function change() {
+    await api('academies/status', 'POST', { id: academy.id, active: !academy.active });
+    toast.success(academy.name + (academy.active ? ' deactivated' : ' activated'));
+    await refresh().catch(() => toast.error('Saved. Refresh to see the latest status.'));
+  }
+  return (
+    <ConfirmAction
+      key={academy.id + '-' + academy.active}
+      label={academy.active ? 'Active' : 'Inactive'}
+      title={action + ' ' + academy.name + '?'}
+      run={change}
+      danger={academy.active}
+      switchState={academy.active}
+      confirmLabel={action}
+      confirmIcon={<Power size={15} aria-hidden="true" />}
+      icon={<span aria-hidden="true" className={'relative block h-6 w-10 shrink-0 rounded-full transition-colors ' + (academy.active ? 'bg-emerald-600' : 'bg-slate-300')}><span className={'absolute left-0 top-1 size-4 rounded-full bg-white shadow-sm transition-transform ' + (academy.active ? 'translate-x-5' : 'translate-x-1')} /></span>}
+      className={'inline-flex min-h-10 min-w-[116px] items-center gap-2.5 rounded-lg px-1 text-sm font-medium transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] ' + (academy.active ? 'text-emerald-700' : 'text-slate-600')}
+    >
+      {academy.active
+        ? 'Everyone in this academy will be signed out. Records and credits will be preserved.'
+        : 'Members of this academy will be able to sign in again.'}
+    </ConfirmAction>
   );
 }

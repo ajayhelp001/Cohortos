@@ -889,6 +889,10 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     try {
       const rollIdentity=await instituteDb.publicIdentity.findFirst({where:{tenantId:id,code:thirdStudent.enrollment},select:{kind:true}});
       assert.equal(rollIdentity?.kind,'EID');
+      const welcomeMail=await instituteDb.mailOutbox.findFirst({where:{tenantId:id,template:'ACADEMY_REGISTERED'}});
+      assert.equal(welcomeMail?.recipient,'new@example.test');
+      assert.equal(welcomeMail?.status,'PENDING');
+      assert(!welcomeMail.payload.includes('New test academy'),'queued content must be encrypted');
       const subjects=await instituteDb.subject.findMany({where:{tenantId:id},select:{name:true}});
       assert.deepEqual(subjects.map(s=>s.name).sort(),['Botany','Chemistry','Physics','Zoology']);
       assert.equal(await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'BATCH'}}),3);
@@ -1343,8 +1347,9 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('papers/defaults',403,admin);
     await call('papers/defaults',403,owner.cookie);
     const facultyTemplates=(await call('papers/defaults',200,faculty)).data;
-    assert.equal(facultyTemplates.instituteType,'JEE_NEET');
+    assert.equal(facultyTemplates.instituteType,null);
     assert(Array.isArray(facultyTemplates.templates));
+    assert.equal(facultyTemplates.templates.length,0);
     assert(facultyTemplates.templates.every(item=>item.subject&&Number.isInteger(item.marks)&&Number.isInteger(item.penalty)));
     const visible=(await call('students',200,faculty)).data;
     assert(visible.some(row=>row.id===child.id));

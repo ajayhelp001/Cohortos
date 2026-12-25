@@ -66,6 +66,9 @@ async function verify(){
       console.log('Restore and ordered dump comparison passed:',file);
       const legacy=mysql('SELECT id, enrollment FROM Student ORDER BY id','restored');
       const legacyAcademies=mysql('SELECT id, slug, active, school FROM Tenant ORDER BY id','restored');
+      const hadInstituteType=mysql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='restored' AND table_name='Tenant' AND column_name='instituteType'")!=='0';
+      const originalInstituteTypes=hadInstituteType
+        ? mysql("SELECT id, COALESCE(instituteType, '') FROM Tenant ORDER BY id",'restored') : null;
       if(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='restored' AND table_name='_prisma_migrations'")==='0'){
         prisma('restored','migrate','resolve','--applied','00000000000000_baseline');
       }
@@ -73,7 +76,11 @@ async function verify(){
       diff('restored');
       if(mysql('SELECT id, enrollment FROM Student ORDER BY id','restored')!==legacy)throw Error('Enrollment changed');
       if(mysql('SELECT id, slug, active, school FROM Tenant ORDER BY id','restored')!==legacyAcademies)throw Error('Existing academy records changed');
-      if(mysql('SELECT COUNT(*) FROM Tenant WHERE instituteType IS NOT NULL','restored')!=='0')throw Error('Existing academy type was guessed');
+      if(hadInstituteType){
+        if(mysql("SELECT id, COALESCE(instituteType, '') FROM Tenant ORDER BY id",'restored')!==originalInstituteTypes)
+          throw Error('Existing academy type changed');
+      }else if(mysql('SELECT COUNT(*) FROM Tenant WHERE instituteType IS NOT NULL','restored')!=='0')
+        throw Error('Existing academy type was guessed');
       if(mysql('SELECT COUNT(*) FROM Membership m LEFT JOIN PublicIdentity p ON p.tenantId=m.tenantId AND p.memberId=m.id WHERE p.id IS NULL','restored')!=='0')throw Error('Missing member ID');
       console.log('Upgrade rehearsal passed with original enrollments and member login IDs');
     }

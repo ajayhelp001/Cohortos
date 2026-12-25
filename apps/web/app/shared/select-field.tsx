@@ -12,6 +12,7 @@ export function SelectField({
   onValueChange,
   defaultValue,
   required = false,
+  hideLabel = false,
 }: {
   name: string;
   label: string;
@@ -20,6 +21,7 @@ export function SelectField({
   onValueChange?: (value: string) => void;
   defaultValue?: string;
   required?: boolean;
+  hideLabel?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -122,7 +124,7 @@ export function SelectField({
 
   return (
     <div className="relative grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">
-      <label id={id + '-label'} htmlFor={id}>
+      <label id={id + '-label'} htmlFor={id} className={hideLabel ? 'sr-only' : undefined}>
         {label}
       </label>
       <input

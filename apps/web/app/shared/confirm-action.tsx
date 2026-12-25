@@ -13,6 +13,9 @@ type Props = {
   icon?: ReactNode;
   disabled?: boolean;
   className?: string;
+  switchState?: boolean;
+  confirmLabel?: string;
+  confirmIcon?: ReactNode;
 };
 
 export function ConfirmAction({
@@ -24,6 +27,9 @@ export function ConfirmAction({
   icon = <Trash2 size={15} />,
   disabled,
   className,
+  switchState,
+  confirmLabel,
+  confirmIcon,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,6 +39,8 @@ export function ConfirmAction({
       <button
         type="button"
         aria-haspopup="dialog"
+        role={switchState === undefined ? undefined : 'switch'}
+        aria-checked={switchState}
         disabled={disabled || busy}
         className={
           className ??
@@ -55,8 +63,8 @@ export function ConfirmAction({
             close={() => setOpen(false)}
             button={
               <>
-                {icon}
-                {label}
+                {confirmIcon ?? icon}
+                {confirmLabel ?? label}
               </>
             }
             submit={async (event) => {

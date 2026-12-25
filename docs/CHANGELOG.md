@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-25 - Academy access table
+
+- Split institute type and academy access into separate columns. Replaced the status action with an accessible Active/Inactive switch that retains the existing confirmation dialog and backend status checks.
+
+## 2026-12-25 - Phase 2 mail foundation
+
+- Added an encrypted, retryable Brevo SMTP outbox for company transactional email. Academy creation queues a registration notice. Live SMTP delivery and setup-link templates remain gated by provider and onboarding work.
+
 ## 2026-12-15 - Integration decisions
 
 Recorded the approved provider list, settings permissions, phase boundaries and connection verification rules. Documentation only.

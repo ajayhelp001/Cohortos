@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import nodemailer from 'nodemailer';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' |
   'PARTNER_REGISTERED' | 'SETUP_LINK_RESEND' | 'AUTHENTICATOR_RESET' |
@@ -17,9 +17,22 @@ const subjects: Record<MailTemplate, string> = {
   CREDIT_RECEIPT: 'Your CohortOS credit receipt',
   PAYOUT_PAID: 'Your CohortOS payout',
 };
+const mailKey = () => Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
+function seal(text: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', mailKey(), iv);
+  const bytes = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), bytes]).toString('base64');
+}
+function open(value: string) {
+  const bytes = Buffer.from(value, 'base64');
+  const cipher = createDecipheriv('aes-256-gcm', mailKey(), bytes.subarray(0, 12));
+  cipher.setAuthTag(bytes.subarray(12, 28));
+  return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8');
+}
 
-// Only a vetted template identifier and non-secret display text enter the queue.
-// Setup links and financial details need their own encrypted payload design before use.
+// Keep message content encrypted at rest. Callers must use vetted template IDs;
+// sensitive setup links also need one-time, expiring tokens at their source.
 export async function enqueueMail(
   tx: Prisma.TransactionClient,
   data: { tenantId?: string; recipient: string; template: MailTemplate; text: string },
@@ -29,43 +42,49 @@ export async function enqueueMail(
   if (data.text.length > 4000) throw new Error('Mail content is too long');
   return tx.mailOutbox.create({ data: {
     tenantId: data.tenantId, recipient: data.recipient.toLowerCase(), template: data.template,
-    payload: JSON.stringify({ text: data.text }),
+    payload: seal(data.text),
   } });
 }
 
 export function mailReady() {
-  return !!(process.env.BREVO_SMTP_LOGIN && process.env.BREVO_SMTP_KEY &&
+  return process.env.BREVO_MAIL_ENABLED === 'true' && process.env.NODE_ENV === 'production' &&
+    !!(process.env.BREVO_SMTP_LOGIN && process.env.BREVO_SMTP_KEY &&
     process.env.BREVO_FROM_EMAIL && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.BREVO_FROM_EMAIL));
 }
 
 export async function drainMailOutbox(db: PrismaClient) {
   if (!mailReady()) return 0;
+  await db.mailOutbox.updateMany({
+    where: { status: 'SENDING', attempts: { gte: 5 }, nextAttemptAt: { lte: new Date() } },
+    data: { status: 'FAILED', lastError: 'Delivery interrupted; review before retrying.' },
+  });
+  const rows = await db.mailOutbox.findMany({
+    where: { status: { in: ['PENDING', 'RETRY', 'SENDING'] }, nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
+    orderBy: { createdAt: 'asc' }, take: 10,
+  });
+  if (!rows.length) return 0;
   const transporter = nodemailer.createTransport({
     host: 'smtp-relay.brevo.com', port: 587, secure: false,
     requireTLS: true, tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
     auth: { user: process.env.BREVO_SMTP_LOGIN!, pass: process.env.BREVO_SMTP_KEY! },
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
   });
-  const rows = await db.mailOutbox.findMany({
-    where: { status: { in: ['PENDING', 'RETRY'] }, nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
-    orderBy: { createdAt: 'asc' }, take: 10,
-  });
   let sent = 0;
   for (const row of rows) {
     const claimed = await db.mailOutbox.updateMany({
       where: { id: row.id, status: row.status, attempts: row.attempts },
-      data: { status: 'SENDING', attempts: { increment: 1 } },
+      data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
     });
     if (!claimed.count) continue;
     try {
       const subject = subjects[row.template as MailTemplate];
       if (!subject) throw new Error('Unsupported template');
-      const payload = JSON.parse(row.payload) as { text?: unknown };
-      if (typeof payload.text !== 'string' || payload.text.length > 4000) throw new Error('Invalid template payload');
+      const body = open(row.payload);
+      if (body.length > 4000) throw new Error('Invalid template payload');
       await transporter.sendMail({
         from: { name: 'CohortOS', address: process.env.BREVO_FROM_EMAIL! },
-        to: row.recipient, subject, text: payload.text,
-        messageId: `<${createHash('sha256').update(row.id).digest('hex')}@cohortos.local>`,
+        to: row.recipient, subject, text: body,
+        messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${process.env.BREVO_FROM_EMAIL!.split('@')[1]}>`,
       });
       await db.mailOutbox.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
       sent++;
