@@ -44,9 +44,9 @@ function reject(): never {
 }
 
 // Count in-flight requests before hashing. Keep successful logins out of failure budgets.
-export async function reserveLogin(db: PrismaClient, ip: string, identifier: string) {
-  const network = authDigest('rate-ip', ip);
-  const identity = authDigest('rate-identity', ip, identifier);
+export async function reserveLogin(db: PrismaClient, ip: string, identifier: string, company = false) {
+  const network = authDigest(company ? 'company-rate-ip' : 'rate-ip', ip);
+  const identity = authDigest(company ? 'company-rate-identity' : 'rate-identity', ip, identifier);
   const now = new Date();
   const until = new Date(now.getTime() + windowMs);
   async function reserve(tx: Prisma.TransactionClient, key: string, limit: number) {
@@ -59,8 +59,8 @@ export async function reserveLogin(db: PrismaClient, ip: string, identifier: str
     return row;
   }
   const rows = await db.$transaction(async (tx) => [
-    await reserve(tx, network, 120),
-    await reserve(tx, identity, 12),
+    await reserve(tx, network, company ? 20 : 120),
+    await reserve(tx, identity, company ? 5 : 12),
   ]);
   let released = false;
   return async () => {

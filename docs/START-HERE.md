@@ -10,16 +10,16 @@ These links fill the academy and demo ID in development. The session and server 
 
 | Open login | Academy slug | Login ID | Additional step |
 | --- | --- | --- | --- |
-| [Company owner](http://localhost:3000/?academy=platform&portal=owner) | platform | owner@cohortos.test | OTP |
-| [Institute admin](http://localhost:3000/?academy=demo&portal=admin) | demo | DEMO-AID-0001 | OTP |
-| [Faculty](http://localhost:3000/?academy=demo&portal=faculty) | demo | DEMO-FID-0001 | Password |
-| [Student](http://localhost:3000/?academy=demo&portal=student) | demo | DEMO-EID-0001 | Password |
-| [Parent](http://localhost:3000/?academy=demo&portal=parent) | demo | DEMO-PID-0001 | Password |
-| [Admissions staff](http://localhost:3000/?academy=demo&portal=staff) | demo | DEMO-SID-0001 | Activation pending. Use Create password with the registered mobile and choose a password. |
-| [Apex admin](http://localhost:3000/?academy=apex&portal=admin) | apex | APEX-AID-0001 | OTP |
-| [Apex faculty](http://localhost:3000/?academy=apex&portal=faculty) | apex | APEX-FID-0001 | Password |
-| [Apex student](http://localhost:3000/?academy=apex&portal=student) | apex | APEX-EID-0001 | Password |
-| [Apex parent](http://localhost:3000/?academy=apex&portal=parent) | apex | APEX-PID-0001 | Password |
+| [Company owner](http://localhost:3000/panel) | platform | owner@cohortos.test | Password plus authenticator after setup; initial local enrollment uses SMS/demo OTP |
+| [Institute admin](http://localhost:3000/demo) | demo | DEMO-AID-0001 | Password plus authenticator after setup |
+| [Faculty](http://localhost:3000/demo) | demo | DEMO-FID-0001 | Password |
+| [Student](http://localhost:3000/demo) | demo | DEMO-EID-0001 | Password |
+| [Parent](http://localhost:3000/demo) | demo | DEMO-PID-0001 | Password |
+| [Admissions staff](http://localhost:3000/demo) | demo | DEMO-SID-0001 | Activation pending. Use Create password with the registered mobile and choose a password. |
+| [Apex admin](http://localhost:3000/apex) | apex | APEX-AID-0001 | Password plus authenticator after setup |
+| [Apex faculty](http://localhost:3000/apex) | apex | APEX-FID-0001 | Password |
+| [Apex student](http://localhost:3000/apex) | apex | APEX-EID-0001 | Password |
+| [Apex parent](http://localhost:3000/apex) | apex | APEX-PID-0001 | Password |
 
 In local demo mode use 123456 only when the dialog displays the demo notice. A live provider requires a fresh SMS. Keep recovery codes private. Production academy domains are a separate rollout.
 

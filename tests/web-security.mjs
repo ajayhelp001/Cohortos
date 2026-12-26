@@ -50,6 +50,8 @@ export async function verifyWebSecurity(directory) {
     }
 
     const first = await inspect(response, '()');
+    assert.equal((await fetch(origin+'/panel')).status,200);
+    assert.equal((await fetch(origin+'/referral')).status,200);
     const second = await inspect(await fetch(origin, { headers: { 'Content-Security-Policy': "script-src 'nonce-forged'" } }), '()');
     assert.notEqual(first, second, 'Nonces cannot be reused across documents');
     assert.notEqual(second, 'forged');

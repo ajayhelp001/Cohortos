@@ -300,6 +300,7 @@ model MailOutbox {
   tenantId String?
   recipient String @db.VarChar(254)
   template String @db.VarChar(64)
+  deliveryScope String @default("LOCAL_PREVIEW") @db.VarChar(20)
   payload String @db.Text
   status String @default("PENDING") @db.VarChar(16)
   attempts Int @default(0)
@@ -310,6 +311,25 @@ model MailOutbox {
   tenant Tenant? @relation(fields: [tenantId], references: [id])
   @@index([status,nextAttemptAt])
   @@index([tenantId,createdAt])
+}
+
+model CompanyMailConfig {
+  id String @id @db.VarChar(16)
+  smtpLogin String @db.VarChar(254)
+  encryptedKey String @db.Text
+  senderEmail String @db.VarChar(254)
+  senderName String @db.VarChar(120)
+  enabled Boolean @default(false)
+  testMailId String? @db.VarChar(191)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+}
+
+model CompanyAuditEvent {
+  id String @id @default(cuid())
+  actorId String
+  action String @db.VarChar(80)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  @@index([createdAt])
 }
 
 enum IdentityKind {

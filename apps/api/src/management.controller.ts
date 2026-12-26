@@ -31,7 +31,7 @@ const password = z.string().min(12).max(128);
 const slug = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/)
-  .refine((x) => x !== 'platform' && (process.env.NODE_ENV !== 'production' || !demoAcademySlugs.includes(x)), 'This academy code is reserved.');
+  .refine((x) => !['platform', 'panel', 'referral'].includes(x) && (process.env.NODE_ENV !== 'production' || !demoAcademySlugs.includes(x)), 'This academy code is reserved.');
 const batchFields = z.strictObject({ name: label, program: label });
 const batchLinks = {
   terms: true,

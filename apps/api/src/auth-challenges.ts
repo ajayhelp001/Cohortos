@@ -16,7 +16,7 @@ type ChallengeInput = {
 };
 
 const state = (user: User) => authDigest('challenge-state', user.id, user.passwordHash, user.mobile,
-  user.pending, user.verified, user.recovery, user.platformOwner);
+  user.pending, user.verified, user.recovery, user.totp, user.platformOwner);
 const ticketId = (ticket: string) => authDigest('challenge-ticket', ticket);
 const codeDigest = (id: string, code: string) => authDigest('challenge-code', id, code);
 const expired = () => new UnauthorizedException('This code has expired or was already used. Request a new code.');

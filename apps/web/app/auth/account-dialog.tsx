@@ -7,7 +7,9 @@ import { ValidatedForm, Input, Notice, Hint } from '../shared/feedback';
 import { Checkbox } from '../shared/checkbox';
 import { SelectField } from '../shared/select-field';
 import { useDialogMotion } from '../shared/use-dialog-motion';
+import { QRCodeSVG } from 'qrcode.react';
 import { PasswordFields } from './password-fields';
+import { OtpBoxes } from './otp-boxes';
 import { api } from '../shared/request';
 
 export type Challenge = {
@@ -17,15 +19,17 @@ export type Challenge = {
   canRemember?: boolean;
   recoveryOnly?: boolean;
   mockCode?: string;
+  authenticator?: boolean;
 };
 type Devices = {
   role: string;
   roles: string[];
   mobile: string | null;
+  authenticatorEnabled: boolean;
   current: string;
   devices: { id: string; device: string; createdAt: string; role: string }[];
 };
-type Mode = 'activate' | 'reset' | 'mfa' | 'account' | 'bind' | 'grant' | 'password';
+type Mode = 'activate' | 'reset' | 'mfa' | 'account' | 'bind' | 'grant' | 'password' | 'totpSetup';
 const titles = {
   activate: 'Create password',
   password: 'Change password',
@@ -34,6 +38,7 @@ const titles = {
   account: 'Account security',
   bind: 'Verify mobile',
   grant: 'Manage extra roles',
+  totpSetup: 'Set up authenticator',
 };
 const action =
   'min-h-11 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] transition hover:brightness-95 disabled:opacity-60';
@@ -46,7 +51,9 @@ function OtpPrompt({ ticket }: { ticket: Challenge }) {
     );
   return (
     <div className="grid min-w-0 gap-2 rounded-2xl bg-slate-50 p-4 text-sm leading-5" role="status">
-      {ticket.mockCode ? (
+      {ticket.authenticator ? (
+        <span>Open your authenticator app and enter its current six-digit code. Codes change every 30 seconds.</span>
+      ) : ticket.mockCode ? (
         <>
           <span className="font-semibold">Local demo · No SMS sent</span>
           <strong className="font-mono text-2xl tracking-[.25em]">{ticket.mockCode}</strong>
@@ -56,7 +63,7 @@ function OtpPrompt({ ticket }: { ticket: Challenge }) {
           Check your mobile ending in <b>{ticket.last4}</b> for the six-digit code.
         </span>
       )}
-      <span className="text-xs text-slate-600">Valid for 5 minutes. Use only the latest code.</span>
+      <span className="text-xs text-slate-600">{ticket.authenticator ? 'Each code can be used only once.' : 'Valid for 5 minutes. Use only the latest code.'}</span>
     </div>
   );
 }
@@ -125,6 +132,7 @@ export default function Access({
   close,
   success,
   logout,
+  inline = false,
 }: {
   mode: Mode;
   challenge?: Challenge;
@@ -133,6 +141,7 @@ export default function Access({
   close: () => void;
   success?: () => Promise<void>;
   logout?: () => void;
+  inline?: boolean;
 }) {
   const [view, setView] = useState(mode);
   const [details, setDetails] = useState({ academy, identifier, mobile: '' });
@@ -140,10 +149,12 @@ export default function Access({
   const [recover, setRecover] = useState(!!challenge?.recoveryOnly);
   const [codes, setCodes] = useState<string[]>();
   const [info, setInfo] = useState<Devices>();
+  const [authenticatorSetup, setAuthenticatorSetup] = useState<{ secret: string; uri: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { dialog, dismiss, motion } = useDialogMotion();
   useEffect(() => {
+    if (inline) return;
     const node = dialog.current!,
       root = document.documentElement,
       overflow = root.style.overflow;
@@ -153,7 +164,7 @@ export default function Access({
       root.style.overflow = overflow;
       node.close();
     };
-  }, [dialog]);
+  }, [dialog, inline]);
   async function run(task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -177,19 +188,35 @@ export default function Access({
     if (mode === 'account' && view !== 'account') {
       setView('account');
       setTicket(undefined);
+      setAuthenticatorSetup(undefined);
       setError('');
-    } else dismiss(close);
+    } else if (inline) close();
+    else dismiss(close);
   }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     void run(async () => {
       if (codes) {
+        if (view === 'totpSetup') {
+          setCodes(undefined);
+          setAuthenticatorSetup(undefined);
+          setView('account');
+          await refresh();
+          return;
+        }
         await success?.();
         return;
       }
+      if (view === 'totpSetup') {
+        const result = await api<{ codes: string[] }>('totp/confirm', 'POST', { code: data.otp });
+        setCodes(result.codes);
+        toast.success('Authenticator enabled');
+        return;
+      }
       if (view === 'password') {
-        await api('password/change', 'POST', { current: data.current, password: data.password });
+        await api('password/change', 'POST', { current: data.current, password: data.password,
+          ...(info?.authenticatorEnabled ? { totpCode: data.totpCode } : {}) });
         toast.success('Password changed. Other sessions and remembered browsers were removed.');
         setView('account');
         await refresh();
@@ -236,25 +263,14 @@ export default function Access({
       } else dismiss(close);
     });
   }
-  return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="access-title"
-      className={
-        motion +
-        'm-auto max-h-[90dvh] w-[min(94vw,460px)] overflow-y-auto overscroll-contain rounded-3xl bg-white text-left text-slate-900 shadow-2xl backdrop:bg-slate-950/35 backdrop:backdrop-blur-sm'
-      }
-      onCancel={(e) => {
-        e.preventDefault();
-        back();
-      }}
-    >
+  const content = (
+    <>
       <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-white px-5 py-4">
         <ShieldCheck className="text-[var(--brand)]" />
         <h2 className="flex-1 font-display text-lg font-bold" id="access-title">
           {codes ? 'Save your recovery codes' : titles[view]}
         </h2>
-        {!codes && (
+        {!codes && (!inline || view !== 'account') && (
           <button
             aria-label={mode === 'account' && view !== 'account' ? 'Back' : 'Close'}
             onClick={back}
@@ -264,10 +280,12 @@ export default function Access({
           </button>
         )}
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-4 p-4 text-sm sm:p-5">
+      <div className={'grid min-w-0 grid-cols-1 gap-4 text-sm ' + (inline ? 'p-4 sm:p-6' : 'p-4 sm:p-5')}>
         {view === 'account' ? (
           info ? (
-            <div className="grid min-w-0 grid-cols-1 gap-4">
+            <div className={inline ? 'grid min-w-0 gap-4 lg:grid-cols-2' : 'grid min-w-0 grid-cols-1 gap-4'}>
+              <div className={inline ? 'grid min-w-0 content-start gap-4 rounded-2xl border border-slate-200 p-4 sm:p-5' : 'grid min-w-0 content-start gap-4'}>
+              {inline && <h3 className="font-display text-base font-semibold">Sign-in security</h3>}
               <div className="flex items-center gap-2 rounded-2xl bg-slate-50 p-3">
                 <Smartphone size={18} />
                 <span className="flex-1">
@@ -280,6 +298,20 @@ export default function Access({
               <button type="button" className={link} onClick={() => setView('password')}>
                 Change password
               </button>
+              {(info.role === 'ADMIN' || info.role === 'PLATFORM') && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="font-semibold">Authenticator app</p>
+                  <p className="mt-1 text-xs text-slate-600">{info.authenticatorEnabled
+                    ? 'Active. Future sign-ins use a fresh app code or a saved recovery code.'
+                    : 'Add an authenticator app for future sign-ins. Keep your recovery codes offline.'}</p>
+                  {!info.authenticatorEnabled && <button type="button" className={link + ' mt-3 bg-white'} onClick={() => void run(async () => {
+                    setAuthenticatorSetup(await api<{ secret: string; uri: string }>('totp/setup', 'POST'));
+                    setView('totpSetup');
+                  })}>Set up authenticator</button>}
+                </div>
+              )}
+              </div>
+              <div className={inline ? 'grid min-w-0 content-start gap-4 rounded-2xl border border-slate-200 p-4 sm:p-5' : 'grid min-w-0 content-start gap-4'}>
               <strong>Workspace role</strong>
               <div className="flex flex-wrap gap-2">
                 {info.roles.map((role) => (
@@ -356,9 +388,8 @@ export default function Access({
                   Sign out other devices
                 </button>
               )}
-              <button className={action} onClick={logout}>
-                Sign out
-              </button>
+              </div>
+              {!inline && <button className={action} onClick={logout}>Sign out</button>}
             </div>
           ) : (
             !error && 'Loading sessions…'
@@ -394,6 +425,14 @@ export default function Access({
                 </p>
                 <Field name="current" label="Current password" type="password" auto="current-password" />
                 <PasswordFields />
+                {info?.authenticatorEnabled && <OtpBoxes name="totpCode" label="Fresh authenticator code" />}
+              </>
+            ) : view === 'totpSetup' && authenticatorSetup ? (
+              <>
+                <p className="text-sm text-slate-600">Scan this QR in your authenticator app. If you cannot scan it, enter the setup key. This key appears only during setup. After enabling, wait for the next code before signing in again.</p>
+                <div className="mx-auto rounded-xl border border-slate-200 bg-white p-3"><QRCodeSVG value={authenticatorSetup.uri} size={180} marginSize={0} /></div>
+                <div className="rounded-xl bg-slate-50 p-3"><span className="text-xs text-slate-600">Setup key</span><code className="mt-1 block break-all font-mono text-sm font-semibold">{authenticatorSetup.secret}</code></div>
+                <OtpBoxes label="Current authenticator code" />
               </>
             ) : view === 'grant' ? (
               <>
@@ -430,7 +469,7 @@ export default function Access({
                     auto="one-time-code"
                   />
                 ) : (
-                  <Field key="sms" name="otp" label="Verification code" auto="one-time-code" />
+                  <OtpBoxes key="sms" />
                 )}
                 {!recover && ticket?.canRemember && (
                   <Checkbox name="remember" label="Remember this browser for 30 days" description="Only on your personal device. You’ll still need your password." />
@@ -451,7 +490,7 @@ export default function Access({
             ) : ticket ? (
               <>
                 <OtpPrompt ticket={ticket} />
-                <Field name="otp" label="Verification code" auto="one-time-code" />
+                <OtpBoxes />
                 {view !== 'bind' && <PasswordFields />}
                 <button
                   type="button"
@@ -498,6 +537,8 @@ export default function Access({
                 ? 'Please wait…'
                 : codes
                   ? 'I saved my codes · Continue'
+                  : view === 'totpSetup'
+                    ? 'Verify and enable'
                   : view === 'password'
                     ? 'Save new password'
                     : view === 'grant'
@@ -514,6 +555,8 @@ export default function Access({
         )}
         {error && <Notice>{error}</Notice>}
       </div>
-    </dialog>
+    </>
   );
+  if (inline) return <section aria-labelledby="access-title" className="min-w-0 overflow-hidden rounded-[20px] border border-slate-200 bg-white text-left text-slate-900 shadow-sm">{content}</section>;
+  return <dialog ref={dialog} aria-labelledby="access-title" className={motion + 'm-auto max-h-[90dvh] w-[min(94vw,460px)] overflow-y-auto overscroll-contain rounded-3xl bg-white text-left text-slate-900 shadow-2xl backdrop:bg-slate-950/35 backdrop:backdrop-blur-sm'} onCancel={e => { e.preventDefault(); back(); }}>{content}</dialog>;
 }

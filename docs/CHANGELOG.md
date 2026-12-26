@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-26 - Company mail operations
+
+- Added a Company-only Mail page with bounded outbox history, delivery status filters and an audited retry for failed notices. The API omits encrypted message bodies and denies academy users. Sending remains disabled without production Brevo configuration.
+- Ambiguous or interrupted SMTP sends now enter Needs review instead of being retried automatically, avoiding an automatic second copy after possible provider acceptance. SMTP temporary and permanent responses have separate states.
+- Added Platform Owner Settings for encrypted Brevo SMTP credentials, sender identity, bounded test email and gated enable/pause controls. Company mail delivery now reads the saved configuration instead of requiring provider credentials in code or environment variables. The new global company audit table records configuration and switch actions.
+- Company Settings now offers an explicit real Brevo test email from local development. Normal development notices remain previews. The owner sees SMTP acceptance or a safe failure status; automated tests cannot contact Brevo.
+
 ## 2026-12-25 - Academy access table
 
 - Split institute type and academy access into separate columns. Replaced the status action with an accessible Active/Inactive switch that retains the existing confirmation dialog and backend status checks.
@@ -448,3 +455,17 @@ Added one-time academy roll prefixes and transactional PREFIX-YY-00001 student r
 - Phase 1.6: Added academy-specific named Staff roles, custom role editor and starter templates for live rights. Role assignments override legacy flags, update immediately in existing sessions and are audited. Fee viewing and payment collection are separate role rights.
 
 - Staff directory: grouped Manage roles beside Add staff and added distinct Active, Pending activation and Deactivated status badges.
+
+- Phase 2.4: added owner-only Company Mail outbox view and audited failed-mail retry. Mail contents stay encrypted and are never returned by the listing API. Development notices carry a local-preview scope that the production worker will not deliver, even after a database copy. Added a preserving migration, restored-copy rehearsal and security coverage.
+
+- Phase 2.1: added optional encrypted authenticator enrollment for Company Owner and Academy Admin, six-digit TOTP sign-in, one-time recovery codes, replay and lockout protection, and a fresh-code requirement for privileged password changes. Existing accounts retain SMS sign-in until they enroll; no live account was switched by the agent. Scratch security suite passed.
+
+- Phase 2.2 initial version: private Company Owner URL and signed entry cookie (superseded by the stable routes below); separate production `__Host-` session cookie, 30-minute idle expiry, tighter sign-in limits and failed-attempt audit events remain.
+
+- Owner route revision: replaced the random Company URL with `/panel`, scoped academy login to `/<academy-code>`, reserved `/referral` for partner accounts, and removed the signed entry URL requirement. Company Settings now links to authenticator setup; privileged remembered-browser bypass is disabled.
+
+- Added a responsive 404 page with clear navigation for unknown routes and academy codes. The login page remains unchanged.
+
+- Moved shared account security to a full Profile page. Every workspace header now offers My profile and Sign out in an account dropdown; Company Settings links to the same profile controls.
+
+- Expanded the shared Profile page to the workspace width and organized security actions into responsive sections.

@@ -93,10 +93,10 @@ export async function verifyProductionGuards(database, port, output, cwd, env, e
         await wait(250);
       }
       assert(ready, 'Clean production API startup');
-      assert.equal((await fetch(url + '/session', { headers: { Cookie: 'cohortos_session=' + token } })).status, 200);
+      assert.equal((await fetch(url + '/session', { headers: { Cookie: '__Host-cohortos_company=' + token } })).status, 200);
       for (const slug of ['demo', 'apex']) {
         const response = await fetch(url + '/academies', {
-          method: 'POST', headers: { Origin: productionOrigin, Cookie: 'cohortos_session=' + token, 'Content-Type': 'application/json' },
+          method: 'POST', headers: { Origin: productionOrigin, Cookie: '__Host-cohortos_company=' + token, 'Content-Type': 'application/json' },
           body: JSON.stringify({ slug, name: 'Guard fixture', adminName: 'Admin', adminEmail: 'fixture@example.test', adminPassword: randomBytes(24).toString('hex') }),
         });
         assert.equal(response.status, 400, 'Reserved academy code');

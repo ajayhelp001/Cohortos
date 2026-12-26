@@ -138,7 +138,7 @@ function issue(input: HTMLInputElement | HTMLTextAreaElement) {
   if (name === 'birthDate' && value > new Date().toISOString().slice(0, 10))
     return 'Birth date cannot be in the future.';
   if (input.type === 'email' || (name === 'identifier' && value.includes('@'))) {
-    if (input.validity.typeMismatch || !/^\S+@[^@\s]+\.[^@\s]+$/.test(value) || value.length > 180)
+    if (input.validity.typeMismatch || !/^\S+@[^@\s]+\.[^@\s]+$/.test(value) || value.length > (name === 'senderEmail' ? 254 : 180))
       return 'Enter a valid email, such as name@example.com.';
     if (
       name === 'guardianEmail' &&
@@ -187,6 +187,10 @@ function issue(input: HTMLInputElement | HTMLTextAreaElement) {
         logoUrl: 600,
         apiKey: 4000,
         apiSecret: 4000,
+        smtpLogin: 254,
+        smtpKey: 512,
+        senderEmail: 254,
+        senderName: 120,
         reason: 200,
         tagline: 160,
         academy: 50,

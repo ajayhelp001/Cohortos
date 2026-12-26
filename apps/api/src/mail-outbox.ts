@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' |
   'PARTNER_REGISTERED' | 'SETUP_LINK_RESEND' | 'AUTHENTICATOR_RESET' |
-  'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID';
+  'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID' | 'SMTP_TEST';
 
 const subjects: Record<MailTemplate, string> = {
   ACADEMY_REGISTERED: 'Your CohortOS academy registration',
@@ -16,6 +16,7 @@ const subjects: Record<MailTemplate, string> = {
   INVOICE: 'Your CohortOS invoice',
   CREDIT_RECEIPT: 'Your CohortOS credit receipt',
   PAYOUT_PAID: 'Your CohortOS payout',
+  SMTP_TEST: 'CohortOS email delivery test',
 };
 const mailKey = () => Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
 function seal(text: string) {
@@ -30,6 +31,8 @@ function open(value: string) {
   cipher.setAuthTag(bytes.subarray(12, 28));
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8');
 }
+export const encryptMailSecret = seal;
+export const decryptMailSecret = open;
 
 // Keep message content encrypted at rest. Callers must use vetted template IDs;
 // sensitive setup links also need one-time, expiring tokens at their source.
@@ -42,56 +45,136 @@ export async function enqueueMail(
   if (data.text.length > 4000) throw new Error('Mail content is too long');
   return tx.mailOutbox.create({ data: {
     tenantId: data.tenantId, recipient: data.recipient.toLowerCase(), template: data.template,
+    deliveryScope: process.env.NODE_ENV === 'production' ? 'LIVE' : 'LOCAL_PREVIEW',
     payload: seal(data.text),
   } });
 }
 
-export function mailReady() {
-  return process.env.BREVO_MAIL_ENABLED === 'true' && process.env.NODE_ENV === 'production' &&
-    !!(process.env.BREVO_SMTP_LOGIN && process.env.BREVO_SMTP_KEY &&
-    process.env.BREVO_FROM_EMAIL && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.BREVO_FROM_EMAIL));
+export async function mailReady(db: PrismaClient) {
+  if (process.env.NODE_ENV !== 'production') return false;
+  return !!(await db.companyMailConfig.findUnique({ where: { id: 'brevo' }, select: { enabled: true } }))?.enabled;
+}
+
+export function deliveryFailure(error: unknown): 'RETRY' | 'FAILED' | 'UNKNOWN' {
+  const responseCode = typeof error === 'object' && error !== null &&
+    'responseCode' in error ? (error as { responseCode?: unknown }).responseCode : undefined;
+  if (typeof responseCode === 'number' && responseCode >= 400 && responseCode < 500) return 'RETRY';
+  if (typeof responseCode === 'number' && responseCode >= 500 && responseCode < 600) return 'FAILED';
+  // An interrupted connection may have delivered the message already.
+  return 'UNKNOWN';
+}
+export function safeMailFailure(error: unknown) {
+  const responseCode = typeof error === 'object' && error !== null && 'responseCode' in error
+    ? (error as { responseCode?: unknown }).responseCode : undefined;
+  const command = typeof error === 'object' && error !== null && 'command' in error
+    ? (error as { command?: unknown }).command : undefined;
+  if (responseCode === 525) return 'Brevo blocked this computer\'s outbound IP. Authorize it in Brevo Settings > Security > Authorized IPs.';
+  if (responseCode === 535) return 'Brevo rejected the SMTP login or key. Check the SMTP tab credentials, then save and test again.';
+  if (responseCode === 550 || responseCode === 553) return 'Brevo rejected the sender address. Verify the sender or domain in Brevo.';
+  const code = typeof responseCode === 'number' && responseCode >= 400 && responseCode <= 599
+    ? String(responseCode) : '';
+  const stage = typeof command === 'string' && /^(AUTH|MAIL FROM|RCPT TO|DATA)$/i.test(command)
+    ? command.toUpperCase() : '';
+  return code ? `Brevo SMTP ${code}${stage ? ` at ${stage}` : ''}. Check Brevo Transactional logs for this recipient.`
+    : 'Brevo rejected the test. Check Brevo Transactional logs for this recipient.';
+}
+
+// A deliberate owner action can test SMTP from local development. Routine
+// development outbox records remain LOCAL_PREVIEW and never reach this path.
+export async function sendExplicitTest(db: PrismaClient, id: string) {
+  if (process.env.NODE_ENV === 'test') throw new Error('External SMTP is disabled in automated tests.');
+  const config = await db.companyMailConfig.findUnique({ where: { id: 'brevo' } });
+  const row = await db.mailOutbox.findUnique({ where: { id } });
+  if (!config || !row || row.template !== 'SMTP_TEST' || row.deliveryScope !== 'LIVE' || row.status !== 'PENDING')
+    return 'FAILED';
+  const claimed = await db.mailOutbox.updateMany({
+    where: { id, template: 'SMTP_TEST', deliveryScope: 'LIVE', status: 'PENDING' },
+    data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
+  });
+  if (!claimed.count) return 'UNKNOWN';
+  const transport = nodemailer.createTransport({
+    host: 'smtp-relay.brevo.com', port: 587, secure: false, requireTLS: true,
+    tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
+    auth: { user: config.smtpLogin, pass: decryptMailSecret(config.encryptedKey) },
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+  });
+  let accepted = false;
+  try {
+    await transport.sendMail({
+      from: { name: config.senderName, address: config.senderEmail }, to: row.recipient,
+      subject: subjects.SMTP_TEST, text: open(row.payload),
+      messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+    });
+    accepted = true;
+    await db.mailOutbox.update({ where: { id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
+    return 'SENT';
+  } catch (error) {
+    if (accepted) return 'UNKNOWN';
+    const status = deliveryFailure(error);
+    await db.mailOutbox.update({ where: { id }, data: {
+      status: status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+      lastError: status === 'UNKNOWN' ? 'Delivery outcome uncertain; check Brevo logs.' :
+        safeMailFailure(error),
+    } });
+    return status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED';
+  } finally {
+    transport.close();
+  }
 }
 
 export async function drainMailOutbox(db: PrismaClient) {
-  if (!mailReady()) return 0;
+  if (process.env.NODE_ENV !== 'production') return 0;
+  const config = await db.companyMailConfig.findUnique({ where: { id: 'brevo' } });
+  if (!config) return 0;
   await db.mailOutbox.updateMany({
-    where: { status: 'SENDING', attempts: { gte: 5 }, nextAttemptAt: { lte: new Date() } },
-    data: { status: 'FAILED', lastError: 'Delivery interrupted; review before retrying.' },
+    where: { deliveryScope: 'LIVE', status: 'SENDING', nextAttemptAt: { lte: new Date() } },
+    data: { status: 'UNKNOWN', lastError: 'Delivery may have been accepted; review before any manual resend.' },
   });
   const rows = await db.mailOutbox.findMany({
-    where: { status: { in: ['PENDING', 'RETRY', 'SENDING'] }, nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
+    where: { deliveryScope: 'LIVE', status: { in: ['PENDING', 'RETRY'] },
+      ...(config.enabled ? {} : { template: 'SMTP_TEST' }),
+      nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
     orderBy: { createdAt: 'asc' }, take: 10,
   });
   if (!rows.length) return 0;
   const transporter = nodemailer.createTransport({
     host: 'smtp-relay.brevo.com', port: 587, secure: false,
     requireTLS: true, tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
-    auth: { user: process.env.BREVO_SMTP_LOGIN!, pass: process.env.BREVO_SMTP_KEY! },
+    auth: { user: config.smtpLogin, pass: decryptMailSecret(config.encryptedKey) },
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
   });
   let sent = 0;
   for (const row of rows) {
     const claimed = await db.mailOutbox.updateMany({
-      where: { id: row.id, status: row.status, attempts: row.attempts },
+      where: { id: row.id, deliveryScope: 'LIVE', status: row.status, attempts: row.attempts },
       data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
     });
     if (!claimed.count) continue;
+    let accepted = false;
     try {
       const subject = subjects[row.template as MailTemplate];
       if (!subject) throw new Error('Unsupported template');
       const body = open(row.payload);
       if (body.length > 4000) throw new Error('Invalid template payload');
       await transporter.sendMail({
-        from: { name: 'CohortOS', address: process.env.BREVO_FROM_EMAIL! },
+        from: { name: config.senderName, address: config.senderEmail },
         to: row.recipient, subject, text: body,
-        messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${process.env.BREVO_FROM_EMAIL!.split('@')[1]}>`,
+        messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
       });
+      accepted = true;
       await db.mailOutbox.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
       sent++;
-    } catch {
+    } catch (error) {
+      if (accepted) {
+        // Database confirmation failed after SMTP acceptance. Preserve SENDING;
+        // the next run moves it to UNKNOWN without sending a second copy.
+        continue;
+      }
       const attempts = row.attempts + 1;
+      const outcome = deliveryFailure(error);
       await db.mailOutbox.update({ where: { id: row.id }, data: {
-        status: attempts >= 5 ? 'FAILED' : 'RETRY', lastError: 'Delivery failed; review provider settings and logs.',
+        status: outcome === 'RETRY' && attempts < 5 ? 'RETRY' : outcome === 'RETRY' ? 'FAILED' : outcome,
+        lastError: outcome === 'UNKNOWN' ? 'Delivery outcome uncertain; review before any manual resend.' : safeMailFailure(error),
         nextAttemptAt: new Date(Date.now() + Math.min(60, 2 ** attempts) * 60000),
       } });
     }

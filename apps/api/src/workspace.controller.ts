@@ -14,7 +14,7 @@ export class WorkspaceController {
   }
   @Get('public/branding/:slug') async publicBrand(@Param('slug') slug: string) {
     const t = await db.tenant.findUnique({ where: { slug } });
-    if (!t) throw new BadRequestException('Unknown academy');
+    if (!t || !t.active) throw new BadRequestException('Unknown academy');
     return brand(t);
   }
   @Get('session') async session(@Req() req: Request) {

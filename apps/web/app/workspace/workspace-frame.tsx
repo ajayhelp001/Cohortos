@@ -1,15 +1,13 @@
 'use client';
-import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, PanelLeft, LogOut, Menu, X, Building2, Plus, RefreshCw } from 'lucide-react';
+import { ChevronDown, PanelLeft, LogOut, Menu, X, Building2, Plus, RefreshCw, UserRound } from 'lucide-react';
 import { type Branding, type Session } from '../shared/types';
 import { CreditLink } from '../results/credits';
 import { ExamBell } from './exam-bell';
 import { DiscountBell } from './discount-bell';
 import { roles, icons, type Tab, menus } from './navigation';
 import { brandTheme } from '../shared/theme';
-const Access = dynamic(() => import('../auth/account-dialog'));
 export function WorkspaceFrame({
   session,
   brand,
@@ -48,7 +46,21 @@ export function WorkspaceFrame({
   const [loading, setLoading] = useState(false);
   const { role, name, publicId } = session.user;
   const admin = role === 'ADMIN';
-  const [account, setAccount] = useState(false);
+  const [profileMenu, setProfileMenu] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!profileMenu) return;
+    const outside = (event: PointerEvent) => {
+      if (!profileMenuRef.current?.contains(event.target as Node)) setProfileMenu(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setProfileMenu(false); profileTriggerRef.current?.focus(); }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [profileMenu]);
   const links = role === 'STAFF'
     ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : []), ...(session.user.canViewFees ? ['Fees'] : [])] as Tab[])
     : menus[role];
@@ -275,16 +287,16 @@ export function WorkspaceFrame({
           {links
             .filter((t) => t !== 'Overview' && t !== 'Settings' && t !== 'Staff' && t !== 'Fees')
             .map(item)}
-          {admin && (
+          {(admin || role === 'PLATFORM') && (
             <>
               {!small && <p className={label}>Management</p>}
-              {item('Fees')}
-              {item('Staff')}
+              {admin && item('Fees')}
+              {admin && item('Staff')}
               {item('Settings')}
             </>
           )}
         </nav>
-        <div className="flex shrink-0 items-center justify-between border-t p-3 text-sm text-zinc-600">
+        <div className="hidden shrink-0 items-center border-t p-3 text-sm text-zinc-600 lg:flex">
           <button
             className="flex items-center gap-3 rounded-xl p-3 hover:bg-stone-100 max-lg:hidden"
             aria-label={small ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -293,17 +305,6 @@ export function WorkspaceFrame({
             <PanelLeft size={17} />
             {!small && 'Collapse'}
           </button>
-          {!small && (
-            <button
-              className="flex items-center gap-2 rounded-xl p-3 hover:bg-stone-100"
-              aria-label="Sign out"
-              title="Sign out"
-              onClick={logout}
-            >
-              <LogOut size={17} />
-              <span className="lg:hidden">Sign out</span>
-            </button>
-          )}
         </div>
       </aside>
       <main
@@ -384,12 +385,14 @@ export function WorkspaceFrame({
           >
             <RefreshCw size={17} className={loading ? 'motion-safe:animate-spin' : ''} />
           </button>
-          {account && <Access mode="account" close={() => setAccount(false)} logout={logout} />}
+          <div ref={profileMenuRef} className="relative min-w-0 border-l pl-2">
           <button
-            aria-label="Account security"
-            title="Account security"
-            onClick={() => setAccount(true)}
-            className="flex min-w-0 items-center gap-2 border-l pl-2 text-left sm:pr-2"
+            ref={profileTriggerRef}
+            aria-label={`${name}, account menu`}
+            aria-expanded={profileMenu}
+            aria-controls="account-menu"
+            onClick={() => setProfileMenu(open => !open)}
+            className="flex min-h-10 min-w-0 items-center gap-2 rounded-xl px-1 text-left hover:bg-stone-100 sm:pr-2"
           >
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--brand2)] text-xs font-bold text-[var(--ink2)]">
               {name
@@ -405,7 +408,15 @@ export function WorkspaceFrame({
                 {admin ? 'Super Admin' : roles[role]}
               </span>
             </div>
+            <ChevronDown size={15} className={'shrink-0 text-slate-500 transition-transform ' + (profileMenu ? 'rotate-180' : '')} />
           </button>
+          {profileMenu && <div id="account-menu" role="group" aria-label="Account actions" className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/10">
+            <div className="border-b border-slate-100 px-3 py-2 lg:hidden"><b className="block truncate text-sm">{name}</b><span className="text-xs text-slate-500">{admin ? 'Super Admin' : roles[role]}</span></div>
+            <button type="button" onClick={() => { setProfileMenu(false); navigate('Profile'); }} className="flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-medium hover:bg-slate-50 focus-visible:bg-slate-50"><UserRound size={17} />My profile</button>
+            <div className="my-1 border-t border-slate-100" />
+            <button type="button" onClick={() => { setProfileMenu(false); logout(); }} className="flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-medium text-rose-700 hover:bg-rose-50 focus-visible:bg-rose-50"><LogOut size={17} />Sign out</button>
+          </div>}
+          </div>
         </header>
         <div className="px-1 pt-2 lg:px-4 xl:pt-8">
           <div className="mb-3 mt-2 flex items-center justify-between gap-2 text-xs text-zinc-600 xl:hidden">

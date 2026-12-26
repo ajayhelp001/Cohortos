@@ -13,6 +13,8 @@ import {
   Settings,
   Building2,
   ShieldCheck,
+  Mail,
+  UserRound,
 } from 'lucide-react';
 import { type Role } from '../shared/types';
 export const roles = {
@@ -24,11 +26,13 @@ export const roles = {
   PARENT: 'Parent',
 };
 export const icons = {
+  Profile: UserRound,
   Fees: IndianRupee,
   Staff: ShieldCheck,
   Enquiries: ClipboardList,
   Overview: LayoutDashboard,
   Academies: Building2,
+  Mail: Mail,
   'Inactive students': UserRoundX,
   Students: Users,
   Faculty: ContactRound,
@@ -44,7 +48,7 @@ export const icons = {
 export type Tab = keyof typeof icons;
 export const menus: Record<Role, Tab[]> = {
   STAFF: ['Enquiries'],
-  PLATFORM: ['Overview', 'Academies', 'Exams', 'Inactive students'],
+  PLATFORM: ['Overview', 'Academies', 'Mail', 'Exams', 'Inactive students', 'Settings'],
   ADMIN: [
     'Overview',
     'Enquiries',

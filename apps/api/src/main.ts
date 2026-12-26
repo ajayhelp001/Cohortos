@@ -27,6 +27,7 @@ import { StaffRoles } from './staff-roles';
 import { Access, db } from './access';
 import { cleanupAuth } from './auth-challenges';
 import { drainMailOutbox } from './mail-outbox';
+import { MailController } from './mail-controller';
 import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
@@ -88,6 +89,7 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     AttendanceController,
     StudentStatusController,
     Access,
+    MailController,
     Intake,
     StaffRoles,
     Admissions,

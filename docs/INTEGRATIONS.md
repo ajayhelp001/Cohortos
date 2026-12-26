@@ -11,7 +11,8 @@ Group settings by service. Show only relevant fields for the selected provider, 
 | Payment Gateway | Academy Super Admin | Choose Cashfree or Razorpay for direct institute settlement. One selection per institute |
 | SMS Service | Academy Super Admin | 2Factor only, separate institute account |
 | WhatsApp Service | Academy Super Admin | MSG91 only, blocked on Basic |
-| Email Service | Academy Super Admin | Brevo SMTP only, Phase 2 |
+| Company Email Service | Platform Owner | Brevo SMTP only, Phase 2.4; controls company notices |
+| Academy Email Service | Academy Super Admin | Separate Brevo SMTP account when institute mail workflows are implemented |
 | Biometric Attendance | Academy Super Admin | Multiple verified devices per academy, live connections in Phase 2 |
 | Infrastructure | Platform Owner only | Local development storage, Cloudflare R2 production target, encrypted backups and system configuration |
 
@@ -31,6 +32,10 @@ Remove Stripe, direct WhatsApp Cloud API, generic SMS and SMTP entries, OpenAI, 
 ## Phase 2
 
 - **Brevo SMTP** — Default to smtp-relay.brevo.com on port 587 with STARTTLS. Ask for SMTP login, SMTP key, verified sender address and sender name. Provide a test recipient field. Check current account limits before onboarding. Do not promise free production delivery.
+
+  Current Phase 2.4 company-mail foundation stores encrypted notices. Development notices are explicitly local previews and can never be selected by the production SMTP worker or retried into live delivery. A configured sender is not proof of live connectivity; provider testing remains required before enabling customer email.
+
+  Company Mail credentials and sender are now entered by the Platform Owner in Company Settings and encrypted server-side. Saving pauses delivery; production enablement requires a live SMTP test accepted for the latest saved configuration. The owner must check the test inbox. Development only queues local previews. Bounces and delivery reconciliation remain future work.
 - **Biometrics** — Choose company, model and supported connection method before requesting settings. Evaluate eSSL, ZKTeco, Matrix COSEC, Mantra, Realtime, BioMax and Hikvision as candidates. Start with the pilot device. Verify model, firmware, vendor software, licensing and access to documentation. Support only tested methods such as vendor cloud API, ADMS/push, local connector or SDK. Provide file import for other devices. Check device mapping, last sync, duplicate punches, retries and offline recovery. Never collect raw fingerprint or face templates.
 
 ## Before enabling any provider

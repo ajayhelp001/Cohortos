@@ -16,9 +16,12 @@ import { z } from 'zod';
 import type { Request, Response } from 'express';
 import { configuration, configSchema, deliver, demoAllowed, saveSms } from './sms';
 import { lockCalendar, todayIST } from './calendar';
-import { passwordHash, verifyPassword, reserveLogin } from './security';
+import { passwordHash, verifyPassword, reserveLogin, authDigest } from './security';
 import { attemptChallenge, consumeChallenge, issueChallenge, matchesChallenge } from './auth-challenges';
+import { createTotpSecret, matchingTotpStep, readTotpSecret, saveTotpSecret, storedTotp, totpFor } from './totp-security';
 import { validate as read } from './validation';
+const companyCookie = process.env.NODE_ENV === 'production' ? '__Host-cohortos_company' : 'cohortos_company';
+const companySessionMs = 30 * 60 * 1000;
 
 export const db = new PrismaClient({
   log: [],
@@ -39,7 +42,7 @@ function freshCode() {
 }
 const token = () => randomBytes(32).toString('hex');
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
-const digest = (req: Request) => hash(String(req.cookies?.[cookie] || ''));
+const digest = (req: Request) => hash(String(req.cookies?.[companyCookie] || req.cookies?.[cookie] || ''));
 const fail = () =>
   new UnauthorizedException('Invalid credentials, expired code or unavailable account.');
 export const mobile = z
@@ -53,6 +56,36 @@ const account = {
 };
 async function find(academy: string, id: string) {
   const phone = mobile.safeParse(id);
+  // Public IDs are unique only inside an academy. Resolve through the
+  // academy-scoped unique index instead of a nested user/membership search.
+  if (!phone.success && !id.includes('@') && academy !== 'platform') {
+    const tenant = await db.tenant.findUnique({ where: { slug: academy }, select: { id: true, active: true } });
+    if (!tenant?.active) return null;
+    const identity = await db.publicIdentity.findUnique({
+      where: { tenantId_code: { tenantId: tenant.id, code: id.toUpperCase() } },
+      select: { memberId: true },
+    });
+    if (!identity?.memberId) return null;
+    const member = await db.membership.findUnique({
+      where: { tenantId_id: { tenantId: tenant.id, id: identity.memberId } },
+      include: { user: true, student: { select: { deactivatedAt: true, statusVersion: true } } },
+    });
+    if (!member || member.disabledAt || member.student?.deactivatedAt) return null;
+    const { user, ...membership } = member;
+    return { ...user, memberships: [membership] };
+  }
+  if (id.includes('@')) {
+    const user = await db.user.findUnique({
+      where: { email: id.toLowerCase() },
+      include: { memberships: {
+        where: { tenant: { slug: academy, active: true }, disabledAt: null },
+        include: { student: { select: { deactivatedAt: true, statusVersion: true } } },
+      } },
+    });
+    if (!user) return null;
+    if (academy === 'platform') return user.platformOwner ? user : null;
+    return user.memberships.length === 1 && !user.memberships[0].student?.deactivatedAt ? user : null;
+  }
   const scope =
     academy === 'platform'
       ? { platformOwner: true }
@@ -101,6 +134,13 @@ export async function auth(req: Request): Promise<Auth> {
     include: { user: true },
   });
   if (!s || s.role.startsWith('TRUST_') || s.expires <= new Date() || s.user.pending) throw fail();
+  if (s.role === 'PLATFORM') {
+    if (!req.cookies?.[companyCookie] || !s.user.platformOwner) throw fail();
+    if (s.expires.getTime() - Date.now() < 25 * 60 * 1000) {
+      const refreshed = new Date(Date.now() + companySessionMs);
+      await db.loginSession.updateMany({ where: { id: s.id, expires: { gt: new Date() } }, data: { expires: refreshed } });
+    }
+  }
   const base = { userId: s.userId, name: s.user.name, sid: s.id, tenantId: s.tenantId };
   if (!s.tenantId && s.role === 'PLATFORM' && s.user.platformOwner && s.id.startsWith('otp-'))
     return { ...base, role: 'PLATFORM', memberId: null, roles: ['PLATFORM'] };
@@ -143,6 +183,24 @@ async function checkMode(c: AuthChallenge) {
   )
     throw fail();
 }
+const totpLockKey = (userId: string) => authDigest('totp-lock', userId);
+async function totpLocked(userId: string) {
+  const row = await db.rateBucket.findUnique({ where: { key: totpLockKey(userId) } });
+  return !!row && row.count >= 5 && row.until > new Date();
+}
+async function totpFailed(user: User, tenantId: string | null) {
+  const key = totpLockKey(user.id), now = new Date(), until = new Date(now.getTime() + 15 * 60000);
+  await db.$transaction(async tx => {
+    await tx.$executeRaw`INSERT INTO RateBucket (\`key\`,\`count\`,\`until\`) VALUES (${key},1,${until})
+      ON DUPLICATE KEY UPDATE \`count\`=IF(\`until\`<=${now},1,\`count\`+1),
+      \`until\`=IF(\`until\`<=${now},${until},\`until\`)`;
+    const row = await tx.rateBucket.findUniqueOrThrow({ where: { key } });
+    if (row.count === 5) {
+      if (tenantId) await tx.auditEvent.create({ data: { tenantId, actorId: user.id, action: 'AUTHENTICATOR_LOCKED' } });
+      else await tx.companyAuditEvent.create({ data: { actorId: user.id, action: 'AUTHENTICATOR_LOCKED' } });
+    }
+  });
+}
 // A remembered browser is a revocable second factor, never an authenticated session.
 const trustCookie = 'cohortos_browser';
 const trustLifetime = 30 * 24 * 60 * 60 * 1000;
@@ -172,7 +230,7 @@ async function start(
   remember?: 'DEMO' | 'SMS',
 ) {
   const raw = token();
-  const browser = remember && user.verified && user.mobile ? token() : undefined;
+  const browser = role !== 'PLATFORM' && remember && user.verified && user.mobile ? token() : undefined;
   await db.$transaction(async (tx) => {
     if (tenantId) {
       const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM Tenant WHERE id = ${tenantId} AND active = TRUE FOR UPDATE`;
@@ -224,11 +282,16 @@ async function start(
         role,
         digest: hash(raw),
         device: (req.get('user-agent') || 'Browser').slice(0, 180),
-        expires: new Date(Date.now() + 7200000),
+        expires: new Date(Date.now() + (role === 'PLATFORM' ? companySessionMs : 7200000)),
       },
     });
   });
-  res.cookie(cookie, raw, { ...opts, maxAge: 7200000 });
+  res.cookie(role === 'PLATFORM' ? companyCookie : cookie, raw, {
+    ...opts, sameSite: role === 'PLATFORM' ? 'strict' : 'lax',
+    ...(role === 'PLATFORM' ? {} : { maxAge: 7200000 }),
+  });
+  if (role === 'PLATFORM') res.clearCookie(cookie, opts);
+  else res.clearCookie(companyCookie, { ...opts, sameSite: 'strict' });
   if (browser) res.cookie(trustCookie, browser, { ...opts, maxAge: trustLifetime });
   return { ok: true };
 }
@@ -267,22 +330,37 @@ export class Access {
       body,
     );
     if (!!x.identifier === !!x.email) throw new BadRequestException();
+    const company = x.academy === 'platform';
     const id = x.identifier || x.email!,
-      release = await reserveLogin(db, req.ip || 'local', id.toLowerCase());
+      release = await reserveLogin(db, req.ip || 'local', id.toLowerCase(), company);
     const u = await find(x.academy, id);
-    if (!(await verifyPassword(x.password, u?.passwordHash)) || !u || u.pending) throw fail();
+    if (company && await db.user.count({ where: { platformOwner: true } }) !== 1) throw fail();
+    if (!(await verifyPassword(x.password, u?.passwordHash)) || !u || u.pending) {
+      if (company) {
+        const owner = await db.user.findFirst({ where: { platformOwner: true }, select: { id: true } });
+        if (owner) await db.companyAuditEvent.create({ data: { actorId: owner.id, action: 'COMPANY_LOGIN_FAILED' } });
+      }
+      throw fail();
+    }
     await release();
     const m = u.memberships[0],
       role = m ? m.role : 'PLATFORM',
       tenantId = m?.tenantId || null;
     if (!m && !(x.academy === 'platform' && u.platformOwner)) throw fail();
     if (role === 'ADMIN' || role === 'PLATFORM') {
-      if (await remembered(req, u, tenantId, role)) return start(req, res, u, tenantId, role, true);
+      const authenticator = storedTotp(u.totp);
+      if (authenticator?.state === 'active') {
+        if (await totpLocked(u.id)) throw fail();
+        return { ticket: await issueChallenge(db, { kind: 'mfa', user: u, role, tenantId }),
+          authenticator: true, canRecover: !!u.recovery && u.recovery !== '[]', canRemember: false };
+      }
+      // Privileged roles use an authenticator once enrolled; never bypass their
+      // second factor with a remembered-browser cookie.
       const data = { kind: 'mfa' as const, user: u, role, tenantId };
       const canRecover = !!u.recovery && u.recovery !== '[]';
       try {
         const sent = await challenge(data, u.verified && u.mobile ? u.mobile : '');
-        return { ...sent, canRecover, canRemember: !!(u.verified && u.mobile) };
+        return { ...sent, canRecover, canRemember: false };
       } catch (error) {
         if (!canRecover) throw error;
         return { ticket: await issueChallenge(db, data), canRecover, recoveryOnly: true };
@@ -293,7 +371,7 @@ export class Access {
   @Post('mfa')
   @HttpCode(200)
   async mfa(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const { ticket, code, remember } = read(
+    const { ticket, code } = read(
       z.strictObject({
         ticket: z.string(),
         code: z.string().trim().max(32),
@@ -304,15 +382,28 @@ export class Access {
     const c = await attemptChallenge(db, ticket);
     if (c.kind !== 'mfa') throw fail();
     const u = c.user;
+    const authenticator = storedTotp(u.totp);
+    if (authenticator?.state === 'active' && await totpLocked(u.id)) throw fail();
     const recovery: string[] = JSON.parse(u.recovery || '[]');
     const backup = recovery.includes(hash(code));
-    if (!backup && !matchesChallenge(c, code))
+    const step = authenticator?.state === 'active' && !backup
+      ? matchingTotpStep(readTotpSecret(authenticator), code, u.lastStep) : null;
+    if (!backup && (authenticator?.state === 'active' ? step === null : !matchesChallenge(c, code))) {
+      if (authenticator?.state === 'active') await totpFailed(u, c.tenantId);
+      if (c.role === 'PLATFORM') await db.companyAuditEvent.create({ data: { actorId: u.id, action: 'COMPANY_MFA_FAILED' } });
       throw new UnauthorizedException('Incorrect code. Check the latest code and try again.');
+    }
     await consumeChallenge(db, c);
-    if (!backup) await checkMode(c);
+    if (authenticator?.state === 'active') {
+      if (step !== null) {
+        const claimed = await db.user.updateMany({ where: { id: u.id, totp: u.totp, lastStep: { lt: step } }, data: { lastStep: step } });
+        if (!claimed.count) throw fail();
+      }
+      await db.rateBucket.deleteMany({ where: { key: totpLockKey(u.id) } });
+    } else if (!backup) await checkMode(c);
     const codes =
       !recovery.length || (backup && recovery.length === 1)
-        ? Array.from({ length: 8 }, () => randomBytes(8).toString('hex'))
+        ? Array.from({ length: authenticator?.state === 'active' ? 10 : 8 }, () => randomBytes(8).toString('hex'))
         : undefined;
     if (codes || backup) {
       const updated = await db.user.updateMany({
@@ -323,8 +414,51 @@ export class Access {
       });
       if (!updated.count) throw fail();
     }
-    const trust = remember && !backup && c.phone === u.mobile ? (c.mock ? 'DEMO' : 'SMS') : undefined;
-    return { ...(await start(req, res, u, c.tenantId, c.role, true, trust)), codes };
+    return { ...(await start(req, res, u, c.tenantId, c.role, true)), codes };
+  }
+  @Post('totp/setup')
+  @HttpCode(200)
+  async setupTotp(@Req() req: Request) {
+    const actor = await auth(req);
+    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN') throw new ForbiddenException();
+    const user = await db.user.findUniqueOrThrow({ where: { id: actor.userId } });
+    if (storedTotp(user.totp)?.state === 'active')
+      throw new BadRequestException('Authenticator is already active. Use a verified reset before replacing it.');
+    const secret = createTotpSecret();
+    const pending = saveTotpSecret('pending', secret);
+    const updated = await db.user.updateMany({ where: { id: user.id, totp: user.totp }, data: { totp: pending } });
+    if (!updated.count) throw fail();
+    const label = actor.tenantId ? `${actor.tenantId}:${user.email || actor.name}` : `owner:${user.email || actor.name}`;
+    return { secret, uri: totpFor(secret, label).toString() };
+  }
+  @Post('totp/confirm')
+  @HttpCode(200)
+  async confirmTotp(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req);
+    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN') throw new ForbiddenException();
+    const { code } = read(z.strictObject({ code: z.string().regex(/^\d{6}$/) }), body);
+    const user = await db.user.findUniqueOrThrow({ where: { id: actor.userId } });
+    const pending = storedTotp(user.totp);
+    if (pending?.state !== 'pending') throw new BadRequestException('Start authenticator setup again.');
+    if (await totpLocked(user.id)) throw fail();
+    const secret = readTotpSecret(pending);
+    const step = matchingTotpStep(secret, code);
+    if (step === null) {
+      await totpFailed(user, actor.tenantId);
+      throw new UnauthorizedException('Incorrect authenticator code. Check the current code and try again.');
+    }
+    const codes = Array.from({ length: 10 }, () => randomBytes(8).toString('hex'));
+    await db.$transaction(async tx => {
+      const changed = await tx.user.updateMany({ where: { id: user.id, totp: user.totp }, data: {
+        totp: saveTotpSecret('active', secret), lastStep: step, recovery: JSON.stringify(codes.map(hash)),
+      } });
+      if (!changed.count) throw fail();
+      await tx.loginSession.deleteMany({ where: { userId: user.id, role: { startsWith: 'TRUST_' } } });
+      await tx.rateBucket.deleteMany({ where: { key: totpLockKey(user.id) } });
+      if (actor.tenantId) await tx.auditEvent.create({ data: { tenantId: actor.tenantId, actorId: user.id, action: 'AUTHENTICATOR_ENABLED' } });
+      else await tx.companyAuditEvent.create({ data: { actorId: user.id, action: 'AUTHENTICATOR_ENABLED' } });
+    });
+    return { codes };
   }
   @Post('password/change')
   @HttpCode(200)
@@ -338,6 +472,7 @@ export class Access {
           .min(12)
           .max(128)
           .refine((v) => !!v.trim()),
+        totpCode: z.string().regex(/^\d{6}$/).optional(),
       }),
       body,
     );
@@ -347,20 +482,33 @@ export class Access {
       throw new UnauthorizedException('Current password is incorrect.');
     await release();
     if (x.current === x.password) throw new BadRequestException('Choose a different password.');
+    const authenticator = storedTotp(user.totp);
+    let step: number | null = null;
+    if (authenticator?.state === 'active') {
+      if (await totpLocked(user.id)) throw fail();
+      step = x.totpCode ? matchingTotpStep(readTotpSecret(authenticator), x.totpCode, user.lastStep) : null;
+      if (step === null) {
+        await totpFailed(user, a.tenantId);
+        throw new UnauthorizedException('Enter a fresh authenticator code to change the password.');
+      }
+    }
     const next = await passwordHash(x.password);
     await db.$transaction(async (tx) => {
       const changed = await tx.user.updateMany({
         where: {
           id: a.userId,
           passwordHash: user.passwordHash,
+          ...(step !== null ? { totp: user.totp, lastStep: { lt: step } } : {}),
           pending: false,
           sessions: { some: { id: a.sid, expires: { gt: new Date() } } },
         },
-        data: { passwordHash: next },
+        data: { passwordHash: next, ...(step !== null ? { lastStep: step } : {}) },
       });
       if (!changed.count) throw fail();
+      if (step !== null) await tx.rateBucket.deleteMany({ where: { key: totpLockKey(user.id) } });
       await tx.loginSession.deleteMany({ where: { userId: a.userId, id: { not: a.sid } } });
       await tx.authChallenge.deleteMany({ where: { userId: a.userId } });
+      if (!a.tenantId) await tx.companyAuditEvent.create({ data: { actorId: a.userId, action: 'ACCOUNT_PASSWORD_CHANGED' } });
       if (a.tenantId)
         await tx.auditEvent.create({
           data: { tenantId: a.tenantId, actorId: a.userId, action: 'ACCOUNT_PASSWORD_CHANGED' },
@@ -507,6 +655,7 @@ export class Access {
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await db.loginSession.deleteMany({ where: { digest: digest(req) } });
     res.clearCookie(cookie, opts);
+    res.clearCookie(companyCookie, { ...opts, sameSite: 'strict' });
     return { ok: true };
   }
   @Get('devices') async devices(@Req() req: Request) {
@@ -523,6 +672,7 @@ export class Access {
       roles: a.roles,
       role: a.role,
       mobile: u.verified ? u.mobile?.slice(-4) : null,
+      authenticatorEnabled: storedTotp(u.totp)?.state === 'active',
     };
   }
   @Post('revoke')

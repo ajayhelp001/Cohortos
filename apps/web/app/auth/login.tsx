@@ -3,7 +3,7 @@ import dynamic from 'next/dynamic';
 import { toast } from 'sonner';
 import { Input, Hint, ValidatedForm, Notice } from '../shared/feedback';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Mail, LockKeyhole, ArrowRight, Layers, Building2, Eye, EyeOff, RefreshCw } from 'lucide-react';
+import { Mail, LockKeyhole, ArrowRight, Layers, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { api } from '../shared/request';
 import { type Challenge } from './account-dialog';
 import { type Branding, type Role } from '../shared/types';
@@ -11,7 +11,7 @@ import { roles } from '../workspace/navigation';
 import { base, brandTheme } from '../shared/theme';
 import { portalDefaults } from './demo-portals';
 const Access = dynamic(() => import('./account-dialog'));
-export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
+export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<void>; portalAcademy: string }) {
   const [access, setAccess] = useState<'activate' | 'reset' | 'mfa'>();
   const [challenge, setChallenge] = useState<Challenge>();
   const [academy, setAcademy] = useState('');
@@ -22,18 +22,16 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    setAcademy(portalAcademy);
     const params = new URLSearchParams(window.location.search);
     const defaults = portalDefaults(params);
-    if (defaults) {
-      setAcademy(defaults.academy);
-      setEmail(defaults.identifier);
-    }
+    if (defaults?.academy === portalAcademy) setEmail(defaults.identifier);
     const setupId = params.get('setup');
-    if (defaults && setupId && /^[A-Za-z0-9-]{3,80}$/.test(setupId)) {
+    if (defaults?.academy === portalAcademy && setupId && /^[A-Za-z0-9-]{3,80}$/.test(setupId)) {
       setEmail(setupId);
       setAccess('activate');
     }
-  }, []);
+  }, [portalAcademy]);
   const slug = academy.trim().toLowerCase();
 
   useEffect(() => {
@@ -53,12 +51,6 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
       clearTimeout(timer);
     };
   }, [slug]);
-
-  function changeAcademy(value: string) {
-    if (value.trim().toLowerCase() !== slug) setBrand(base);
-    setAcademy(value);
-    setError('');
-  }
 
   async function login(e: FormEvent) {
     e.preventDefault();
@@ -139,22 +131,6 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
           <h1 id="login-title">Welcome back</h1>
           <p>Sign in to your workspace</p>
           <ValidatedForm onSubmit={login} aria-busy={busy}>
-            <label htmlFor="academy">Academy code</label>
-            <div className="has-[input[aria-invalid=true]]:!border-rose-500 has-[input[aria-invalid=true]]:!ring-rose-100 flex h-12 items-center gap-3 rounded-xl border border-slate-300 bg-white pl-3 text-slate-500 shadow-sm focus-within:border-[var(--brand)] focus-within:ring-4 focus-within:ring-slate-100 [&_input]:h-full [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-xl [&_input]:pr-2 [&_input]:text-base sm:[&_input]:text-sm [&_input]:text-slate-900 [&_input]:outline-none [&_svg]:size-[18px] [&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
-              <Building2 />
-              <Input
-                id="academy"
-                name="academy"
-                value={academy}
-                onChange={(e) => changeAcademy(e.target.value)}
-                placeholder="Enter your academy code"
-                autoCapitalize="none"
-                spellCheck={false}
-                maxLength={50}
-                required
-              />
-            </div>
-            <Hint name="academy" />
             <label htmlFor="email">User ID, verified mobile or email</label>
             <div className="has-[input[aria-invalid=true]]:!border-rose-500 has-[input[aria-invalid=true]]:!ring-rose-100 flex h-12 items-center gap-3 rounded-xl border border-slate-300 bg-white pl-3 text-slate-500 shadow-sm focus-within:border-[var(--brand)] focus-within:ring-4 focus-within:ring-slate-100 [&_input]:h-full [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-xl [&_input]:pr-2 [&_input]:text-base sm:[&_input]:text-sm [&_input]:text-slate-900 [&_input]:outline-none [&_svg]:size-[18px] [&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
               <Mail />
@@ -172,6 +148,7 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
               />
             </div>
             <Hint name="identifier" />
+            <p className="!mt-1 text-left text-xs text-slate-500">Student: six-digit roll number, including leading zeros. Parent: issued parent ID; one parent account can show multiple children.</p>
             <label htmlFor="password">Password</label>
             <div className="has-[input[aria-invalid=true]]:!border-rose-500 has-[input[aria-invalid=true]]:!ring-rose-100 flex h-12 items-center gap-3 rounded-xl border border-slate-300 bg-white pl-3 text-slate-500 shadow-sm focus-within:border-[var(--brand)] focus-within:ring-4 focus-within:ring-slate-100 [&_input]:h-full [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-xl [&_input]:pr-2 [&_input]:text-base sm:[&_input]:text-sm [&_input]:text-slate-900 [&_input]:outline-none [&_svg]:size-[18px] [&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
               <LockKeyhole />
@@ -216,19 +193,18 @@ export function Login({ onSuccess }: { onSuccess: () => Promise<void> }) {
               Forgot password?
             </button>
           </div>
-          {process.env.NODE_ENV === 'development' && (
+          {process.env.NODE_ENV === 'development' && (portalAcademy === 'platform' || portalAcademy === 'demo') && (
             <details>
               <summary>Local demo accounts</summary>
               <div className="flex flex-wrap gap-2 justify-center mt-3">
                 {(Object.keys(roles) as Role[])
-                  .filter((r) => r !== 'STAFF')
+                  .filter((r) => r !== 'STAFF' && (portalAcademy === 'platform' ? r === 'PLATFORM' : r !== 'PLATFORM'))
                   .map((role) => (
                     <button
                       type="button"
                       disabled={busy}
                       key={role}
                       onClick={(e) => {
-                        changeAcademy(role === 'PLATFORM' ? 'platform' : 'demo');
                         setEmail(
                           role === 'PLATFORM'
                             ? 'owner@cohortos.test'
