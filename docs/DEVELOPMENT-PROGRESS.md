@@ -1,3 +1,75 @@
+# Current phase status • 2026-12-27
+
+This snapshot follows the final task placement in `CohortOS-Master-Build-Plan-2026-12-23.pdf`, section 22, and panel ownership in section 23. Status means local implementation evidence; it is not production or pilot approval.
+
+| Phase/task | Status from current code and recorded evidence |
+| --- | --- |
+| Phase 0 | Reported locally complete in the master plan. Current `npm run check` passed on 2026-12-27; independent production review and operations evidence remain separate release work. |
+| 1.1 Institute type | Implemented and locally tested. |
+| 1.2 Roll and Parent ID | Implemented using six-digit rolls per the later master-plan decision. This conflicts with the current development instruction requiring public student IDs such as `ABC-EID-0001`; reconcile before marking fully closed. |
+| 1.3 Verified registration | Partial. Dual mobile verification and transactional registration are implemented and security-tested. Provider-delivered one-time password setup, live SMS verification and interactive mobile review remain open. |
+| 1.4 Academy login | Implemented and locally tested for shared role-scoped login. Interactive desktop/mobile walkthrough remains open. |
+| 1.5 Legacy activation | Partial. Scoped pending-account inventory and copied setup links exist; provider-delivered setup links and live OTP acceptance remain unverified. |
+| 1.6 Staff roles | Core named roles, active rights and batch scopes are implemented and tested. Future `fees.access_override` and `store.*` rights remain deliberately unavailable until their APIs exist; full role-rights acceptance remains open. |
+| 1.7 Programs and fees | Program fees, discounts, installment defaults, receipts and reports are implemented with local migration/security evidence. |
+| Phase 1 gate | Not formally closed. Core flows have local test evidence; provider-delivered setup/activation acceptance remains unverified. |
+| 2.1 Authenticator | TOTP enrollment/recovery codes and sign-in are implemented for Company Owner and Academy Admin; partner flow is not. This follows the PDF but conflicts with V3 section 17's password plus verified SMS transition decision. |
+| 2.2 Company entry | Complete under the later owner decision: stable `/panel` replaces the PDF's hidden URL. Company session isolation and stricter session handling remain. |
+| 2.3 Authenticator reset | Academy Admin reset and Company Owner backup-code self-recovery are scratch security-tested. A guarded offline Owner procedure for loss of every code is implemented and scratch-tested. Live operational drill, interactive review, Partner reset and provider delivery remain open. |
+| 2.4 Mail | Partial. Encrypted outbox, owner settings, local previews, retry safety and production gating exist. Real Brevo delivery, remaining templates, academy mail, bounce handling and delivery reconciliation are unverified/open. |
+| 2.5 Academy KYC | Partial company academy creation/status controls exist; KYC profile/document upload, review, rejection and activation workflow are not implemented. |
+| 2.6 Company audit | Partial audit event writes exist. Hash chaining, nightly integrity verification and searchable owner audit screen are absent. |
+| 2.7 Partner accounts | Pending. `/referral` is a placeholder; partner records, login and management are absent. |
+| 2.8 Company management | Partial. Academy creation, status and institute-type controls exist; comprehensive view/edit/deactivate for all Phase 2 records depends on KYC and partner work. |
+| Phase 2 gate | Open. KYC activation and the complete company/partner security flow are not demonstrated. Phase 3 remains gated. |
+
+Existing assessment, tuition and learning features were developed under earlier numbering. Per PDF section 22, their presence does not move Phase 3/4 tasks into Phase 1 or close a later phase gate. This audit used the current source and recorded local evidence; the full security suite was not rerun for this status review.
+
+## 2026-12-27 - Phase 2.3 Academy Admin authenticator reset
+
+- Added a Company Owner only administrator inventory and reset dialog. The Owner records the identity verification method, verifier and encrypted notes, confirms the reset and enters a fresh authenticator code. The reset transaction revokes the administrator's sessions, challenges, authenticator and recovery codes, records a company audit event and queues an encrypted email notice. The administrator must enroll a new authenticator before using the workspace. The existing Google Authenticator compatible TOTP setup is reused.
+- Added additive migration `202612270001_authenticator_reset_verification` and applied it to the isolated local `cohortos_transfer` database after an encrypted backup. The existing `cohortos` database was not changed. The test suite now includes owner and academy permission checks, replay denial, session revocation, audit/mail evidence and required re-enrollment assertions.
+- `npm run check` passed Prisma validation, API type checking and isolated Next build. The Mac scratch runner was made portable to XAMPP MariaDB in a disposable data directory. `npm run test:security:scratch` passed clean migrations and the full isolated API suite, including Owner fresh-code and permission checks, administrator session revocation, verification/audit/mail records and required re-enrollment. Reset now requires an actual verified mobile number, not only a verification timestamp.
+- On a case-insensitive Mac volume the scratch MariaDB lowers table names; its Prisma case-sensitive table-name diff is skipped, while migration replay/status and API tests run. The local `db:drift` command similarly reports false table renames. This does not prove zero schema drift on Mac. Live Brevo/2Factor delivery, interactive desktop/mobile review, Partner reset and the V3 section 17 privileged SMS transition remain open. Owner recovery work is recorded below. Do not mark Phase 2.3 or its gate complete.
+
+## 2026-12-27 - Phase 2.3 Company Owner backup-code recovery
+
+- Added a Company Owner only recovery action to Account security. It requires the current password and an unused offline recovery code, then clears the old authenticator and saved codes, revokes every other session and outstanding challenge, records a Company audit event, and limits the surviving session to enrollment. A single-use bridge code is shown once so the Owner can resume enrollment after an interrupted browser session. Confirming a new authenticator replaces that bridge code with a fresh set of 10 recovery codes.
+- `npm run check` passed and `npm run test:security:scratch` passed the full disposable-database suite. Assertions cover role denial, wrong password/code, revocation of another Owner session, the forced-setup gate, one-time bridge-code sign-in, audit evidence and fresh enrollment. This path covers recovery when the Owner still has an offline code; the separate no-code procedure is recorded below. No live Owner account was reset. Interactive review and the V3 SMS transition remain open.
+
+## 2026-12-27 - Phase 2.3 offline Owner recovery procedure
+
+- Added `scripts/recover-owner-offline.mjs` and an operator runbook in `DATABASE-RECOVERY.md` for the case where both the Owner authenticator and all offline codes are lost. Dry run is read-only. Apply requires a recent authenticated encrypted backup, the original integration key, a protected verification case with two distinct reviewers and a separate recovery database principal. It atomically clears the lost authenticator, revokes all sessions/challenges, stores a single-use bridge-code hash and creates a case-linked Company audit event. The bridge code goes to a protected local file, never terminal output; case evidence is encrypted locally.
+- `npm run test:security:scratch` passed on a disposable MariaDB instance. Tests cover dry run, altered-backup refusal, audited apply, case replay refusal, old-session revocation, bridge-code sign-in and new enrollment. The test uses a synthetic authenticated snapshot; a real production restore and operator drill remain open. The script was not applied to any existing Owner account.
+
+## 2026-12-27 - Phase 2.4 paused mail worker
+
+- The background SMTP worker previously selected a queued live `SMTP_TEST` while company delivery was disabled. Pausing mail now makes the worker return without claiming or sending any queued message. Owner-initiated live tests continue through the explicit test endpoint and remain separate from routine delivery.
+- Source change only; the existing disposable mail/security checks cover the surrounding outbox flow. Live SMTP and provider acceptance remain unverified.
+- Explicit SMTP test failures now update only a still-owned `SENDING` claim and distinguish retryable 4xx from permanent 5xx and uncertain outcomes. The explicit test transport and normal batch transport close in `finally`, including database update failures. An accepted test whose status write fails is moved to `UNKNOWN` when possible so it is not resent automatically.
+
+## 2026-12-27 - Phase 2.4 academy admin setup email
+
+- Academy creation no longer accepts or returns an administrator password or a setup code. It records the administrator's registered mobile, creates the account in pending state and queues an encrypted setup email containing a random 48-hour single-use token. Only the token hash is stored in `AcademyAdminSetup`.
+- Opening the link asks the API to send a verification OTP to the recorded mobile. Confirming that code with a new password atomically consumes the link and activates the account. The administrator then signs in with that password and completes the existing privileged authenticator enrollment. Production academy creation is blocked until Company Mail is enabled. Live Brevo/2Factor delivery remains unverified.
+- `npm run check` passed Prisma validation, API type checking and Next build. An encrypted backup preceded deployment of `202612270002_academy_admin_setup_link` to the isolated `cohortos_transfer` database. The existing `cohortos` database was not changed. The security suite was not rerun for this feature slice.
+
+## 2026-12-27 - Phase 2.4 setup link resend
+
+- Added Company Owner resend for a pending academy administrator. A resend invalidates all earlier setup tokens, queues a new encrypted email with a fresh 48-hour token, and records academy and Company audit events. Resends are limited to three in 24 hours with a five-minute cooldown; a row lock serializes simultaneous requests for one administrator.
+- Live SMTP delivery and interactive browser review remain open. The change has not yet been exercised by the automated security suite.
+
+## 2026-12-27 - Phase 2.4 setup flow security validation
+
+- Separated Academy Admin setup challenges from routine Student/Parent activation. Pending administrators cannot use the ordinary activation OTP endpoint to bypass the emailed one-time setup link. Failed setup-token attempts retain their rate-limit count.
+- Updated the isolated security suite to decrypt local-preview setup mail, verify pending-login denial, resend cooldown, old-link invalidation, wrong and consumed token denial, OTP confirmation and successful administrator sign-in. The test-only local OTP fixtures include the scratch academies `third` and `fourth`; production still forbids mock OTP.
+- `npm run check` passed before the ordinary-activation bypass fix; the isolated security suite compiled the final API and passed with the added denial assertion. Scratch migration replay/status passed; the case-sensitive table-name drift check is skipped on this Mac volume. Live Brevo and 2Factor adapter acceptance, first-admin SMS provisioning, and interactive browser review remain open; do not mark the phase gate complete.
+
+## 2026-12-27 - Phase 2.4 first-admin onboarding readiness
+
+- Company Owner can see the pending administrator's setup-mail status and whether the academy has local demo OTP, saved but unverified 2Factor settings, or no available SMS setup path. The resend dialog warns when a local email is only a preview, delivery failed or is uncertain, or SMS verification cannot proceed. The API exposes status metadata only, never the setup token or encrypted mail payload.
+- This is a read-only operational check; it does not provision a shared company SMS key or claim that saved academy credentials are connected. A new live academy still needs its own provider account and a verified first-admin OTP path. `npm run check` and `npm run test:security:scratch` passed, including owner-only access, preview status, migration replay and existing isolation flows. The Mac table-name drift comparison remains skipped on its case-insensitive volume.
+
 # Audit baseline • 2026-12-15
 
 **Integration planning update** — [Provider choices and setup rules](INTEGRATIONS.md) approved on 15 December 2026. Category-based settings and real adapters remain pending. Existing credentials and runtime behavior are unchanged.

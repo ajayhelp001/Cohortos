@@ -14,6 +14,7 @@ const Access = dynamic(() => import('./account-dialog'));
 export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<void>; portalAcademy: string }) {
   const [access, setAccess] = useState<'activate' | 'reset' | 'mfa'>();
   const [challenge, setChallenge] = useState<Challenge>();
+  const [setupToken, setSetupToken] = useState('');
   const [academy, setAcademy] = useState('');
   const [brand, setBrand] = useState<Branding>(base);
   const [email, setEmail] = useState('');
@@ -27,9 +28,10 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
     const defaults = portalDefaults(params);
     if (defaults?.academy === portalAcademy) setEmail(defaults.identifier);
     const setupId = params.get('setup');
-    if (defaults?.academy === portalAcademy && setupId && /^[A-Za-z0-9-]{3,80}$/.test(setupId)) {
-      setEmail(setupId);
+    if (portalAcademy !== 'platform' && setupId && /^[a-f0-9]{64}$/.test(setupId)) {
+      setSetupToken(setupId);
       setAccess('activate');
+      window.history.replaceState(null, '', window.location.pathname);
     }
   }, [portalAcademy]);
   const slug = academy.trim().toLowerCase();
@@ -93,9 +95,11 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
           academy={slug}
           identifier={email}
           challenge={challenge}
+          setupToken={setupToken}
           close={() => {
             setAccess(undefined);
             setChallenge(undefined);
+            setSetupToken('');
           }}
           success={onSuccess}
         />

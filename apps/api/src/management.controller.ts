@@ -10,17 +10,21 @@ import {
   ForbiddenException,
   ConflictException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
-import { demoAcademySlugs, passwordHash } from './security';
+import { demoAcademySlugs, passwordHash, reserveLogin } from './security';
 import { issueId } from './identities';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Auth, auth, db } from './access';
 import { seedInstituteDefaults } from './institute-defaults';
-import { enqueueMail } from './mail-outbox';
+import { enqueueMail, encryptMailSecret, mailReady } from './mail-outbox';
+import { matchingTotpStep, readTotpSecret, storedTotp } from './totp-security';
+import { authDigest } from './security';
+import { configuration, demoAllowed } from './sms';
 import { brand, admin, parse, audit, label } from './controller-utils';
 const email = z
   .string()
@@ -46,6 +50,129 @@ function platform(a: Auth) {
 }
 @Controller()
 export class ManagementController {
+  @Get('academies/:id/admin-authenticators')
+  async adminAuthenticators(@Req() req: Request, @Param('id') id: string) {
+    platform(await auth(req));
+    const academy = await db.tenant.findUnique({ where: { id }, select: { id: true } });
+    if (!academy) throw new NotFoundException('Academy not found.');
+    const rows = await db.publicIdentity.findMany({
+      where: { tenantId: id, kind: 'AID', member: { role: 'ADMIN', disabledAt: null } },
+      select: { code: true, member: { select: { user: { select: {
+        name: true, email: true, totp: true, mobile: true, verified: true, mobileVerifiedAt: true,
+        pending: true,
+      } } } } },
+      orderBy: { code: 'asc' }, take: 100,
+    });
+    const sms = await configuration(db, id);
+    const smsSetupMode = sms.mode === 'live' && sms.vendor === '2Factor'
+      ? 'configured-unverified' : await demoAllowed(db, id) && sms.mode === 'development'
+        ? 'local-demo' : 'unavailable';
+    const mails = await db.mailOutbox.findMany({where:{tenantId:id,
+      template:{in:['ACADEMY_REGISTERED','SETUP_LINK_RESEND']}},
+      select:{recipient:true,status:true,deliveryScope:true,createdAt:true},
+      orderBy:{createdAt:'desc'},take:500});
+    const latestMail = new Map<string, typeof mails[number]>();
+    for (const mail of mails) if (!latestMail.has(mail.recipient)) latestMail.set(mail.recipient,mail);
+    return rows.map(row => ({ code: row.code, name: row.member!.user.name,
+      email: row.member!.user.email?.replace(/^(.{1,2}).*(@.*)$/, '$1***$2') ?? null,
+      authenticatorEnabled: storedTotp(row.member!.user.totp)?.state === 'active',
+      recoveryMobileVerified: !!(row.member!.user.mobile && row.member!.user.verified && row.member!.user.mobileVerifiedAt),
+      setupPending: row.member!.user.pending,
+      smsSetupMode,
+      setupMail: row.member!.user.pending && row.member!.user.email
+        ? (() => { const mail = latestMail.get(row.member!.user.email!.toLowerCase());
+          return mail ? {status:mail.status,scope:mail.deliveryScope,queuedAt:mail.createdAt} : null; })() : null,
+    }));
+  }
+
+  @Post('academies/:id/admin-authenticator-reset')
+  async resetAdminAuthenticator(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    platform(actor);
+    const x = parse(z.strictObject({
+      adminCode: z.string().trim().min(3).max(80),
+      method: z.enum(['VIDEO_CALL', 'DOCUMENT_CHECK', 'REGISTERED_MOBILE_CALLBACK']),
+      verifierName: z.string().trim().min(3).max(120),
+      notes: z.string().trim().min(20).max(2000),
+      ownerCode: z.string().regex(/^\d{6}$/),
+      confirmed: z.literal(true),
+    }), body);
+    if (process.env.NODE_ENV === 'production' && !await mailReady(db))
+      throw new ConflictException('Enable verified Company Mail before resetting an authenticator.');
+    const release = await reserveLogin(db, req.ip || 'local', 'authenticator-reset:' + actor.userId, true);
+    const result = await db.$transaction(async tx => {
+      const owner = await tx.user.findUniqueOrThrow({ where: { id: actor.userId },
+        select: { id: true, totp: true, lastStep: true } });
+      const ownerTotp = storedTotp(owner.totp);
+      if (ownerTotp?.state !== 'active') throw new ForbiddenException('Set up your own authenticator before resetting another account.');
+      const step = matchingTotpStep(readTotpSecret(ownerTotp), x.ownerCode, owner.lastStep);
+      if (step === null) throw new UnauthorizedException('Enter a fresh Company Owner authenticator code.');
+      const academy = await tx.tenant.findUnique({ where: { id }, select: { id: true } });
+      if (!academy) throw new NotFoundException('Academy not found.');
+      const identity = await tx.publicIdentity.findUnique({ where: { tenantId_code: { tenantId: id, code: x.adminCode.toUpperCase() } },
+        select: { kind: true, member: { select: { role: true, disabledAt: true, user: { select: {
+          id: true, name: true, email: true, mobile: true, verified: true, mobileVerifiedAt: true, totp: true,
+        } } } } } });
+      if (identity?.kind !== 'AID' || identity.member?.role !== 'ADMIN' || identity.member.disabledAt)
+        throw new NotFoundException('Active academy administrator not found.');
+      const target = identity.member.user;
+      if (storedTotp(target.totp)?.state !== 'active') throw new ConflictException('This administrator has no active authenticator.');
+      if (!target.email || !target.mobile || !target.verified || !target.mobileVerifiedAt)
+        throw new ConflictException('Verify the administrator email and recovery mobile before reset.');
+      const claimed = await tx.user.updateMany({ where: { id: owner.id, totp: owner.totp, lastStep: { lt: step } }, data: { lastStep: step } });
+      if (!claimed.count) throw new UnauthorizedException('This Company Owner code was already used.');
+      const reset = await tx.user.updateMany({ where: { id: target.id, totp: target.totp },
+        data: { totp: null, recovery: null, lastStep: 0, totpResetRequired: true } });
+      if (!reset.count) throw new ConflictException('Administrator security changed. Refresh and try again.');
+      await tx.loginSession.deleteMany({ where: { userId: target.id } });
+      await tx.authChallenge.deleteMany({ where: { userId: target.id } });
+      await tx.rateBucket.deleteMany({ where: { key: authDigest('totp-lock', target.id) } });
+      await tx.authenticatorResetVerification.create({ data: { tenantId: id, targetUserId: target.id,
+        actorId: actor.userId, method: x.method, verifierName: x.verifierName,
+        encryptedNotes: encryptMailSecret(x.notes) } });
+      await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: 'AUTHENTICATOR_RESET:' + x.adminCode.toUpperCase() } });
+      await enqueueMail(tx, { tenantId: id, recipient: target.email, template: 'AUTHENTICATOR_RESET',
+        text: `${target.name}, your CohortOS authenticator was reset after identity verification by the Company Owner. Your existing sessions and recovery codes were revoked. Sign in using your verified mobile and set up a new authenticator. If you did not request this, contact your company administrator immediately.` });
+      return { reset: true };
+    });
+    await release();
+    return result;
+  }
+  @Post('academies/:id/admin-setup-resend')
+  async resendAdminSetup(@Req() req: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await auth(req);
+    platform(actor);
+    const { adminCode } = parse(z.strictObject({adminCode:z.string().trim().min(3).max(80)}),body);
+    if (process.env.NODE_ENV === 'production' && !await mailReady(db))
+      throw new ConflictException('Enable verified Company Mail before resending setup links.');
+    const rawToken = randomBytes(32).toString('hex');
+    const result = await db.$transaction(async tx => {
+      const identity = await tx.publicIdentity.findUnique({where:{tenantId_code:{tenantId:id,code:adminCode.toUpperCase()}},
+        select:{kind:true,member:{select:{id:true,role:true,disabledAt:true,user:{select:{id:true,email:true,name:true,pending:true,mobile:true,verified:true}}}}}});
+      if (identity?.kind !== 'AID' || identity.member?.role !== 'ADMIN' || identity.member.disabledAt ||
+          !identity.member.user.pending || !identity.member.user.email || !identity.member.user.mobile || identity.member.user.verified)
+        throw new NotFoundException('Pending academy administrator not found.');
+      const user = identity.member.user;
+      await tx.$queryRaw`SELECT id FROM User WHERE id=${user.id} FOR UPDATE`;
+      const dayAgo = new Date(Date.now()-24*60*60*1000);
+      const recent = await tx.academyAdminSetup.findMany({where:{userId:user.id,createdAt:{gte:dayAgo}},
+        orderBy:{createdAt:'desc'},select:{createdAt:true},take:4});
+      if (recent.length >= 4) throw new ConflictException('Setup link resend limit reached. Try again tomorrow.');
+      if (recent[0] && recent[0].createdAt.getTime() > Date.now()-5*60*1000)
+        throw new ConflictException('Wait five minutes before resending this setup link.');
+      await tx.academyAdminSetup.updateMany({where:{userId:user.id,consumedAt:null},data:{consumedAt:new Date()}});
+      const expiresAt = new Date(Date.now()+48*60*60*1000);
+      await tx.academyAdminSetup.create({data:{tokenHash:createHash('sha256').update(rawToken).digest('hex'),
+        tenantId:id,userId:user.id,expiresAt}});
+      const tenant = await tx.tenant.findUniqueOrThrow({where:{id},select:{name:true,slug:true}});
+      await enqueueMail(tx,{tenantId:id,recipient:user.email!,template:'SETUP_LINK_RESEND',
+        text:`${user.name}, your ${tenant.name} CohortOS account setup link was reissued. Open this one-time link within 48 hours: ${process.env.APP_ORIGIN}/${tenant.slug}?setup=${rawToken}. Your registered mobile will receive a verification code before you can choose a password. Earlier setup links are no longer valid.`});
+      await tx.auditEvent.create({data:{tenantId:id,actorId:actor.userId,action:'ADMIN_SETUP_LINK_RESENT:'+adminCode.toUpperCase()}});
+      await tx.companyAuditEvent.create({data:{actorId:actor.userId,action:'ADMIN_SETUP_LINK_RESENT:'+adminCode.toUpperCase()}});
+      return {queued:true,expiresAt};
+    });
+    return result;
+  }
   @Post('batches') async addBatch(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     const tenantId = admin(a);
@@ -179,7 +306,7 @@ export class ManagementController {
         slug,
         adminName: label,
         adminEmail: email,
-        adminPassword: password,
+        adminMobile: z.string().trim().regex(/^(?:\+91)?[6-9]\d{9}$/).transform(value => value.slice(-10)),
         gift: z.number().int().min(1).max(1000000).optional(),
         instituteType: z.enum(['JEE', 'NEET', 'JEE_NEET']),
         testsEnabled: z.boolean().optional(),
@@ -187,8 +314,10 @@ export class ManagementController {
       }),
       body,
     );
-    const adminHash = await passwordHash(x.adminPassword),
-      setupCode = randomBytes(12).toString('hex');
+    if (process.env.NODE_ENV === 'production' && !await mailReady(db))
+      throw new ConflictException('Enable verified Company Mail before creating an academy administrator account.');
+    const adminHash = await passwordHash(randomBytes(32).toString('hex')),
+      setupToken = randomBytes(32).toString('hex');
     try {
       return await db.$transaction(async (tx) => {
         const t = await tx.tenant.create({
@@ -210,21 +339,24 @@ export class ManagementController {
             email: x.adminEmail,
             name: x.adminName,
             passwordHash: adminHash,
-            recovery: JSON.stringify([createHash('sha256').update(setupCode).digest('hex')]),
+            mobile: x.adminMobile,
+            pending: true,
           },
         });
         const adminMember = await tx.membership.create({
           data: { id: randomUUID(), tenantId: t.id, userId: u.id, role: 'ADMIN' },
         });
         const adminId = await issueId(tx, t.id, 'AID', adminMember.id);
+        await tx.academyAdminSetup.create({data:{tokenHash:createHash('sha256').update(setupToken).digest('hex'),
+          tenantId:t.id,userId:u.id,expiresAt:new Date(Date.now()+48*60*60*1000)}});
         await audit(tx, a, t.id, 'ACADEMY_CREATED');
         await seedInstituteDefaults(tx,t.id,x.instituteType);
         await enqueueMail(tx, {
           tenantId: t.id, recipient: x.adminEmail, template: 'ACADEMY_REGISTERED',
-          text: `${x.adminName}, your ${x.name} CohortOS academy record was created. Your company administrator will provide account setup instructions separately.`,
+          text: `${x.adminName}, your ${x.name} CohortOS academy account is ready to set up. Open this one-time link within 48 hours: ${process.env.APP_ORIGIN}/${x.slug}?setup=${setupToken}. You will verify your registered mobile and choose your password. After sign-in, set up your authenticator in Account security.`,
         });
         if (x.gift) await audit(tx, a, t.id, 'WELCOME_CREDITS:' + x.gift);
-        return { ...brand(t), adminId, setupCode };
+        return { ...brand(t), adminId, setupEmailQueued: true };
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')

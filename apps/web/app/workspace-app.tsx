@@ -73,6 +73,12 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       setData(null);
       return;
     }
+    if (s.user.authenticatorResetRequired) {
+      setSession(s);
+      setData({ counts: {} });
+      setTab('Profile');
+      return;
+    }
     const d = await api<Data>('workspace');
     setSession(s);
     setData(d);
@@ -103,6 +109,7 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       </div>
     );
   if (!session || !data) return <Login onSuccess={load} portalAcademy={portalAcademy} />;
+  if (session.user.authenticatorResetRequired) return <main className="mx-auto min-h-screen max-w-5xl bg-[#f8f9fc] p-4 sm:p-8"><ProfilePage session={session} brand={session.branding || base} back={() => window.location.reload()} forcedSetup /></main>;
   const role = session.user.role,
     brand = session.branding || base;
   const admin = role === 'ADMIN';

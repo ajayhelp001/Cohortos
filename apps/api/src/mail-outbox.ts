@@ -7,7 +7,7 @@ type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' |
   'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID' | 'SMTP_TEST';
 
 const subjects: Record<MailTemplate, string> = {
-  ACADEMY_REGISTERED: 'Your CohortOS academy registration',
+  ACADEMY_REGISTERED: 'Set up your CohortOS academy account',
   KYC_APPROVED: 'Your CohortOS documents were approved',
   KYC_REJECTED: 'Action needed on your CohortOS documents',
   PARTNER_REGISTERED: 'Your CohortOS partner registration',
@@ -92,14 +92,15 @@ export async function sendExplicitTest(db: PrismaClient, id: string) {
     data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
   });
   if (!claimed.count) return 'UNKNOWN';
-  const transport = nodemailer.createTransport({
-    host: 'smtp-relay.brevo.com', port: 587, secure: false, requireTLS: true,
-    tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
-    auth: { user: config.smtpLogin, pass: decryptMailSecret(config.encryptedKey) },
-    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
-  });
+  let transport: ReturnType<typeof nodemailer.createTransport> | undefined;
   let accepted = false;
   try {
+    transport = nodemailer.createTransport({
+      host: 'smtp-relay.brevo.com', port: 587, secure: false, requireTLS: true,
+      tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
+      auth: { user: config.smtpLogin, pass: decryptMailSecret(config.encryptedKey) },
+      connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+    });
     await transport.sendMail({
       from: { name: config.senderName, address: config.senderEmail }, to: row.recipient,
       subject: subjects.SMTP_TEST, text: open(row.payload),
@@ -109,30 +110,36 @@ export async function sendExplicitTest(db: PrismaClient, id: string) {
     await db.mailOutbox.update({ where: { id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
     return 'SENT';
   } catch (error) {
-    if (accepted) return 'UNKNOWN';
+    if (accepted) {
+      await db.mailOutbox.updateMany({ where: { id, status: 'SENDING', deliveryScope: 'LIVE' },
+        data: { status: 'UNKNOWN', lastError: 'SMTP accepted this test, but its final status needs provider review.' } });
+      return 'UNKNOWN';
+    }
     const status = deliveryFailure(error);
-    await db.mailOutbox.update({ where: { id }, data: {
-      status: status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+    await db.mailOutbox.updateMany({ where: { id, status: 'SENDING', deliveryScope: 'LIVE' }, data: {
+      status: status === 'UNKNOWN' ? 'UNKNOWN' : status === 'RETRY' ? 'RETRY' : 'FAILED',
       lastError: status === 'UNKNOWN' ? 'Delivery outcome uncertain; check Brevo logs.' :
         safeMailFailure(error),
+      nextAttemptAt: new Date(Date.now() + 2 * 60000),
     } });
-    return status === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED';
+    return status;
   } finally {
-    transport.close();
+    transport?.close();
   }
 }
 
 export async function drainMailOutbox(db: PrismaClient) {
   if (process.env.NODE_ENV !== 'production') return 0;
   const config = await db.companyMailConfig.findUnique({ where: { id: 'brevo' } });
-  if (!config) return 0;
+  // Explicit SMTP test sends run through sendExplicitTest. The background
+  // worker must never deliver any queued row while company mail is paused.
+  if (!config?.enabled) return 0;
   await db.mailOutbox.updateMany({
     where: { deliveryScope: 'LIVE', status: 'SENDING', nextAttemptAt: { lte: new Date() } },
     data: { status: 'UNKNOWN', lastError: 'Delivery may have been accepted; review before any manual resend.' },
   });
   const rows = await db.mailOutbox.findMany({
     where: { deliveryScope: 'LIVE', status: { in: ['PENDING', 'RETRY'] },
-      ...(config.enabled ? {} : { template: 'SMTP_TEST' }),
       nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
     orderBy: { createdAt: 'asc' }, take: 10,
   });
@@ -144,41 +151,46 @@ export async function drainMailOutbox(db: PrismaClient) {
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
   });
   let sent = 0;
-  for (const row of rows) {
-    const claimed = await db.mailOutbox.updateMany({
-      where: { id: row.id, deliveryScope: 'LIVE', status: row.status, attempts: row.attempts },
-      data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
-    });
-    if (!claimed.count) continue;
-    let accepted = false;
-    try {
-      const subject = subjects[row.template as MailTemplate];
-      if (!subject) throw new Error('Unsupported template');
-      const body = open(row.payload);
-      if (body.length > 4000) throw new Error('Invalid template payload');
-      await transporter.sendMail({
-        from: { name: config.senderName, address: config.senderEmail },
-        to: row.recipient, subject, text: body,
-        messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+  try {
+    for (const row of rows) {
+      const claimed = await db.mailOutbox.updateMany({
+        where: { id: row.id, deliveryScope: 'LIVE', status: row.status, attempts: row.attempts },
+        data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
       });
-      accepted = true;
-      await db.mailOutbox.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
-      sent++;
-    } catch (error) {
-      if (accepted) {
-        // Database confirmation failed after SMTP acceptance. Preserve SENDING;
-        // the next run moves it to UNKNOWN without sending a second copy.
-        continue;
+      if (!claimed.count) continue;
+      let accepted = false;
+      try {
+        const subject = subjects[row.template as MailTemplate];
+        if (!subject) throw new Error('Unsupported template');
+        const body = open(row.payload);
+        if (body.length > 4000) throw new Error('Invalid template payload');
+        await transporter.sendMail({
+          from: { name: config.senderName, address: config.senderEmail },
+          to: row.recipient, subject, text: body,
+          messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+        });
+        accepted = true;
+        await db.mailOutbox.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
+        sent++;
+      } catch (error) {
+        if (accepted) {
+          // Preserve the claim; the next run marks it UNKNOWN rather than resending.
+          continue;
+        }
+        const attempts = row.attempts + 1;
+        const outcome = deliveryFailure(error);
+        await db.mailOutbox.updateMany({
+          where: { id: row.id, status: 'SENDING', deliveryScope: 'LIVE' },
+          data: {
+            status: outcome === 'RETRY' && attempts < 5 ? 'RETRY' : outcome === 'RETRY' ? 'FAILED' : outcome,
+            lastError: outcome === 'UNKNOWN' ? 'Delivery outcome uncertain; review before any manual resend.' : safeMailFailure(error),
+            nextAttemptAt: new Date(Date.now() + Math.min(60, 2 ** attempts) * 60000),
+          },
+        });
       }
-      const attempts = row.attempts + 1;
-      const outcome = deliveryFailure(error);
-      await db.mailOutbox.update({ where: { id: row.id }, data: {
-        status: outcome === 'RETRY' && attempts < 5 ? 'RETRY' : outcome === 'RETRY' ? 'FAILED' : outcome,
-        lastError: outcome === 'UNKNOWN' ? 'Delivery outcome uncertain; review before any manual resend.' : safeMailFailure(error),
-        nextAttemptAt: new Date(Date.now() + Math.min(60, 2 ** attempts) * 60000),
-      } });
     }
+  } finally {
+    transporter.close();
   }
-  transporter.close();
   return sent;
 }

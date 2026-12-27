@@ -34,7 +34,7 @@ export class WorkspaceController {
       can(a, 'exports.request'),
     ]);
     return {
-      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, canAdmit, canEnquire: canManageEnquiries || canViewOwnEnquiries || canViewAllEnquiries, canManageEnquiries, canViewFees, canCollectFees, canReportFees, canEditInstallments, canDiscount, canExportFees },
+      user: { name: a.name, role: a.role, publicId: identity?.code ?? null, authenticatorResetRequired: !!(await db.user.findUnique({ where: { id: a.userId }, select: { totpResetRequired: true } }))?.totpResetRequired, canAdmit, canEnquire: canManageEnquiries || canViewOwnEnquiries || canViewAllEnquiries, canManageEnquiries, canViewFees, canCollectFees, canReportFees, canEditInstallments, canDiscount, canExportFees },
       branding: t ? brand(t) : null,
     };
   }

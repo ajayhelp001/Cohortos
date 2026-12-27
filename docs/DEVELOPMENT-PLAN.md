@@ -8,7 +8,7 @@ Use the 19-page v2 PDF with v2.1 amendments. Estimates are planning ranges. Revi
 
 [Portal links and code map](START-HERE.md) · [Implementation evidence](DEVELOPMENT-PROGRESS.md) · [Business rules](CohortOS-V3-Master.md)
 
-**Current phase 1. 1.9B in progress.** Existing screens and isolated tests count as local evidence only. Resolve open foundation issues before live onboarding. The numbered tasks below subdivide the three approved phases. The release gates below remain mandatory.
+**Current status, 2026-12-27:** Follow the 2026-12-23 master PDF's final task placement in section 22 and panel ownership in section 23. Phase 1 tasks 1.1-1.7 are mostly implemented locally, but 1.3 and 1.5 still lack verified provider-delivered setup flows, and 1.6's full rights catalogue remains incomplete. Phase 1 is not recorded as gate-complete. Phase 2 has started: 2.1 is implemented with an unresolved V3 authentication decision, 2.2 is complete under the later stable `/panel` decision, 2.3 has Academy Admin reset and Owner recovery flows with remaining partner/provider/interactive work, and 2.4 is partial; 2.5-2.8 remain open or partial. See the dated phase audit in [DEVELOPMENT-PROGRESS.md](DEVELOPMENT-PROGRESS.md). The task tables below are the historical v2 queue and do not redefine current phase placement.
 
 ### Phase 1 • Pilot work queue
 

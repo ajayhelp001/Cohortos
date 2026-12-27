@@ -1,11 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { examLoad } from './exam-load.mjs';
+import { verifyOwnerOfflineRecovery } from './owner-offline-recovery.mjs';
 import { verifyProductionGuards, verifySeededProductionRefusal } from './production-guards.mjs';
 import { verifySafeErrors } from './safe-errors.mjs';
 import { run } from '../scripts/backup.mjs';
@@ -23,6 +24,12 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
   const output=resolve(dir,'compiled');
   run(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'-p','tsconfig.json','--outDir',output],{env,cwd});
   const {deliveryFailure,safeMailFailure}=createRequire(import.meta.url)(resolve(output,'mail-outbox.js'));
+  const decryptMailSecret=(payload)=>{
+    const bytes=Buffer.from(payload,'base64');
+    const decipher=createDecipheriv('aes-256-gcm',Buffer.from(env.INTEGRATION_KEY,'hex'),bytes.subarray(0,12));
+    decipher.setAuthTag(bytes.subarray(12,28));
+    return Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString('utf8');
+  };
   assert.equal(deliveryFailure({responseCode:421}),'RETRY');
   assert.equal(deliveryFailure({responseCode:550}),'FAILED');
   assert.equal(deliveryFailure({code:'ETIMEDOUT'}),'UNKNOWN');
@@ -855,9 +862,40 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call('session',200,(await byId('demo',verified.guardianId,guardianPass)).cookie)).data.user.role,'PARENT');
     console.log('Two-code verified registration, no partial account, password setup and login passed');
 
-    const academy=await call('academies',201,owner.cookie,{slug:'third',instituteType:'NEET',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminPassword:pass});
+    async function setupAdmin(academy,slug,mobile,email,template='ACADEMY_REGISTERED'){
+      const tenant=await durable.tenant.findUniqueOrThrow({where:{slug}});
+      const mail=await durable.mailOutbox.findFirstOrThrow({where:{tenantId:tenant.id,recipient:email,template},orderBy:{createdAt:'desc'}});
+      const token=decryptMailSecret(mail.payload).match(/setup=([a-f0-9]{64})/)?.[1];
+      assert(token,'encrypted setup mail contains a link');
+      await byId(slug,academy.adminId,pass,401);
+      await call('otp',401,null,{academy:slug,identifier:academy.adminId,mobile,kind:'activate'});
+      await call('academy-setup/start',401,null,{token:'0'.repeat(64)});
+      const started=await call('academy-setup/start',200,null,{token});
+      assert.equal(started.data.mockCode,'123456');
+      await call('confirm',401,null,{ticket:started.data.ticket,code:'000000',password:pass});
+      await call('confirm',200,null,{ticket:started.data.ticket,code:started.data.mockCode,password:pass});
+      await call('confirm',401,null,{ticket:started.data.ticket,code:started.data.mockCode,password:pass});
+      await call('academy-setup/start',401,null,{token});
+      return complete(await byId(slug,academy.adminId,pass));
+    }
+    const academy=await call('academies',201,owner.cookie,{slug:'third',instituteType:'NEET',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminMobile:'9876543230'});
     assert.equal(academy.data.adminId,'THIRD-AID-0001');
-    const third=await complete(await byId('third',academy.data.adminId,pass),academy.data.setupCode);
+    const thirdTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'third'}});
+    const initialMail=await durable.mailOutbox.findFirstOrThrow({where:{tenantId:thirdTenant.id,template:'ACADEMY_REGISTERED'}});
+    await call('academies/'+thirdTenant.id+'/admin-authenticators',403,admin);
+    const readiness=(await call('academies/'+thirdTenant.id+'/admin-authenticators',200,owner.cookie)).data;
+    assert.equal(readiness[0].smsSetupMode,'local-demo');
+    assert.equal(readiness[0].setupMail.scope,'LOCAL_PREVIEW');
+    assert.equal(readiness[0].setupMail.status,'PENDING');
+    assert(!JSON.stringify(readiness).includes('setup='));
+    const oldToken=decryptMailSecret(initialMail.payload).match(/setup=([a-f0-9]{64})/)?.[1];
+    assert(oldToken);
+    await call('academies/'+thirdTenant.id+'/admin-setup-resend',403,admin,{adminCode:academy.data.adminId});
+    await call('academies/'+thirdTenant.id+'/admin-setup-resend',409,owner.cookie,{adminCode:academy.data.adminId});
+    await durable.academyAdminSetup.updateMany({where:{tenantId:thirdTenant.id},data:{createdAt:new Date(0)}});
+    await call('academies/'+thirdTenant.id+'/admin-setup-resend',201,owner.cookie,{adminCode:academy.data.adminId});
+    await call('academy-setup/start',401,null,{token:oldToken});
+    const third=await setupAdmin(academy.data,'third','9876543230','new@example.test','SETUP_LINK_RESEND');
     assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'000001');
     await call('students/next-roll',403,owner.cookie);
     const thirdBatch=(await call('batches',201,third.cookie,batch)).data;
@@ -878,8 +916,8 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(afterImport.enrollment,'123457');
     const duplicateRoll=await call('students/import',201,third.cookie,{commit:false,rows:[{...thirdStudentInput,email:'duplicate-roll@example.test',guardianEmail:'duplicate-roll-parent@example.test',rollNumber:'123456'}]});
     assert.match(duplicateRoll.data.errors[0],/already belongs/);
-    const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminPassword:pass});
-    const fourth=await complete(await byId('fourth',otherAcademy.data.adminId,pass),otherAcademy.data.setupCode);
+    const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminMobile:'9876543231'});
+    const fourth=await setupAdmin(otherAcademy.data,'fourth','9876543231','other-admin@example.test');
     const fourthBatch=(await call('batches',201,fourth.cookie,batch)).data;
     const fourthStudent=(await call('students',201,fourth.cookie,{...thirdStudentInput,batchId:fourthBatch.id,email:'fourth-student@example.test',guardianEmail:'fourth-parent@example.test'})).data;
     assert.equal(fourthStudent.enrollment,'000001');
@@ -1658,10 +1696,68 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const lockKey=createHmac('sha256',env.JWT_SECRET).update(JSON.stringify(['totp-lock',lockedOwner])).digest('hex');
     await isolated.rateBucket.update({where:{key:lockKey},data:{until:new Date(0)}});
     const unlocked=(await call('login',200,null,{academy:'platform',identifier:'owner@cohortos.test',password:env.DEMO_PASSWORD})).data;
-    assert((await call('mfa',200,null,{ticket:unlocked.ticket,code:activated.codes[2]})).cookie);
+    const otherOwnerSession=(await call('mfa',200,null,{ticket:unlocked.ticket,code:activated.codes[2]})).cookie;
+    assert(otherOwnerSession);
     console.log('Authenticator enrollment, replay denial, recovery codes and role access passed');
+    const demoTenant=await isolated.tenant.findUniqueOrThrow({where:{slug:'demo'}});
+    const demoAdmin=await isolated.user.findUniqueOrThrow({where:{email:'admin@demo.test'}});
+    const adminIdentity=await isolated.publicIdentity.findFirstOrThrow({where:{tenantId:demoTenant.id,member:{userId:demoAdmin.id},kind:'AID'}});
+    await isolated.user.update({where:{id:demoAdmin.id},data:{mobile:'9876543290',verified:true,mobileVerifiedAt:new Date()}});
+    const adminEnrollment=(await call('totp/setup',200,admin,{})).data;
+    const adminTotp=new TOTP({secret:Secret.fromBase32(adminEnrollment.secret),digits:6,period:30});
+    await call('totp/confirm',200,admin,{code:adminTotp.generate()});
+    await call('academies/'+demoTenant.id+'/admin-authenticators',403,admin);
+    const adminList=(await call('academies/'+demoTenant.id+'/admin-authenticators',200,owner.cookie)).data;
+    assert(adminList.some(row=>row.code===adminIdentity.code&&row.authenticatorEnabled&&row.recoveryMobileVerified));
+    const resetBody={adminCode:adminIdentity.code,method:'VIDEO_CALL',verifierName:'Fixture verifier',
+      notes:'Verified the administrator identity in an isolated fixture video call.',confirmed:true};
+    await call('academies/'+demoTenant.id+'/admin-authenticator-reset',403,admin,{...resetBody,ownerCode:'000000'});
+    const ownerTotp=new TOTP({secret:Secret.fromBase32(totpSetup.secret),digits:6,period:30});
+    while(TOTP.counter({period:30,timestamp:Date.now()})<=
+      (await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'},select:{lastStep:true}})).lastStep) await wait(500);
+    const freshOwnerCode=ownerTotp.generate();
+    await call('academies/'+demoTenant.id+'/admin-authenticator-reset',401,owner.cookie,{...resetBody,ownerCode:freshOwnerCode==='000000'?'111111':'000000'});
+    await call('academies/'+demoTenant.id+'/admin-authenticator-reset',201,owner.cookie,{...resetBody,ownerCode:freshOwnerCode});
+    await call('academies/'+demoTenant.id+'/admin-authenticator-reset',401,owner.cookie,{...resetBody,ownerCode:freshOwnerCode});
+    await call('session',401,admin);
+    assert.equal((await isolated.user.findUniqueOrThrow({where:{id:demoAdmin.id}})).totpResetRequired,true);
+    assert.equal(await isolated.authenticatorResetVerification.count({where:{tenantId:demoTenant.id,targetUserId:demoAdmin.id}}),1);
+    assert.equal(await isolated.companyAuditEvent.count({where:{action:'AUTHENTICATOR_RESET:'+adminIdentity.code}}),1);
+    assert.equal(await isolated.mailOutbox.count({where:{tenantId:demoTenant.id,template:'AUTHENTICATOR_RESET',deliveryScope:'LOCAL_PREVIEW'}}),1);
+    admin=await login('demo','admin');
+    assert.equal((await call('session',200,admin)).data.user.authenticatorResetRequired,true);
+    await call('dashboard',403,admin);
+    const resetReplacement=(await call('totp/setup',200,admin,{})).data;
+    const replacementCode=new TOTP({secret:Secret.fromBase32(resetReplacement.secret),digits:6,period:30}).generate();
+    await call('totp/confirm',200,admin,{code:replacementCode});
+    assert.equal((await call('session',200,admin)).data.user.authenticatorResetRequired,false);
+    await call('dashboard',200,admin);
+    console.log('Owner-verified administrator reset, revocation and required re-enrollment passed');
+    await call('totp/recover',403,admin,{password:env.DEMO_PASSWORD,recoveryCode:activated.codes[3]});
+    await call('totp/recover',401,owner.cookie,{password:'wrong',recoveryCode:activated.codes[3]});
+    await call('totp/recover',401,owner.cookie,{password:env.DEMO_PASSWORD,recoveryCode:'0'.repeat(16)});
+    const recoveredOwner=(await call('totp/recover',200,owner.cookie,{password:env.DEMO_PASSWORD,recoveryCode:activated.codes[3]})).data;
+    assert.match(recoveredOwner.bridgeCode,/^[a-f0-9]{16}$/);
+    await call('session',401,otherOwnerSession);
+    assert.equal((await call('session',200,owner.cookie)).data.user.authenticatorResetRequired,true);
+    await call('academies/'+demoTenant.id+'/admin-authenticators',403,owner.cookie);
+    assert.equal(await isolated.companyAuditEvent.count({where:{action:'OWNER_AUTHENTICATOR_RECOVERY'}}),1);
+    const bridgeLogin=(await call('login',200,null,{academy:'platform',identifier:'owner@cohortos.test',password:env.DEMO_PASSWORD})).data;
+    const bridgeSession=await call('mfa',200,null,{ticket:bridgeLogin.ticket,code:recoveredOwner.bridgeCode});
+    assert(bridgeSession.cookie);
+    assert.equal((await call('session',200,bridgeSession.cookie)).data.user.authenticatorResetRequired,true);
+    assert(!JSON.parse((await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'}})).recovery)
+      .includes(createHash('sha256').update(recoveredOwner.bridgeCode).digest('hex')));
+    const ownerSetup=(await call('totp/setup',200,owner.cookie,{})).data;
+    await call('totp/confirm',200,owner.cookie,{code:new TOTP({secret:Secret.fromBase32(ownerSetup.secret),digits:6,period:30}).generate()});
+    assert.equal((await call('session',200,owner.cookie)).data.user.authenticatorResetRequired,false);
+    assert.equal((await call('academies/'+demoTenant.id+'/admin-authenticators',200,owner.cookie)).data.length>0,true);
+    assert.equal((await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'}})).recovery.includes(
+      createHash('sha256').update(recoveredOwner.bridgeCode).digest('hex')),false);
+    console.log('Owner recovery-code reset, other-session revocation and fresh enrollment passed');
     try {
       await examLoad({ db: isolated, call, admin });
+      await verifyOwnerOfflineRecovery({ database, appDatabase, env, dir, db: isolated, call, ownerCookie: owner.cookie });
     } finally { await isolated.$disconnect(); }
   }catch(error){
     const categories=diagnostics.match(/P\d{4}|Transaction already closed|Deadlock|Lock wait timeout|timed out|PrismaClientKnownRequestError|PrismaClientUnknownRequestError/g);

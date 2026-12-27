@@ -3,14 +3,16 @@ import dynamic from 'next/dynamic';
 import { ArrowLeft, Building2, ShieldCheck, UserRound } from 'lucide-react';
 import type { Branding, Session } from '../shared/types';
 import { roles } from './navigation';
+import { Notice } from '../shared/feedback';
+import { api } from '../shared/request';
 
 const AccountSecurity = dynamic(() => import('../auth/account-dialog'));
 
-export function ProfilePage({ session, brand, back }: { session: Session; brand: Branding; back: () => void }) {
+export function ProfilePage({ session, brand, back, forcedSetup = false }: { session: Session; brand: Branding; back: () => void; forcedSetup?: boolean }) {
   const { name, role, publicId } = session.user;
   const initials = name.split(' ').slice(0, 2).map(part => part[0]).join('').toUpperCase();
   return <div className="w-full min-w-0 space-y-5 pb-8">
-    <button type="button" onClick={back} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50"><ArrowLeft size={16} />Back to workspace</button>
+    {forcedSetup ? <><Notice warning>Your authenticator was reset. Set up a new authenticator below, save its recovery codes, then refresh this page to return to the workspace.</Notice><button type="button" onClick={() => void api('logout', 'POST').finally(() => window.location.reload())} className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50">Sign out</button></> : <button type="button" onClick={back} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium hover:bg-slate-50"><ArrowLeft size={16} />Back to workspace</button>}
     <section className="overflow-hidden rounded-[20px] border border-slate-200 bg-white shadow-sm" aria-labelledby="profile-title">
       <div className="h-14 bg-[color-mix(in_srgb,var(--brand)_14%,white)] sm:h-16" />
       <div className="flex min-w-0 flex-wrap items-center gap-4 px-5 py-5 sm:px-7">

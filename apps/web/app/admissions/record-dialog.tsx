@@ -42,7 +42,6 @@ export function RecordForm({
   const [busy, setBusy] = useState(false);
   const [gift, setGift] = useState(true);
   const [saved, setSaved] = useState(false);
-  const [setup, setSetup] = useState<string>();
   const [draftId, setDraftId] = useState<string>();
   const [verificationPhones, setVerificationPhones] = useState<{ student: string; parent: string }>();
   const [developmentCode, setDevelopmentCode] = useState<string>();
@@ -157,8 +156,8 @@ export function RecordForm({
     saveTimer.current = setTimeout(() => { void saveDraft().catch(() => toast.error('Admission draft was not saved. Try again.')); }, 500);
   }
   useEffect(() => {
-    if (error || setup) window.scrollTo(0, 0);
-  }, [setup, error]);
+    if (error) window.scrollTo(0, 0);
+  }, [error]);
   useEffect(() => {
     if (!draftId || (!resendSeconds.student && !resendSeconds.parent)) return;
     const timer = window.setTimeout(() => setResendSeconds(value => ({ student: Math.max(0, value.student - 1), parent: Math.max(0, value.parent - 1) })), 1000);
@@ -233,7 +232,7 @@ export function RecordForm({
           enrollment?: string;
           guardianId?: string;
           adminId?: string;
-          setupCode?: string;
+          setupEmailQueued?: boolean;
         }>('academies', 'POST', payload);
         issued.current = result.enrollment
           ? 'Student ' + result.enrollment + ' / Guardian ' + result.guardianId
@@ -241,14 +240,10 @@ export function RecordForm({
             ? 'Admin ' + result.adminId
             : undefined;
         setSaved(true);
-        if (result.setupCode) {
-          setSetup(result.setupCode);
-          return;
-        }
       }
       await onDone();
       toast.success(student ? 'Student registered' : 'Academy created', {
-        description: issued.current,
+        description: student ? issued.current : issued.current + ' · Admin setup link queued to the registered email (valid 48 hours).',
         duration: issued.current ? 12000 : 4500,
       });
       finish();
@@ -275,30 +270,6 @@ export function RecordForm({
         <button type="button" className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={finish}>Done</button>
       </div>
       <p className="mt-4 text-xs text-slate-500">The printable ID card is available in the student profile.</p>
-    </section>
-  ) : setup ? (
-    <section className="mx-auto grid max-w-lg gap-4 p-6">
-      <h2 id="record-title" className="text-lg font-semibold">
-        Academy created
-      </h2>
-      <p>{issued.current}</p>
-      <p className="text-sm">
-        Share this single-use sign-in code separately from the initial password. You will only see it
-        here.
-      </p>
-      <code className="break-all rounded-xl bg-slate-100 p-3">{setup}</code>
-      <button
-        type="button"
-        disabled={busy}
-        className="min-h-11 rounded-xl bg-[var(--brand)] text-[var(--ink)]"
-        onClick={() => {
-          onAcademyLock?.(false);
-          finish();
-          void onDone().catch(() => toast.error('Refresh the workspace to see your academy.'));
-        }}
-      >
-        <Check size={16} className="mr-2 inline" />I saved the code
-      </button>
     </section>
   ) : draftId ? (
     <ValidatedForm noValidate className="mx-auto grid w-full max-w-3xl gap-5 p-5 sm:p-7 lg:p-8" onSubmit={async event => {
@@ -423,7 +394,7 @@ export function RecordForm({
                   <h3 className="border-b pb-3 text-sm font-semibold">Administrator</h3>
                   <Field name="adminName" label="Administrator name" />
                   <Field name="adminEmail" label="Administrator email" type="email" />
-                  <Field name="adminPassword" label="Initial password" type="password" />
+                  <Field name="adminMobile" label="Administrator registered mobile" type="tel" />
                 </div>
                 <div className="grid min-w-0 gap-3 rounded-2xl bg-slate-50 p-4 lg:col-span-2 lg:grid-cols-2 lg:gap-x-6">
                   <div className="grid content-start gap-3">

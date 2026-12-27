@@ -18,10 +18,10 @@ export function run(exe,args,options={}){
   return r.stdout;
 }
 
-export function readBackup(file){
+export function readBackup(file,keyPath=keyFile){
   const data=readFileSync(file);
   if(!data.subarray(0,8).equals(magic))throw Error('Unexpected backup format');
-  const dec=createDecipheriv('aes-256-gcm',readFileSync(keyFile),data.subarray(8,20));
+  const dec=createDecipheriv('aes-256-gcm',readFileSync(keyPath),data.subarray(8,20));
   dec.setAuthTag(data.subarray(20,36));
   const compressed=Buffer.concat([dec.update(data.subarray(36)),dec.final()]);
   return gunzipSync(compressed,{maxOutputLength:maxBuffer});

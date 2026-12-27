@@ -1,5 +1,5 @@
 'use client';
-import { AcademyAccess, AcademyType } from './academy-status';
+import { AcademyAccess, AcademyAuthenticatorReset, AcademyType } from './academy-status';
 import { Search } from 'lucide-react';
 import { type Data } from '../shared/types';
 import { type Tab } from './navigation';
@@ -78,7 +78,7 @@ export function RecordsPanel({
       ) : (
         <div className="min-w-0 [&_table]:min-w-[920px]">
           <Table
-            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'Access']}
+            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'Access', 'Security']}
             rows={(data.tenants || [])
               .filter((t) => match(t.name + ' ' + t.slug))
               .map((t) => [
@@ -89,6 +89,7 @@ export function RecordsPanel({
                 t.examGift === null ? 'Not issued' : t.examGift.toLocaleString('en-IN'),
                 <AcademyType key={'type-' + t.id} academy={t} refresh={refresh} />,
                 <AcademyAccess key={'access-' + t.id} academy={t} refresh={refresh} />,
+                <AcademyAuthenticatorReset key={'reset-' + t.id} academy={t} />,
               ])}
           />
         </div>

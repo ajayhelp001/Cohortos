@@ -4,7 +4,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { authDigest } from './security';
 
 type ChallengeInput = {
-  kind: 'activate' | 'reset' | 'bind' | 'mfa';
+  kind: 'activate' | 'admin_setup' | 'reset' | 'bind' | 'mfa';
   user: User;
   tenantId: string | null;
   role: string;

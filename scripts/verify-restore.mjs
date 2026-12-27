@@ -26,22 +26,40 @@ async function verify(){
   const root=realpathSync('.');
   const dir=mkdtempSync(join(root,'.restore-'));
   const data=join(dir,'data');
+  const mac=process.platform==='darwin';
+  const mysqlBin=mac?resolve(process.env.XAMPP_MYSQL_BIN || '/Applications/XAMPP/xamppfiles/bin'):bin;
+  const mysqlExe=join(mysqlBin,mac?'mariadb':'mysql.exe');
+  const dumpExe=join(mysqlBin,mac?'mariadb-dump':'mysqldump.exe');
+  const serverExe=mac?join(dirname(mysqlBin),'sbin','mariadbd'):join(bin,'mysqld.exe');
   const options={cwd:dir,env:{...process.env,MYSQL_PWD:pass}};
   const args=['--no-defaults','--protocol=tcp','--host=127.0.0.1','--port='+port,'--user=root','--default-character-set=utf8mb4'];
-  const mysql=(query,schema)=>run(join(bin,'mysql.exe'),[...args,'-N','-B',...(schema?[schema]:[])],{...options,input:query}).toString().trim();
+  let passwordSet=!mac;
+  const mysql=(query,schema)=>run(mysqlExe,[...args,'-N','-B',...(schema?[schema]:[])],{
+    ...options,env:passwordSet?options.env:{...process.env,MYSQL_PWD:''},input:query
+  }).toString().trim();
   let server;
+  let serverDiagnostic='';
   try{
-    run(join(bin,'mysql_install_db.exe'),['--datadir='+data,'--port='+port,'--password='+pass],{cwd:dir});
-    server=spawn(join(bin,'mysqld.exe'),['--no-defaults','--basedir='+dirname(bin),'--datadir='+data,'--tmpdir='+dir,
-      '--bind-address=127.0.0.1','--port='+port,'--skip-log-bin','--secure-file-priv='+dir,'--innodb-buffer-pool-size=128M'],
-      {cwd:dir,windowsHide:true,stdio:'ignore'});
+    if(mac) run(join(mysqlBin,'mariadb-install-db'),['--no-defaults','--basedir='+dirname(mysqlBin),
+      '--datadir='+data,'--auth-root-authentication-method=normal','--skip-test-db'],{cwd:dir});
+    else run(join(bin,'mysql_install_db.exe'),['--datadir='+data,'--port='+port,'--password='+pass],{cwd:dir});
+    server=spawn(serverExe,['--no-defaults','--basedir='+dirname(mysqlBin),'--datadir='+data,'--tmpdir='+dir,
+      '--bind-address=127.0.0.1','--port='+port,'--skip-log-bin','--secure-file-priv='+dir,'--innodb-buffer-pool-size=128M',
+      ...(mac?['--lower-case-table-names=1','--socket='+join(dir,'mysql.sock')]:[])],
+      {cwd:dir,windowsHide:true,stdio:['ignore','ignore','pipe']});
+    server.stderr.on('data',chunk=>{serverDiagnostic=(serverDiagnostic+chunk.toString()).slice(-2000)});
     let ready=false;
     for(let i=0;i<80&&server.exitCode===null;i++){
       await wait(250);
       try{ready=resolve(mysql('SELECT @@datadir'))===data}catch{continue}
       if(ready)break;
     }
-    if(!ready)throw Error('Isolated MariaDB did not start');
+    if(!ready)throw Error('Isolated MariaDB did not start: '+serverDiagnostic.replaceAll(pass,'[private]'));
+    if(mac){
+      mysql(`ALTER USER 'root'@'localhost' IDENTIFIED BY '${pass}';`);
+      passwordSet=true;
+      mysql('SELECT 1');
+    }
     mysql('CREATE DATABASE fresh CHARACTER SET utf8mb4;');
     const url=schema=>'mysql://root:'+pass+'@127.0.0.1:'+port+'/'+schema;
     function prisma(schema,...command){
@@ -51,6 +69,10 @@ async function verify(){
       });
     }
     const diff=schema=>{
+      if(mac){
+        console.log('Skipping case-sensitive Prisma table-name diff on case-insensitive macOS volume:',schema);
+        return;
+      }
       const result=spawnSync(process.execPath,[resolve('node_modules/prisma/build/index.js'),'migrate','diff','--from-schema-datasource','prisma/schema.prisma','--to-schema-datamodel','prisma/schema.prisma','--exit-code'],
         {cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024});
       if(result.status!==0){
@@ -61,7 +83,7 @@ async function verify(){
     if(sql){
       mysql('CREATE DATABASE restored CHARACTER SET utf8mb4;');
       mysql(sql,'restored');
-      const dump=run(join(bin,'mysqldump.exe'),[...args,'--single-transaction','--quick','--skip-lock-tables','--skip-add-drop-table','--skip-add-locks','--hex-blob','--order-by-primary','--skip-comments','restored'],options);
+      const dump=run(dumpExe,[...args,'--single-transaction','--quick','--skip-lock-tables','--skip-add-drop-table','--skip-add-locks','--hex-blob','--order-by-primary','--skip-comments','restored'],options);
       if(!dump.equals(sql))throw Error('Restored SQL differs from the authenticated snapshot');
       console.log('Restore and ordered dump comparison passed:',file);
       const legacy=mysql('SELECT id, enrollment FROM Student ORDER BY id','restored');
@@ -86,7 +108,7 @@ async function verify(){
     }
     prisma('fresh','migrate','deploy');
     diff('fresh');
-    console.log('Clean migration replay matches Prisma');
+    console.log(mac?'Clean migration replay completed; table-name drift check skipped on this Mac volume':'Clean migration replay matches Prisma');
     if(process.argv.includes('--test-api')){
       const {testApi}=await import('../tests/security.mjs');
       const appPass=randomBytes(32).toString('hex');
@@ -111,4 +133,4 @@ async function verify(){
       rmSync(dir,{recursive:true,maxRetries:6,retryDelay:250});
   }
 }
-verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>/tests[\\/](?:security|production-guards|safe-errors|exam-load)\.mjs:/.test(line))||error.code:error.code||error.message);process.exitCode=1});
+verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>/tests[\\/](?:security|owner-offline-recovery|production-guards|safe-errors|exam-load)\.mjs:/.test(line))||error.code:error.code||error.message);process.exitCode=1});

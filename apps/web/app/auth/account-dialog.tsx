@@ -29,7 +29,7 @@ type Devices = {
   current: string;
   devices: { id: string; device: string; createdAt: string; role: string }[];
 };
-type Mode = 'activate' | 'reset' | 'mfa' | 'account' | 'bind' | 'grant' | 'password' | 'totpSetup';
+type Mode = 'activate' | 'reset' | 'mfa' | 'account' | 'bind' | 'grant' | 'password' | 'totpSetup' | 'totpRecover';
 const titles = {
   activate: 'Create password',
   password: 'Change password',
@@ -39,6 +39,7 @@ const titles = {
   bind: 'Verify mobile',
   grant: 'Manage extra roles',
   totpSetup: 'Set up authenticator',
+  totpRecover: 'Recover authenticator',
 };
 const action =
   'min-h-11 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] transition hover:brightness-95 disabled:opacity-60';
@@ -129,6 +130,7 @@ export default function Access({
   challenge,
   academy,
   identifier,
+  setupToken,
   close,
   success,
   logout,
@@ -138,6 +140,7 @@ export default function Access({
   challenge?: Challenge;
   academy?: string;
   identifier?: string;
+  setupToken?: string;
   close: () => void;
   success?: () => Promise<void>;
   logout?: () => void;
@@ -198,6 +201,11 @@ export default function Access({
     const data = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     void run(async () => {
       if (codes) {
+        if (view === 'totpRecover') {
+          setCodes(undefined);
+          location.reload();
+          return;
+        }
         if (view === 'totpSetup') {
           setCodes(undefined);
           setAuthenticatorSetup(undefined);
@@ -212,6 +220,14 @@ export default function Access({
         const result = await api<{ codes: string[] }>('totp/confirm', 'POST', { code: data.otp });
         setCodes(result.codes);
         toast.success('Authenticator enabled');
+        return;
+      }
+      if (view === 'totpRecover') {
+        const result = await api<{ bridgeCode: string }>('totp/recover', 'POST', {
+          password: data.password, recoveryCode: data.recoveryCode,
+        });
+        setCodes([result.bridgeCode]);
+        toast.success('Authenticator reset. Other sessions were signed out.');
         return;
       }
       if (view === 'password') {
@@ -244,6 +260,10 @@ export default function Access({
         return;
       }
       if (!ticket) {
+        if (view === 'activate' && setupToken) {
+          setTicket(await api<Challenge>('academy-setup/start', 'POST', { token: setupToken }));
+          return;
+        }
         setDetails({ academy: data.academy, identifier: data.identifier, mobile: data.mobile });
         setTicket(
           await api<Challenge>(
@@ -308,6 +328,7 @@ export default function Access({
                     setAuthenticatorSetup(await api<{ secret: string; uri: string }>('totp/setup', 'POST'));
                     setView('totpSetup');
                   })}>Set up authenticator</button>}
+                  {info.role === 'PLATFORM' && info.authenticatorEnabled && <button type="button" className={link + ' mt-3 bg-white'} onClick={() => setView('totpRecover')}>Lost authenticator? Use a recovery code</button>}
                 </div>
               )}
               </div>
@@ -418,6 +439,12 @@ export default function Access({
                   Download recovery codes
                 </a>
               </>
+            ) : view === 'totpRecover' ? (
+              <>
+                <Notice warning>This removes your current authenticator and all saved recovery codes. Other sessions will sign out. You must set up a new authenticator before using the Company workspace.</Notice>
+                <Field name="password" label="Current password" type="password" auto="current-password" />
+                <Field name="recoveryCode" label="Unused saved recovery code" auto="one-time-code" />
+              </>
             ) : view === 'password' ? (
               <>
                 <p className="text-sm leading-5 text-slate-600">
@@ -505,6 +532,7 @@ export default function Access({
               </>
             ) : (
               <>
+                {view === 'activate' && setupToken ? <Notice>Verify the registered mobile for this academy administrator account. The setup link expires after 48 hours and can be used once.</Notice> : <>
                 {view !== 'bind' && (
                   <>
                     <p className="text-sm leading-5 text-slate-600">
@@ -530,6 +558,7 @@ export default function Access({
                     auto="current-password"
                   />
                 )}
+                </>}
               </>
             )}
             <button disabled={busy} className={action}>
@@ -539,6 +568,8 @@ export default function Access({
                   ? 'I saved my codes · Continue'
                   : view === 'totpSetup'
                     ? 'Verify and enable'
+                  : view === 'totpRecover'
+                    ? 'Reset authenticator'
                   : view === 'password'
                     ? 'Save new password'
                     : view === 'grant'
@@ -549,7 +580,7 @@ export default function Access({
                           ? view === 'bind'
                             ? 'Verify mobile'
                             : 'Verify and save password'
-                          : 'Request OTP'}
+                          : view === 'activate' && setupToken ? 'Send mobile verification code' : 'Request OTP'}
             </button>
           </ValidatedForm>
         )}

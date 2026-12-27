@@ -1,0 +1,52 @@
+import { strict as assert } from 'node:assert';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+export async function verifyOwnerOfflineRecovery({ database, appDatabase, env, dir, db, call, ownerCookie }) {
+  const key=randomBytes(32), iv=randomBytes(12);
+  const owner=await db.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'},select:{id:true}});
+  const keyFile=resolve(dir,'recovery-test.key'), backupFile=resolve(dir,'recovery-test.enc');
+  writeFileSync(keyFile,key,{mode:0o600});
+  const cipher=createCipheriv('aes-256-gcm',key,iv);
+  const snapshot=gzipSync('CREATE TABLE `user` (id varchar(191));\nCREATE TABLE `loginsession` (id varchar(191));\nINSERT INTO `user` VALUES (\''+owner.id+'\');\n');
+  const body=Buffer.concat([cipher.update(snapshot),cipher.final()]);
+  writeFileSync(backupFile,Buffer.concat([Buffer.from('COHORT01'),iv,cipher.getAuthTag(),body]),{mode:0o600});
+  const details={caseId:'OWNER_TEST_001',ownerEmail:'owner@cohortos.test',verifiedBy:'Fixture verifier',
+    approvedBy:'Fixture approver',method:'VIDEO_CALL',notes:'Two independent fixture reviewers confirmed the owner identity offline.'};
+  const caseFile=resolve(dir,'owner-case.json');
+  writeFileSync(caseFile,JSON.stringify(details),{mode:0o600});
+  const outputDir=resolve(dir,'owner-recovery-output');
+  const args=['scripts/recover-owner-offline.mjs','--case-file',caseFile,'--backup',backupFile,'--output-dir',outputDir];
+  const scriptEnv={...env,DATABASE_URL:appDatabase,DATABASE_RECOVERY_URL:database,OWNER_RECOVERY_BACKUP_KEY_FILE:keyFile};
+  const run=extra=>spawnSync(process.execPath,[...args,...extra],{cwd:resolve('.'),env:scriptEnv,encoding:'utf8'});
+  assert.equal(run([]).status,0,'Owner recovery dry run');
+  assert.equal(await db.companyAuditEvent.count({where:{action:{startsWith:'OWNER_RECOVERY_OFFLINE:'}}}),0);
+  const tampered=readFileSync(backupFile);tampered[tampered.length-1]^=1;
+  writeFileSync(backupFile,tampered,{mode:0o600});
+  assert.equal(run(['--apply']).status,1,'Tampered backup must be rejected');
+  tampered[tampered.length-1]^=1;writeFileSync(backupFile,tampered,{mode:0o600});
+  const applied=run(['--apply']);
+  assert.equal(applied.status,0,'Owner recovery apply: '+applied.stderr);
+  const digest=createHash('sha256').update(JSON.stringify(details)).digest('hex');
+  const codeFile=resolve(outputDir,details.caseId+'-'+digest.slice(0,12)+'.code');
+  const evidenceFile=resolve(outputDir,details.caseId+'-'+digest.slice(0,12)+'.enc');
+  const bridge=readFileSync(codeFile,'utf8').trim();
+  assert.match(bridge,/^[a-f0-9]{16}$/);
+  assert(!readFileSync(evidenceFile,'utf8').includes(details.notes));
+  assert(!applied.stdout.includes(bridge));
+  assert.equal(await db.companyAuditEvent.count({where:{action:'OWNER_RECOVERY_OFFLINE:'+createHash('sha256').update(details.caseId).digest('hex').slice(0,40)}}),1);
+  await call('session',401,ownerCookie);
+  const ticket=(await call('login',200,null,{academy:'platform',identifier:details.ownerEmail,password:env.DEMO_PASSWORD})).data.ticket;
+  const recovered=await call('mfa',200,null,{ticket,code:bridge});
+  assert.equal((await call('session',200,recovered.cookie)).data.user.authenticatorResetRequired,true);
+  assert.equal(run(['--apply']).status,1,'Case replay must be rejected');
+  const setup=(await call('totp/setup',200,recovered.cookie,{})).data;
+  const {TOTP,Secret}=createRequire(import.meta.url)('otpauth');
+  await call('totp/confirm',200,recovered.cookie,{code:new TOTP({secret:Secret.fromBase32(setup.secret),digits:6,period:30}).generate()});
+  assert.equal((await call('session',200,recovered.cookie)).data.user.authenticatorResetRequired,false);
+  console.log('Offline Owner recovery backup proof, case audit, replay denial, session revocation and enrollment passed');
+}

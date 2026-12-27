@@ -134,6 +134,8 @@ export async function auth(req: Request): Promise<Auth> {
     include: { user: true },
   });
   if (!s || s.role.startsWith('TRUST_') || s.expires <= new Date() || s.user.pending) throw fail();
+  if (s.user.totpResetRequired && !new Set(['/session', '/devices', '/totp/setup', '/totp/confirm', '/logout']).has(req.path))
+    throw new ForbiddenException('Set up a new authenticator before using this account.');
   if (s.role === 'PLATFORM') {
     if (!req.cookies?.[companyCookie] || !s.user.platformOwner) throw fail();
     if (s.expires.getTime() - Date.now() < 25 * 60 * 1000) {
@@ -156,7 +158,7 @@ export async function auth(req: Request): Promise<Auth> {
   return { ...base, memberId: m.id, role, roles };
 }
 type Challenge = {
-  kind: 'activate' | 'reset' | 'bind' | 'mfa';
+  kind: 'activate' | 'admin_setup' | 'reset' | 'bind' | 'mfa';
   user: User;
   tenantId: string | null;
   role: string;
@@ -297,6 +299,21 @@ async function start(
 }
 @Controller()
 export class Access {
+  @Post('academy-setup/start')
+  @HttpCode(200)
+  async startAcademySetup(@Req() req: Request, @Body() body: unknown) {
+    const { token: raw } = read(z.strictObject({ token: z.string().regex(/^[a-f0-9]{64}$/) }), body);
+    const release = await reserveLogin(db, req.ip || 'local', 'academy-setup:' + hash(raw));
+      const setup = await db.academyAdminSetup.findUnique({where:{tokenHash:hash(raw)}});
+      if (!setup || setup.consumedAt || setup.expiresAt <= new Date()) throw fail();
+      const tenant = await db.tenant.findUnique({where:{id:setup.tenantId},select:{active:true}});
+      const user = await db.user.findUnique({where:{id:setup.userId},include:{memberships:{where:{tenantId:setup.tenantId,role:'ADMIN',disabledAt:null}}}});
+      if (!tenant?.active || !user || !user.pending || user.memberships.length !== 1 || !user.mobile)
+        throw fail();
+      const result = await challenge({kind:'admin_setup',user,tenantId:setup.tenantId,role:'ADMIN',sid:setup.id},user.mobile);
+      await release();
+      return result;
+  }
   @Get('activation/pending')
   async pendingActivation(@Req() req: Request) {
     const a = await auth(req);
@@ -431,6 +448,36 @@ export class Access {
     const label = actor.tenantId ? `${actor.tenantId}:${user.email || actor.name}` : `owner:${user.email || actor.name}`;
     return { secret, uri: totpFor(secret, label).toString() };
   }
+  @Post('totp/recover')
+  @HttpCode(200)
+  async recoverOwnerTotp(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req);
+    if (actor.role !== 'PLATFORM') throw new ForbiddenException();
+    const x = read(z.strictObject({
+      password: z.string().min(1).max(128),
+      recoveryCode: z.string().trim().regex(/^[a-f0-9]{16}$/i),
+    }), body);
+    const release = await reserveLogin(db, req.ip || 'local', 'owner-totp-recovery:' + actor.userId, true);
+    const user = await db.user.findUniqueOrThrow({ where: { id: actor.userId } });
+    if (!user.platformOwner || storedTotp(user.totp)?.state !== 'active' ||
+        !await verifyPassword(x.password, user.passwordHash) ||
+        !JSON.parse(user.recovery || '[]').includes(hash(x.recoveryCode.toLowerCase())))
+      throw fail();
+    const bridge = randomBytes(8).toString('hex');
+    await db.$transaction(async tx => {
+      const changed = await tx.user.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash, totp: user.totp, recovery: user.recovery },
+        data: { totp: null, recovery: JSON.stringify([hash(bridge)]), lastStep: 0, totpResetRequired: true },
+      });
+      if (!changed.count) throw fail();
+      await tx.loginSession.deleteMany({ where: { userId: user.id, id: { not: actor.sid } } });
+      await tx.authChallenge.deleteMany({ where: { userId: user.id } });
+      await tx.rateBucket.deleteMany({ where: { key: totpLockKey(user.id) } });
+      await tx.companyAuditEvent.create({ data: { actorId: user.id, action: 'OWNER_AUTHENTICATOR_RECOVERY' } });
+    });
+    await release();
+    return { bridgeCode: bridge };
+  }
   @Post('totp/confirm')
   @HttpCode(200)
   async confirmTotp(@Req() req: Request, @Body() body: unknown) {
@@ -450,7 +497,7 @@ export class Access {
     const codes = Array.from({ length: 10 }, () => randomBytes(8).toString('hex'));
     await db.$transaction(async tx => {
       const changed = await tx.user.updateMany({ where: { id: user.id, totp: user.totp }, data: {
-        totp: saveTotpSecret('active', secret), lastStep: step, recovery: JSON.stringify(codes.map(hash)),
+        totp: saveTotpSecret('active', secret), lastStep: step, recovery: JSON.stringify(codes.map(hash)), totpResetRequired: false,
       } });
       if (!changed.count) throw fail();
       await tx.loginSession.deleteMany({ where: { userId: user.id, role: { startsWith: 'TRUST_' } } });
@@ -522,6 +569,7 @@ export class Access {
     const x = read(z.strictObject({ ...account, mobile, kind: z.enum(['activate', 'reset']) }), body);
     await reserveLogin(db, req.ip || 'local', 'otp:' + x.mobile);
     const u = await find(x.academy, x.identifier);
+    if (x.kind === 'activate' && u?.memberships[0]?.role === 'ADMIN') throw fail();
     if (!u || u.mobile !== x.mobile || (x.kind === 'activate' ? !u.pending : !u.verified || u.pending))
       throw new BadRequestException(
         'Check your academy, registered mobile, account and activation status.',
@@ -566,6 +614,7 @@ export class Access {
     if (c.kind === 'bind') {
       if ((await auth(req)).sid !== c.sid) throw fail();
     } else if (!x.password) throw new BadRequestException();
+    if (c.kind === 'admin_setup' && (!c.sid || !c.tenantId)) throw fail();
     const u = c.user,
       password = c.kind === 'bind' ? undefined : await passwordHash(x.password!);
     await db.$transaction(async (tx) => {
@@ -574,6 +623,11 @@ export class Access {
         if (!rows.length) throw fail();
       }
       await consumeChallenge(tx, c);
+      if (c.kind === 'admin_setup') {
+        const token = await tx.academyAdminSetup.updateMany({where:{id:c.sid!, userId:u.id,
+          tenantId:c.tenantId!, consumedAt:null, expiresAt:{gt:new Date()}},data:{consumedAt:new Date()}});
+        if (!token.count) throw fail();
+      }
       const r = await tx.user.updateMany({
         where: {
           id: u.id,

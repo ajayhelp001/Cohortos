@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-27 - Academy admin setup link resend
+
+- Company Owner can reissue an academy admin setup link while the account remains pending. Each resend invalidates prior tokens, queues a fresh encrypted 48-hour link, enforces cooldown and daily limits, and writes academy and Company audit events.
+
+## 2026-12-27 - Academy administrator setup link
+
+- Removed the initial admin password and setup code from academy creation. Added a hashed, expiring single-use setup token, encrypted email link and registered-mobile OTP confirmation before the admin chooses a password. Production academy creation requires enabled Company Mail.
+
+## 2026-12-27 - Phase 2.4 paused mail worker
+
+- The background worker now skips all queued mail when Company Mail is disabled. Owner initiated live SMTP tests continue through their explicit send path.
+- SMTP transports now close on every outcome. Explicit test failure statuses are saved only while that worker still owns the sending claim; accepted sends with a failed status write become `UNKNOWN` for review instead of being sent again.
+
+## 2026-12-27 - Offline Company Owner recovery
+
+- Added a guarded, dry-run-first server operator procedure for loss of the Owner authenticator and every backup code. It requires a recent authenticated encrypted backup, two-person verification case and separate recovery database credentials; apply records a case-linked audit event, revokes sessions and writes a one-time bridge code to a protected file. Disposable database tests passed. No existing Owner account was reset.
+
+## 2026-12-27 - Company Owner backup-code recovery
+
+- Added an Owner-only authenticator recovery flow requiring current password and an unused offline backup code. It revokes other sessions, clears the lost authenticator and old codes, audits the reset, provides a one-time bridge code, and requires new enrollment. No live Owner account was changed.
+
+## 2026-12-27 - Phase 2.3 Academy Admin authenticator reset
+
+- Added Company Owner identity verification and fresh-code reset for Academy Admin accounts. The reset revokes sessions and recovery codes, queues a notice, records encrypted verification evidence and requires new authenticator enrollment before workspace access. Added an additive migration and isolated security assertions.
+- Made the disposable security-test database harness run with Mac XAMPP MariaDB. The full scratch suite passed, including reset and re-enrollment checks. Reset requires an actual verified recovery mobile. The Mac volume's table-name case behavior prevents a reliable Prisma drift diff; live provider and browser review remain open.
+
+## 2026-12-27 - Master-plan phase status audit
+
+- Reconciled the current status summary with PDF sections 22 and 23. Phase 1 is mostly implemented locally but its remaining activation/provider and staff-rights gaps keep it open; Phase 2 is underway with KYC, partner and audit work still pending. Recorded the public-ID and privileged-authentication decision conflicts for resolution. No runtime changes.
+
 ## 2026-12-26 - Company mail operations
 
 - Added a Company-only Mail page with bounded outbox history, delivery status filters and an audited retry for failed notices. The API omits encrypted message bodies and denies academy users. Sending remains disabled without production Brevo configuration.
@@ -469,3 +499,7 @@ Added one-time academy roll prefixes and transactional PREFIX-YY-00001 student r
 - Moved shared account security to a full Profile page. Every workspace header now offers My profile and Sign out in an account dropdown; Company Settings links to the same profile controls.
 
 - Expanded the shared Profile page to the workspace width and organized security actions into responsive sections.
+
+- Phase 2.4: tested emailed Academy Admin setup and resend against disposable scratch data. Separated Admin setup challenges from Student/Parent activation, blocked ordinary Admin OTP activation from bypassing the setup link, and retained failed token attempts in rate limits.
+
+- Phase 2.4: added owner-visible onboarding readiness to the pending Admin setup dialog, showing setup-email state and whether academy SMS is unavailable, local demo only or configured without a proven live connection.

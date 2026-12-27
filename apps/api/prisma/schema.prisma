@@ -66,6 +66,7 @@ model User {
   pending Boolean @default(false)
   totp String? @db.Text
   lastStep Int @default(0)
+  totpResetRequired Boolean @default(false)
   recovery String? @db.Text
   sessions LoginSession[]
   @@index([mobile,verified])
@@ -109,6 +110,17 @@ model AuthChallenge {
   @@unique([userId,kind])
   @@index([tenantId])
   @@index([expiresAt])
+}
+model AcademyAdminSetup {
+  id String @id @default(cuid())
+  tokenHash String @unique @db.Char(64)
+  tenantId String
+  userId String
+  expiresAt DateTime @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  @@index([userId,expiresAt])
+  @@index([tenantId,createdAt])
 }
 model RateBucket {
   key String @id @db.Char(64)
@@ -330,6 +342,19 @@ model CompanyAuditEvent {
   action String @db.VarChar(80)
   createdAt DateTime @default(now()) @db.DateTime(3)
   @@index([createdAt])
+}
+
+model AuthenticatorResetVerification {
+  id String @id @default(cuid())
+  tenantId String
+  targetUserId String
+  actorId String
+  method String @db.VarChar(32)
+  verifierName String @db.VarChar(120)
+  encryptedNotes String @db.Text
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  @@index([tenantId,createdAt])
+  @@index([targetUserId,createdAt])
 }
 
 enum IdentityKind {

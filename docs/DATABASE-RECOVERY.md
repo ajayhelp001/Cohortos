@@ -26,6 +26,18 @@ For subsequent changes create and review incremental SQL on a separate developme
 
 No automated daily schedule or off-site replication is active. Measure the 24-hour RPO and four-hour RTO against a real recovery drill. No source-control metadata was found in this workspace. Preserve original repository history when connecting this working copy.
 
+## Company Owner authenticator lost with all backup codes
+
+Use `scripts/recover-owner-offline.mjs` only when the Company Owner cannot use the authenticator or any offline backup code. This is a server operator procedure, not a support-panel action. Do not run it for an Academy Admin or Partner. Its default mode is read-only; `--apply` changes the account.
+
+1. Verify the Owner out of band. Record a case JSON file readable only by the operator with exactly `caseId`, `ownerEmail`, `verifiedBy`, `approvedBy`, `method` and `notes`. Use two distinct reviewers. `method` is `VIDEO_CALL`, `DOCUMENT_CHECK` or `REGISTERED_MOBILE_CALLBACK`. Record what was checked without storing full identity-document numbers.
+2. Take a fresh encrypted database snapshot and verify its restore separately. Keep the original `.private/backup.key` and `INTEGRATION_KEY` available through protected secret storage. The script verifies the snapshot authentication and that it contains account/session tables; it requires a snapshot less than one hour old. It does not replace a restore drill or prove the snapshot came from the intended server.
+3. Supply `DATABASE_RECOVERY_URL` through a protected operator environment. It must use a different database principal than `DATABASE_URL` and point to the same database. From the project root run `node scripts/recover-owner-offline.mjs --case-file <protected-case.json> --backup <fresh-backup.enc>` and review the dry-run result. Use `--apply` with the same arguments only after the case and backup have been reviewed. The optional `--output-dir` must be an operator-only directory; by default the script uses `.private/owner-recovery-cases`.
+4. The apply transaction clears the Owner authenticator and old recovery codes, revokes all sessions and challenges, requires fresh enrollment and writes `OWNER_RECOVERY_OFFLINE:<case digest>` to the Company audit log. The case details are encrypted with `INTEGRATION_KEY` into a protected `.enc` file. A one-use bridge code is written to a protected `.code` file, never to terminal output. Deliver it to the verified Owner through a separate trusted channel. The Owner signs in with the existing password and bridge code, enrolls a new authenticator and saves the replacement recovery codes.
+5. Check the audit entry, Owner access and fresh recovery-code storage. Retain the encrypted case evidence under the incident retention policy. Remove the plaintext case and bridge-code files after the Owner confirms enrollment. A used case ID/digest cannot reset the account again.
+
+If the procedure exits after creating output files but before reporting success, inspect the audit entry and Owner account state before retrying. Do not assume an interrupted transaction committed or repeat the same case automatically.
+
 ## 202612160001_academics
 
 The migration creates Program from distinct academy and program names before adding the composite Batch foreign key. It adds AcademicYear, Subject and BatchSubject without synthesizing dates or enrollment changes. Rehearsed against an encrypted copy and an empty schema. For rollback, pause writes and export new records, restore the pre-migration backup to an isolated database with the matching application and Prisma client, compare original batch and enrollment IDs, and reconcile subsequent writes before an approved cutover. Do not overwrite the development database.
