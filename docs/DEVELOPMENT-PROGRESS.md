@@ -16,14 +16,61 @@ This snapshot follows the final task placement in `CohortOS-Master-Build-Plan-20
 | 2.1 Authenticator | TOTP enrollment/recovery codes and sign-in are implemented for Company Owner and Academy Admin; partner flow is not. This follows the PDF but conflicts with V3 section 17's password plus verified SMS transition decision. |
 | 2.2 Company entry | Complete under the later owner decision: stable `/panel` replaces the PDF's hidden URL. Company session isolation and stricter session handling remain. |
 | 2.3 Authenticator reset | Academy Admin reset and Company Owner backup-code self-recovery are scratch security-tested. A guarded offline Owner procedure for loss of every code is implemented and scratch-tested. Live operational drill, interactive review, Partner reset and provider delivery remain open. |
-| 2.4 Mail | Partial. Encrypted outbox, owner settings, local previews, retry safety and production gating exist. Real Brevo delivery, remaining templates, academy mail, bounce handling and delivery reconciliation are unverified/open. |
-| 2.5 Academy KYC | Partial company academy creation/status controls exist; KYC profile/document upload, review, rejection and activation workflow are not implemented. |
+| 2.4 Mail | Partial. Encrypted outbox, owner settings, local previews, retry safety, production gating and a secured Company delivery-event receiver exist. Real Brevo callback/header correlation, remaining templates and routine academy mail remain unverified/open. |
+| 2.5 Academy KYC | Owner PAN and Aadhaar uploads, encrypted storage, Company review queue, rejection reason and approval gate are implemented. Existing academies retain ACTIVE KYC status; new academies enter DOCS_PENDING. Local security and build checks are recorded below; live operator walkthrough remains. |
 | 2.6 Company audit | Partial audit event writes exist. Hash chaining, nightly integrity verification and searchable owner audit screen are absent. |
 | 2.7 Partner accounts | Pending. `/referral` is a placeholder; partner records, login and management are absent. |
 | 2.8 Company management | Partial. Academy creation, status and institute-type controls exist; comprehensive view/edit/deactivate for all Phase 2 records depends on KYC and partner work. |
 | Phase 2 gate | Open. KYC activation and the complete company/partner security flow are not demonstrated. Phase 3 remains gated. |
 
 Existing assessment, tuition and learning features were developed under earlier numbering. Per PDF section 22, their presence does not move Phase 3/4 tasks into Phase 1 or close a later phase gate. This audit used the current source and recorded local evidence; the full security suite was not rerun for this status review.
+
+## 2026-12-28 - Phase 2.5 academy registration profile
+
+- Company creation now requires legal name, owner, contact, address, PAN, owner ID last four and optional GSTIN. The API validates formats, GSTIN checksum and GSTIN/PAN match. PAN and GSTIN are AES-GCM encrypted at rest; only four owner ID digits are collected. Existing academies retain their records and can have an absent profile during migration.
+- Migration `202612280002_academy_profile` was rehearsed against an encrypted restored copy with historical enrollment and login IDs, then applied to local XAMPP after backup. `npm.cmd run db:verify`, `npm.cmd run check`, `npm.cmd run test:security:scratch` and `npm.cmd run db:drift` passed. The security suite checks encrypted profile storage on creation.
+- Registration profile alone does not grant new academy access. The subsequent KYC migration retains `ACTIVE` for historical academies and sets newly created academies to `DOCS_PENDING`.
+
+## 2026-12-28 - Phase 2.5 owner KYC
+
+- New academies require the registering owner's PAN and Aadhaar documents. Academy Admin can upload PDF, PNG or JPG up to 5 MB each, replace documents before review, and submit both together. MIME and file signatures are checked; the files are AES-GCM encrypted in a separate KYC table and never returned in workspace lists.
+- The Company Owner sees a paginated review queue, can download the documents through authenticated no-cache routes, compare registered PAN and owner ID last four, approve, or reject with a reason in a confirmation dialog. Review changes and document uploads are audited. An approval or rejection email is queued using the existing Company mail outbox; local preview is not delivery proof.
+- KYC states are `DOCS_PENDING`, `UNDER_REVIEW`, `REJECTED`, and `ACTIVE`. New academy users can set up the administrator account and use only KYC/session setup routes before approval. Normal academy operations remain gated. Rejected KYC can be corrected and resubmitted. Existing academy access is preserved by the migration default.
+- Encrypted backup and restored-data migration rehearsal passed. Migration `202612280003_academy_kyc` was applied to local XAMPP; `npm.cmd run db:verify`, final `npm.cmd run check`, final `npm.cmd run test:security:scratch`, and `npm.cmd run db:drift` passed. The security suite covers encrypted file storage, signature mismatch, authenticated download, other-academy denial, pending access gate, queue role, rejection, resubmission, duplicate approval and approval release. Live document review and mobile browser interaction remain for operator acceptance.
+
+## 2026-12-28 - Phase 2.4 Company Brevo delivery events
+
+- Added an owner-generated, one-time webhook token in Company Settings. The API stores only its hash. A Company-only transactional webhook receiver authenticates the custom header and correlates Brevo events with the live outbox ID and exact recipient through `X-Mailin-custom`. Academy test and local preview rows cannot be updated by this receiver.
+- Company Mail now distinguishes SMTP acceptance from Brevo-reported delivered, deferred and failed delivery. Duplicate and older events do not overwrite newer outcomes, and a failed delivery is not eligible for manual retry. SMTP completion cannot overwrite a webhook event that arrived first. A local URL is explicitly marked unsuitable for Brevo callbacks.
+- Reviewed additive migration `202612280001_brevo_delivery_events` passed clean scratch replay and historical restore rehearsal. `npm.cmd run test:security:scratch` passed token denial/rotation, recipient and tenant isolation, duplicate/reordered callback and bounce cases. `npm.cmd run check` and final API type check passed. An encrypted 54-table backup preceded local migration deployment; deployment applied this migration plus two previously pending reviewed migrations. Local drift check reported no difference.
+- Live Brevo callback delivery, custom-header echo and provider account configuration are still unverified. The webhook token has not been generated for the real Company account, and no real email was sent by these checks.
+- A later webhook event-order review added a guard against a delayed lower-priority request event replacing a delivered event. One scratch rerun stopped at the disposable production-guard process's 20-second Windows startup timeout before webhook assertions. The test-only startup allowance was raised to 45 seconds; the subsequent complete scratch security suite passed.
+
+## 2026-12-28 - Phase 2.4 academy mail test outbox
+
+- An Academy Super Admin's explicit Brevo test now creates an encrypted, tenant-scoped `ACADEMY_SMTP_TEST` outbox record before sending. Its status, safe failure reason and recipient appear in academy email settings after refresh. The per-academy hourly limit is serialized on the saved integration row.
+- The Company worker, Company Mail listing and Company retry endpoint exclude academy tests. A failed academy test cannot be retried through the Company endpoint. No routine academy delivery was enabled; SMTP acceptance still requires inbox/provider confirmation.
+- `npm.cmd run check`, the final API type check and `npm.cmd run test:security:scratch` passed. The scratch suite includes Company/Academy outbox separation and retry denial. No real provider message was sent during automated verification. Interactive desktop/mobile and live Brevo delivery review remain open.
+
+## 2026-12-28 - Windows scratch verification repair
+
+- After merging Phase 2 changes, regenerated the local Prisma client from the updated schema. The stale client had caused API type errors for new reset and setup fields.
+- The isolated MariaDB runner showed intermittent initialization failure and a P1017 connection drop during clean migration replay. It now reports masked Prisma/MariaDB diagnostics and retries one fresh scratch directory only for those transient startup cases. Real migration failures are still surfaced.
+- `npm.cmd run check:types` passed. The final `npm.cmd run test:security:scratch` passed clean migration replay, academy administrator reset, Owner recovery-code reset, offline Owner recovery, session revocation, required fresh enrollment and the remainder of the disposable security suite. No existing academy database or live Owner account was changed. Live provider delivery and interactive operational review remain open.
+
+## 2026-12-28 - Phase 2.4 mail status wording
+
+- The Company outbox worker now claims only its explicit Company notice templates. A tenant ID on a Company onboarding notice does not turn it into academy-sent mail. Academy Brevo settings still support only an administrator-initiated test; routine academy sending remains disabled until separate templates, sender routing, and delivery evidence exist. Concurrent credential replacement no longer creates a misleading academy test-success audit event.
+- `npm.cmd run check` passed database validation, API types, the Next.js production build and ingress checks. `npm.cmd run test:security:scratch` passed clean migration replay and the disposable security suite, including tenant and mail settings checks. No live Brevo delivery was attempted by these checks.
+
+- The Company Mail outbox now labels `SENT` as “SMTP accepted” in both its filter and status badge. This matches the recorded transport evidence and avoids implying inbox delivery before Brevo delivery or bounce reconciliation exists. `npm.cmd run check` passed. Live Brevo account validation and provider delivery review still gate Phase 2.4.
+
+## 2026-12-28 - Phase 2.4 academy Brevo settings and manual test
+
+- Academy Super Admin now has an Academy email section in Settings > Integrations. It saves a separate Brevo SMTP login, encrypted key and verified sender details under the authenticated academy tenant. GET returns masked status, never the key; saving does not enable routine delivery. The old generic SMTP tile is hidden from the new form; historical generic integration data remains stored.
+- A Super Admin can manually send a rate-limited real test to a chosen recipient. The endpoint uses only that academy's saved credentials, records test requests and SMTP acceptance in the academy audit log, returns sanitized provider failures and blocks external SMTP in automated tests. SMTP acceptance is not inbox delivery.
+- `npm.cmd run check` and `npm.cmd run test:security:scratch` passed. Tests cover Company denial, academy-scoped reads, encrypted key preservation, strict input rejection and test-mode SMTP denial. Academy routine mail delivery, provider bounce reconciliation and live inbox confirmation remain open; no real SMTP send was attempted in this slice.
+- Follow-up: a successful manual SMTP test now persists its accepted time and recipient inside the academy's encrypted Brevo configuration. Saving changed credentials clears this state. The academy screen shows the accepted time after refresh and explicitly asks for inbox confirmation. `npm.cmd run check` and `npm.cmd run test:security:scratch` passed again. Routine sending still requires a separate delivery workflow; an SMTP response alone is not final delivery proof.
 
 ## 2026-12-27 - Phase 2.3 Academy Admin authenticator reset
 

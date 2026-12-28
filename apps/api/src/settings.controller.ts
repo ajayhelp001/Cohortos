@@ -1,9 +1,10 @@
-import { Controller, Post, Patch, Body, Req, Delete, Param } from '@nestjs/common';
+import { Controller, Post, Patch, Body, Req, Delete, Param, Get, Put, BadRequestException, ConflictException } from '@nestjs/common';
 import type { Request } from 'express';
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { auth, db } from './access';
 import { brand, admin, parse, audit, label } from './controller-utils';
+import { encryptMailSecret, decryptMailSecret, sendExplicitAcademyTest } from './mail-outbox';
 const key = Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
 function encrypt(value: unknown) {
   const iv = randomBytes(12);
@@ -31,6 +32,79 @@ const logo = z
   .nullable();
 @Controller()
 export class SettingsController {
+  @Get('academy/mail-settings') async academyMailSettings(@Req() req: Request) {
+    const tenantId = admin(await auth(req));
+    const row = await db.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
+    if (!row) return { configured: false, smtpKeySaved: false, smtpLogin: '', senderEmail: '', senderName: '', enabled: false };
+    const config = JSON.parse(decryptMailSecret(row.encryptedConfig)) as { smtpLogin: string; smtpKey: string; senderEmail: string; senderName: string };
+    const latestTest = await db.mailOutbox.findFirst({ where: { tenantId, template: 'ACADEMY_SMTP_TEST' },
+      orderBy: { createdAt: 'desc' }, select: { recipient: true, status: true, lastError: true, createdAt: true, sentAt: true } });
+    return { configured: true, smtpKeySaved: !!config.smtpKey, smtpLogin: config.smtpLogin, senderEmail: config.senderEmail,
+      senderName: config.senderName, enabled: false, updatedAt: row.updatedAt,
+      latestTest,
+      testAcceptedAt: 'testAcceptedAt' in config && typeof config.testAcceptedAt === 'string' ? config.testAcceptedAt : null,
+      testRecipient: 'testRecipient' in config && typeof config.testRecipient === 'string' ? config.testRecipient : null };
+  }
+  @Put('academy/mail-settings') async saveAcademyMailSettings(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req);
+    const tenantId = admin(actor);
+    const x = parse(z.strictObject({ smtpLogin: z.string().trim().min(3).max(254),
+      smtpKey: z.string().min(1).max(512).optional(), senderEmail: z.email().max(254),
+      senderName: z.string().trim().min(1).max(120) }), body);
+    return db.$transaction(async tx => {
+      const old = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
+      if (!old && !x.smtpKey) throw new BadRequestException('Enter your Brevo SMTP key.');
+      const previous = old ? JSON.parse(decryptMailSecret(old.encryptedConfig)) as { smtpKey: string } : null;
+      const encryptedConfig = encryptMailSecret(JSON.stringify({ smtpLogin: x.smtpLogin, smtpKey: x.smtpKey ?? previous!.smtpKey,
+        senderEmail: x.senderEmail.toLowerCase(), senderName: x.senderName }));
+      await tx.integration.upsert({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } },
+        create: { tenantId, provider: 'Brevo SMTP', label: 'Brevo SMTP · delivery off', encryptedConfig },
+        update: { label: 'Brevo SMTP · delivery off', encryptedConfig } });
+      await audit(tx, actor, tenantId, 'ACADEMY_BREVO_SETTINGS_SAVED');
+      return { saved: true, enabled: false };
+    });
+  }
+  @Post('academy/mail-settings/test') async testAcademyMail(@Req() req: Request, @Body() body: unknown) {
+    const actor = await auth(req);
+    const tenantId = admin(actor);
+    if (process.env.NODE_ENV === 'test') throw new ConflictException('External SMTP is disabled in automated tests.');
+    const x = parse(z.strictObject({ recipient: z.email().max(254) }), body);
+    const row = await db.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
+    if (!row) throw new ConflictException('Save academy Brevo settings first.');
+    const config = JSON.parse(decryptMailSecret(row.encryptedConfig)) as { smtpLogin: string; smtpKey: string; senderEmail: string; senderName: string };
+    const mail = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM Integration WHERE id=${row.id} AND tenantId=${tenantId} FOR UPDATE`;
+      const latest = await tx.integration.findUnique({ where: { id: row.id }, select: { encryptedConfig: true } });
+      if (latest?.encryptedConfig !== row.encryptedConfig) throw new ConflictException('Brevo settings changed. Refresh and test again.');
+      if (await tx.mailOutbox.count({ where: { tenantId, template: 'ACADEMY_SMTP_TEST',
+        createdAt: { gte: new Date(Date.now() - 3600000) } } }) >= 3)
+        throw new ConflictException('Three test emails were requested this hour. Try again later.');
+      const created = await tx.mailOutbox.create({ data: {
+        tenantId, recipient: x.recipient.toLowerCase(), template: 'ACADEMY_SMTP_TEST', deliveryScope: 'LIVE',
+        payload: encryptMailSecret('This is a CohortOS academy email test. No account action is required.'),
+      } });
+      await audit(tx, actor, tenantId, 'ACADEMY_BREVO_TEST_REQUESTED');
+      return created;
+    });
+    const outcome = await sendExplicitAcademyTest(db, mail.id, tenantId);
+    if (outcome === 'SENT') {
+      await db.$transaction(async tx => {
+        const current = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
+        if (!current) return;
+        const latest = JSON.parse(decryptMailSecret(current.encryptedConfig)) as typeof config;
+        if (latest.smtpLogin !== config.smtpLogin || latest.smtpKey !== config.smtpKey ||
+          latest.senderEmail !== config.senderEmail || latest.senderName !== config.senderName) return;
+        const updated = { ...latest, testAcceptedAt: new Date().toISOString(), testRecipient: x.recipient.toLowerCase(),
+          testEnvironment: process.env.NODE_ENV };
+        const changed = await tx.integration.updateMany({ where: { id: row.id, tenantId, encryptedConfig: current.encryptedConfig },
+          data: { encryptedConfig: encryptMailSecret(JSON.stringify(updated)) } });
+        if (changed.count) await audit(tx, actor, tenantId, 'ACADEMY_BREVO_TEST_ACCEPTED');
+      });
+      return { status: 'SMTP_ACCEPTED', message: 'Brevo accepted the test. Check the recipient inbox.' };
+    }
+    const result = await db.mailOutbox.findUnique({ where: { id: mail.id }, select: { lastError: true } });
+    return { status: outcome, message: result?.lastError ?? 'The test could not be sent. Check Brevo settings.' };
+  }
   @Patch('branding') async updateBrand(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req);
     const tenantId = admin(a);

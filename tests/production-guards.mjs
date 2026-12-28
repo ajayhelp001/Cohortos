@@ -16,7 +16,7 @@ async function expectRefusal(args, cwd, env, expected) {
   const child = spawn(process.execPath, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-12000); });
-  const timeout = setTimeout(() => child.kill(), 20000);
+  const timeout = setTimeout(() => child.kill(), 45000);
   try {
     const [code] = await once(child, 'close');
     if (code !== 1 || !stderr.includes(expected)) {

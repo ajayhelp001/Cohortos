@@ -11,6 +11,7 @@ import {
   ConflictException,
   NotFoundException,
   UnauthorizedException,
+  BadRequestException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
@@ -26,6 +27,7 @@ import { matchingTotpStep, readTotpSecret, storedTotp } from './totp-security';
 import { authDigest } from './security';
 import { configuration, demoAllowed } from './sms';
 import { brand, admin, parse, audit, label } from './controller-utils';
+import { academyProfileFields, validGstin } from './academy-profile';
 const email = z
   .string()
   .email()
@@ -150,8 +152,13 @@ export class ManagementController {
       const identity = await tx.publicIdentity.findUnique({where:{tenantId_code:{tenantId:id,code:adminCode.toUpperCase()}},
         select:{kind:true,member:{select:{id:true,role:true,disabledAt:true,user:{select:{id:true,email:true,name:true,pending:true,mobile:true,verified:true}}}}}});
       if (identity?.kind !== 'AID' || identity.member?.role !== 'ADMIN' || identity.member.disabledAt ||
-          !identity.member.user.pending || !identity.member.user.email || !identity.member.user.mobile || identity.member.user.verified)
+          !identity.member.user.pending || !identity.member.user.email || !identity.member.user.mobile || identity.member.user.verified) {
+        const member = await tx.membership.findFirst({where:{tenantId:id,role:'ADMIN',disabledAt:null},
+          select:{user:{select:{pending:true,verified:true}}}});
+        if (member && !member.user.pending && member.user.verified)
+          throw new ConflictException('This academy administrator has already activated the account. Use the password recovery flow if they cannot sign in.');
         throw new NotFoundException('Pending academy administrator not found.');
+      }
       const user = identity.member.user;
       await tx.$queryRaw`SELECT id FROM User WHERE id=${user.id} FOR UPDATE`;
       const dayAgo = new Date(Date.now()-24*60*60*1000);
@@ -311,9 +318,12 @@ export class ManagementController {
         instituteType: z.enum(['JEE', 'NEET', 'JEE_NEET']),
         testsEnabled: z.boolean().optional(),
         examsEnabled: z.boolean().optional(),
+        ...academyProfileFields,
       }),
       body,
     );
+    if (x.gstin && !validGstin(x.gstin, x.pan))
+      throw new BadRequestException('GSTIN checksum or PAN does not match the academy PAN.');
     if (process.env.NODE_ENV === 'production' && !await mailReady(db))
       throw new ConflictException('Enable verified Company Mail before creating an academy administrator account.');
     const adminHash = await passwordHash(randomBytes(32).toString('hex')),
@@ -331,8 +341,13 @@ export class ManagementController {
             examsEnabled: x.examsEnabled,
             examGift: x.gift,
             examCredits: x.gift,
+            kycStatus: 'DOCS_PENDING',
           },
         });
+        await tx.academyProfile.create({data:{tenantId:t.id,legalName:x.legalName,address:x.address,
+          city:x.city,state:x.state,pincode:x.pincode,phone:x.phone,email:x.email,
+          ownerName:x.ownerName,encryptedPan:encryptMailSecret(x.pan),
+          encryptedGstin:x.gstin ? encryptMailSecret(x.gstin) : null,aadhaarLast4:x.aadhaarLast4}});
         const u = await tx.user.create({
           data: {
             id: randomUUID(),

@@ -50,8 +50,9 @@ export function AcademyAuthenticatorReset({ academy }: { academy: Academy }) {
     </div>
     {setupOpen && createPortal(<Modal title={'Resend setup link · ' + academy.name} busy={setupBusy}
       close={() => setSetupOpen(false)} button="Resend setup link" submit={async event => {
-        event.preventDefault(); if (setupBusy) return;
+        event.preventDefault(); if (setupBusy || !pending.length) return;
         const adminCode = new FormData(event.currentTarget).get('adminCode');
+        if (typeof adminCode !== 'string' || !adminCode) { setSetupError('Choose a pending administrator first.'); return; }
         setSetupBusy(true); setSetupError('');
         try {
           await api('academies/' + academy.id + '/admin-setup-resend','POST',{adminCode});
@@ -72,7 +73,7 @@ export function AcademyAuthenticatorReset({ academy }: { academy: Academy }) {
         <Notice warning>At least one setup email failed or has an uncertain delivery result. Check Company Mail outbox before resending.</Notice>}
       {pending.length ? <SelectField name="adminCode" label="Pending administrator" required placeholder="Choose administrator"
         options={pending.map(admin=>({value:admin.code,label:admin.name+' · '+admin.code+' · '+admin.email}))} />
-        : <Notice warning>No pending administrator setup is available for this academy.</Notice>}
+        : <Notice warning>This academy administrator has already activated the account. Use Forgot password on the academy login page if they cannot sign in.</Notice>}
       {setupError && <Notice>{setupError}</Notice>}
     </Modal>,document.body)}
     {open && createPortal(<Modal title={'Reset authenticator · ' + academy.name} busy={busy} danger

@@ -23,7 +23,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
   console.log('Compiling isolated API');
   const output=resolve(dir,'compiled');
   run(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'-p','tsconfig.json','--outDir',output],{env,cwd});
-  const {deliveryFailure,safeMailFailure}=createRequire(import.meta.url)(resolve(output,'mail-outbox.js'));
+  const {deliveryFailure,safeMailFailure,drainMailOutbox}=createRequire(import.meta.url)(resolve(output,'mail-outbox.js'));
   const decryptMailSecret=(payload)=>{
     const bytes=Buffer.from(payload,'base64');
     const decipher=createDecipheriv('aes-256-gcm',Buffer.from(env.INTEGRATION_KEY,'hex'),bytes.subarray(0,12));
@@ -37,6 +37,25 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
   assert(!safeMailFailure({responseCode:525,response:'secret SMTP details'}).includes('secret'));
   assert.match(safeMailFailure({responseCode:554,command:'DATA',response:'private recipient'}),/554 at DATA/);
   assert(!safeMailFailure({responseCode:554,command:'DATA',response:'private recipient'}).includes('private'));
+  const previousNodeEnv=process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV='production';
+    const selections=[];
+    const fakeMailDb={companyMailConfig:{findUnique:async()=>({enabled:true})},mailOutbox:{
+      updateMany:async({where})=>{selections.push(where);return {count:0};},
+      findMany:async({where})=>{selections.push(where);return [];},
+    }};
+    assert.equal(await drainMailOutbox(fakeMailDb),0);
+    assert.equal(selections.length,2);
+    for(const where of selections){
+      assert(where.template.in.includes('ACADEMY_REGISTERED'));
+      assert(!where.template.in.includes('ACADEMY_SMTP_TEST'));
+      assert(!where.template.in.includes('SMTP_TEST'));
+    }
+  } finally {
+    if(previousNodeEnv===undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV=previousNodeEnv;
+  }
   await verifyProductionGuards(database,port,output,cwd,env,excessiveDatabase);
   console.log('Preparing demo fixtures');
   run(process.execPath,['prisma/seed.cjs'],{env,cwd});
@@ -878,9 +897,14 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
       await call('academy-setup/start',401,null,{token});
       return complete(await byId(slug,academy.adminId,pass));
     }
-    const academy=await call('academies',201,owner.cookie,{slug:'third',instituteType:'NEET',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminMobile:'9876543230'});
+    const academy=await call('academies',201,owner.cookie,{slug:'third',instituteType:'NEET',gift:2000,testsEnabled:true,name:'New test academy',adminName:'Admin',adminEmail:'new@example.test',adminMobile:'9876543230',legalName:'New Test Academy Private Limited',address:'12 Test Road, Jaipur',city:'Jaipur',state:'Rajasthan',pincode:'302001',phone:'9876543232',email:'contact@new.example.test',ownerName:'Test Owner',pan:'AAPFU0939F',gstin:'27AAPFU0939F1ZV',aadhaarLast4:'1234'});
     assert.equal(academy.data.adminId,'THIRD-AID-0001');
     const thirdTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'third'}});
+    const thirdProfile=await durable.academyProfile.findUniqueOrThrow({where:{tenantId:thirdTenant.id}});
+    assert.equal(thirdProfile.legalName,'New Test Academy Private Limited');
+    assert.equal(thirdProfile.aadhaarLast4,'1234');
+    assert(!thirdProfile.encryptedPan.includes('AAPFU0939F'));
+    assert(!thirdProfile.encryptedGstin.includes('27AAPFU0939F1ZV'));
     const initialMail=await durable.mailOutbox.findFirstOrThrow({where:{tenantId:thirdTenant.id,template:'ACADEMY_REGISTERED'}});
     await call('academies/'+thirdTenant.id+'/admin-authenticators',403,admin);
     const readiness=(await call('academies/'+thirdTenant.id+'/admin-authenticators',200,owner.cookie)).data;
@@ -896,6 +920,23 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('academies/'+thirdTenant.id+'/admin-setup-resend',201,owner.cookie,{adminCode:academy.data.adminId});
     await call('academy-setup/start',401,null,{token:oldToken});
     const third=await setupAdmin(academy.data,'third','9876543230','new@example.test','SETUP_LINK_RESEND');
+    const kycPdf=Buffer.from('%PDF-1.4\nowner fixture\n%%EOF').toString('base64');
+    await call('students/next-roll',403,third.cookie);
+    await call('kyc/'+thirdTenant.id+'/documents',201,third.cookie,{kind:'PAN',mime:'application/pdf',data:kycPdf});
+    await call('kyc/'+thirdTenant.id+'/documents',400,third.cookie,{kind:'AADHAAR',mime:'image/png',data:kycPdf});
+    await call('kyc/'+thirdTenant.id+'/documents',201,third.cookie,{kind:'AADHAAR',mime:'application/pdf',data:kycPdf});
+    const storedKyc=await durable.kycDocument.findUniqueOrThrow({where:{tenantId_kind:{tenantId:thirdTenant.id,kind:'AADHAAR'}}});
+    assert(!storedKyc.encryptedData.includes(kycPdf));
+    const privateKyc=await fetch(origin+'/kyc/'+thirdTenant.id+'/documents/AADHAAR',{headers:{Cookie:third.cookie,Origin:origin}});
+    assert.equal(privateKyc.status,200);
+    assert.equal(Buffer.from(await privateKyc.arrayBuffer()).toString('base64'),kycPdf);
+    await call('kyc/'+thirdTenant.id+'/submit',201,third.cookie,{});
+    await call('kyc/queue/pending',403,third.cookie);
+    assert((await call('kyc/queue/pending',200,owner.cookie)).data.items.some(row=>row.id===thirdTenant.id));
+    await call('kyc/'+thirdTenant.id+'/review',403,third.cookie,{decision:'APPROVE'});
+    await call('kyc/'+thirdTenant.id+'/review',201,owner.cookie,{decision:'APPROVE'});
+    await call('kyc/'+thirdTenant.id+'/review',409,owner.cookie,{decision:'APPROVE'});
+    await call('kyc/'+thirdTenant.id+'/documents',409,third.cookie,{kind:'PAN',mime:'application/pdf',data:kycPdf});
     assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'000001');
     await call('students/next-roll',403,owner.cookie);
     const thirdBatch=(await call('batches',201,third.cookie,batch)).data;
@@ -916,8 +957,19 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(afterImport.enrollment,'123457');
     const duplicateRoll=await call('students/import',201,third.cookie,{commit:false,rows:[{...thirdStudentInput,email:'duplicate-roll@example.test',guardianEmail:'duplicate-roll-parent@example.test',rollNumber:'123456'}]});
     assert.match(duplicateRoll.data.errors[0],/already belongs/);
-    const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminMobile:'9876543231'});
+    const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminMobile:'9876543231',legalName:'Other Test Academy Private Limited',address:'45 Test Road, Jaipur',city:'Jaipur',state:'Rajasthan',pincode:'302001',phone:'9876543233',email:'contact@other.example.test',ownerName:'Other Owner',pan:'AAPFU0939F',gstin:'',aadhaarLast4:'5678'});
     const fourth=await setupAdmin(otherAcademy.data,'fourth','9876543231','other-admin@example.test');
+    const fourthTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'fourth'}});
+    await call('kyc/'+thirdTenant.id,403,fourth.cookie);
+    const forbiddenDocument=await fetch(origin+'/kyc/'+thirdTenant.id+'/documents/PAN',{headers:{Cookie:fourth.cookie,Origin:origin}});
+    assert.equal(forbiddenDocument.status,403);
+    await call('kyc/'+fourthTenant.id+'/documents',201,fourth.cookie,{kind:'PAN',mime:'application/pdf',data:kycPdf});
+    await call('kyc/'+fourthTenant.id+'/documents',201,fourth.cookie,{kind:'AADHAAR',mime:'application/pdf',data:kycPdf});
+    await call('kyc/'+fourthTenant.id+'/submit',201,fourth.cookie,{});
+    await call('kyc/'+fourthTenant.id+'/review',201,owner.cookie,{decision:'REJECT',reason:'Owner name differs from registration.'});
+    await call('batches',403,fourth.cookie,batch);
+    await call('kyc/'+fourthTenant.id+'/submit',201,fourth.cookie,{});
+    await call('kyc/'+fourthTenant.id+'/review',201,owner.cookie,{decision:'APPROVE'});
     const fourthBatch=(await call('batches',201,fourth.cookie,batch)).data;
     const fourthStudent=(await call('students',201,fourth.cookie,{...thirdStudentInput,batchId:fourthBatch.id,email:'fourth-student@example.test',guardianEmail:'fourth-parent@example.test'})).data;
     assert.equal(fourthStudent.enrollment,'000001');
@@ -976,6 +1028,63 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
       await call('mail/settings/enable',409,owner.cookie,{});
       await call('mail/settings/disable',201,owner.cookie,{});
       assert.equal(await instituteDb.companyAuditEvent.count({where:{action:{startsWith:'MAIL_'}}}),3);
+      assert.equal((await call('academy/mail-settings',200,admin)).data.configured,false);
+      await call('academy/mail-settings',403,owner.cookie);
+      const academyMail={smtpLogin:'academy@smtp-brevo.com',smtpKey:'academy-secret-test-only',senderEmail:'academy@example.test',senderName:'Demo Academy'};
+      const updateAcademyMail=(cookie,body)=>fetch(origin+'/academy/mail-settings',{method:'PUT',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert.equal((await updateAcademyMail(owner.cookie,academyMail)).status,403);
+      assert.equal((await updateAcademyMail(third.cookie,{...academyMail,enabled:true})).status,400);
+      assert.equal((await updateAcademyMail(third.cookie,academyMail)).status,200);
+      const academyMailView=(await call('academy/mail-settings',200,third.cookie)).data;
+      assert.equal(academyMailView.smtpKeySaved,true);
+      assert.equal(academyMailView.enabled,false);
+      assert.equal(academyMailView.testAcceptedAt,null);
+      assert(!JSON.stringify(academyMailView).includes(academyMail.smtpKey));
+      const savedAcademyMail=await instituteDb.integration.findUniqueOrThrow({where:{tenantId_provider:{tenantId:id,provider:'Brevo SMTP'}}});
+      assert(!savedAcademyMail.encryptedConfig.includes(academyMail.smtpKey));
+      assert.equal(JSON.parse(decryptMailSecret(savedAcademyMail.encryptedConfig)).smtpKey,academyMail.smtpKey);
+      assert.equal((await call('academy/mail-settings',200,admin)).data.configured,false);
+      assert.equal((await updateAcademyMail(third.cookie,{...academyMail,smtpKey:undefined,senderName:'Updated Academy'})).status,200);
+      assert.equal(JSON.parse(decryptMailSecret((await instituteDb.integration.findUniqueOrThrow({where:{tenantId_provider:{tenantId:id,provider:'Brevo SMTP'}}})).encryptedConfig)).smtpKey,academyMail.smtpKey);
+      assert.equal(await instituteDb.auditEvent.count({where:{tenantId:id,action:'ACADEMY_BREVO_SETTINGS_SAVED'}}),2);
+      await call('academy/mail-settings/test',403,owner.cookie,{recipient:'test@example.test'});
+      await call('academy/mail-settings/test',409,third.cookie,{recipient:'test@example.test'});
+      const academyOnlyTest=await instituteDb.mailOutbox.create({data:{tenantId:id,recipient:'test@example.test',
+        template:'ACADEMY_SMTP_TEST',deliveryScope:'LIVE',payload:'sealed-test-placeholder',status:'FAILED',lastError:'Fixture failure'}});
+      const companyOutbox=(await call('mail/outbox',200,owner.cookie)).data;
+      assert(!companyOutbox.rows.some(mail=>mail.id===academyOnlyTest.id));
+      await call('mail/outbox/'+academyOnlyTest.id+'/retry',404,owner.cookie,{});
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:academyOnlyTest.id}})).status,'FAILED');
+      await call('mail/settings/webhook-token',403,third.cookie,{});
+      const webhookSetup=(await call('mail/settings/webhook-token',201,owner.cookie,{})).data;
+      assert.match(webhookSetup.token,/^[0-9a-f]{64}$/);
+      assert(!JSON.stringify((await call('mail/settings',200,owner.cookie)).data).includes(webhookSetup.token));
+      const deliveredRow=await instituteDb.mailOutbox.create({data:{recipient:'delivery@example.test',template:'SMTP_TEST',
+        deliveryScope:'LIVE',payload:'sealed-test-placeholder',status:'SENT',sentAt:new Date()}});
+      const ts=Math.floor(Date.now()/1000);
+      const callback=(token,event,email,id=deliveredRow.id,at=ts)=>fetch(origin+'/mail/webhook/brevo',{
+        method:'POST',headers:{'Content-Type':'application/json','X-CohortOS-Mail-Token':token},
+        body:JSON.stringify({event,email,ts_event:at,'X-Mailin-custom':'cohortos_id='+id,source:'SMTP'}),
+      });
+      assert.equal((await callback('0'.repeat(64),'delivered','delivery@example.test')).status,403);
+      assert.equal((await callback(webhookSetup.token,'delivered','wrong@example.test')).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:deliveredRow.id}})).status,'SENT');
+      assert.equal((await callback(webhookSetup.token,'delivered','delivery@example.test')).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:deliveredRow.id}})).status,'DELIVERED');
+      const eventsBefore=await instituteDb.companyAuditEvent.count({where:{action:'MAIL_PROVIDER_DELIVERED'}});
+      assert.equal((await callback(webhookSetup.token,'delivered','delivery@example.test')).status,201);
+      assert.equal(await instituteDb.companyAuditEvent.count({where:{action:'MAIL_PROVIDER_DELIVERED'}}),eventsBefore);
+      assert.equal((await callback(webhookSetup.token,'request','delivery@example.test',deliveredRow.id,ts+1)).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:deliveredRow.id}})).providerStatus,'delivered');
+      assert.equal((await callback(webhookSetup.token,'hard_bounce','delivery@example.test',deliveredRow.id,ts+2)).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:deliveredRow.id}})).status,'BOUNCED');
+      assert.equal((await callback(webhookSetup.token,'delivered','delivery@example.test',deliveredRow.id,ts)).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:deliveredRow.id}})).status,'BOUNCED');
+      assert.equal((await callback(webhookSetup.token,'delivered','test@example.test',academyOnlyTest.id,ts+2)).status,201);
+      assert.equal((await instituteDb.mailOutbox.findUniqueOrThrow({where:{id:academyOnlyTest.id}})).status,'FAILED');
+      const newWebhookSetup=(await call('mail/settings/webhook-token',201,owner.cookie,{})).data;
+      assert.notEqual(newWebhookSetup.token,webhookSetup.token);
+      assert.equal((await callback(webhookSetup.token,'delivered','delivery@example.test')).status,403);
       const subjects=await instituteDb.subject.findMany({where:{tenantId:id},select:{name:true}});
       assert.deepEqual(subjects.map(s=>s.name).sort(),['Botany','Chemistry','Physics','Zoology']);
       assert.equal(await instituteDb.instituteDefault.count({where:{tenantId:id,kind:'BATCH'}}),3);

@@ -17,6 +17,12 @@ enum InstituteType {
   NEET
   JEE_NEET
 }
+enum KycStatus {
+  ACTIVE
+  DOCS_PENDING
+  UNDER_REVIEW
+  REJECTED
+}
 model Tenant {
   active Boolean @default(true)
   testsEnabled Boolean @default(false)
@@ -51,9 +57,40 @@ model Tenant {
   batches Batch[]
   students Student[]
   integrations Integration[]
+  profile AcademyProfile?
+  kycStatus KycStatus @default(ACTIVE)
+  kycReason String? @db.VarChar(500)
+  kycDocuments KycDocument[]
   audit AuditEvent[]
   mailOutbox MailOutbox[]
   resources Resource[]
+}
+model AcademyProfile {
+  tenantId String @id
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  legalName String @db.VarChar(160)
+  address String @db.VarChar(500)
+  city String @db.VarChar(100)
+  state String @db.VarChar(100)
+  pincode String @db.VarChar(6)
+  phone String @db.VarChar(10)
+  email String @db.VarChar(180)
+  ownerName String @db.VarChar(120)
+  encryptedPan String @db.Text
+  encryptedGstin String? @db.Text
+  aadhaarLast4 String @db.VarChar(4)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+}
+model KycDocument {
+  id String @id @default(cuid())
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  kind String @db.VarChar(16)
+  mime String @db.VarChar(32)
+  encryptedData String @db.LongText
+  uploadedAt DateTime @default(now()) @db.DateTime(3)
+  @@unique([tenantId, kind])
 }
 model User {
   authChallenges AuthChallenge[]
@@ -319,6 +356,8 @@ model MailOutbox {
   lastError String? @db.VarChar(160)
   nextAttemptAt DateTime @default(now()) @db.DateTime(3)
   sentAt DateTime? @db.DateTime(3)
+  providerStatus String? @db.VarChar(32)
+  providerEventAt DateTime? @db.DateTime(3)
   createdAt DateTime @default(now()) @db.DateTime(3)
   tenant Tenant? @relation(fields: [tenantId], references: [id])
   @@index([status,nextAttemptAt])
@@ -333,6 +372,7 @@ model CompanyMailConfig {
   senderName String @db.VarChar(120)
   enabled Boolean @default(false)
   testMailId String? @db.VarChar(191)
+  webhookTokenHash String? @db.VarChar(64)
   updatedAt DateTime @updatedAt @db.DateTime(3)
 }
 

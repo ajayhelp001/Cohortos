@@ -10,6 +10,7 @@ import { api } from '../shared/request';
 import { type Branding, type Integration } from '../shared/types';
 import { brandTheme } from '../shared/theme';
 import { TuitionGateway } from './tuition-gateway';
+import { AcademyMail } from './academy-mail';
 import { BrandColors } from './brand-colors';
 import { Brand } from '../workspace/brand';
 import { control, labelStyle, Field } from '../shared/field';
@@ -18,7 +19,6 @@ export const Sms = dynamic(() => import('./sms'));
 export const providerList = [
   'Biometric ADMS',
   'WhatsApp Cloud API',
-  'SMTP',
   'OpenAI',
   'Gemini',
   'Anthropic',
@@ -204,6 +204,7 @@ export function SettingsPage({
         <>
           <TuitionGateway integrations={integrations} refresh={onRefresh} />
           <Sms />
+          <AcademyMail />
           <div className="mb-4 flex items-center gap-2 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950 [&_svg]:shrink-0">
             <ShieldCheck size={18} /> Other integrations below currently support credential storage only.
           </div>

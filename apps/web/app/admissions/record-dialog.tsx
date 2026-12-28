@@ -389,12 +389,35 @@ export function RecordForm({
                   />
                   <Field name="name" label="Academy name" />
                   <Field name="slug" label="Unique academy code" placeholder="my-academy" />
+                  <Field name="legalName" label="Legal registered name" />
+                  <Field name="ownerName" label="Owner name" />
+                  <Field name="email" label="Academy contact email" type="email" />
+                  <Field name="phone" label="Academy contact mobile" type="tel" />
                 </div>
                 <div className="grid min-w-0 gap-4">
-                  <h3 className="border-b pb-3 text-sm font-semibold">Administrator</h3>
+                  <h3 className="border-b pb-3 text-sm font-semibold">Address and tax details</h3>
+                  <Field name="address" label="Registered address" />
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field name="city" label="City" />
+                    <Field name="state" label="State" />
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field name="pincode" label="6-digit pincode" />
+                    <Field name="pan" label="Business PAN" />
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field name="gstin" label="GSTIN (if registered)" required={false} />
+                    <Field name="aadhaarLast4" label="Owner ID last 4 digits" />
+                  </div>
+                  <p className="text-xs text-slate-600">Only the last four owner ID digits are stored. PAN and GSTIN are encrypted.</p>
+                </div>
+                <div className="grid min-w-0 gap-4 lg:col-span-2">
+                  <h3 className="border-b pb-3 text-sm font-semibold">Administrator account</h3>
+                  <div className="grid gap-4 sm:grid-cols-3">
                   <Field name="adminName" label="Administrator name" />
                   <Field name="adminEmail" label="Administrator email" type="email" />
                   <Field name="adminMobile" label="Administrator registered mobile" type="tel" />
+                  </div>
                 </div>
                 <div className="grid min-w-0 gap-3 rounded-2xl bg-slate-50 p-4 lg:col-span-2 lg:grid-cols-2 lg:gap-x-6">
                   <div className="grid content-start gap-3">

@@ -64,9 +64,16 @@ async function verify(){
     const url=schema=>'mysql://root:'+pass+'@127.0.0.1:'+port+'/'+schema;
     function prisma(schema,...command){
       console.log(schema,command[1]);
-      run(process.execPath,[resolve('node_modules/prisma/build/index.js'),...command],{
-        cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)}
+      const result=spawnSync(process.execPath,[resolve('node_modules/prisma/build/index.js'),...command],{
+        cwd:resolve('apps/api'),env:{...process.env,DATABASE_URL:url(schema)},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024
       });
+      if(result.status!==0){
+        const diagnostic=(result.stdout+'\n'+result.stderr)
+          .replaceAll(pass,'[private]')
+          .replace(/mysql:\/\/[^\s]+/g,'[private]')
+          .replace(/(?:D:|C:)[\\/][^\s]+/gi,'[local path]');
+        throw Error('Prisma '+command.join(' ')+' failed ('+(result.error?.code||result.status)+'): '+diagnostic.slice(-3000));
+      }
     }
     const diff=schema=>{
       if(mac){
@@ -123,6 +130,9 @@ async function verify(){
     }
     prisma(scratchOnly?'fresh':'restored','migrate','status');
     console.log('Migration history verified on',scratchOnly?'scratch schema':'recovered copy');
+  }catch(error){
+    if(serverDiagnostic)error.message+='; isolated MariaDB: '+serverDiagnostic.replaceAll(pass,'[private]').slice(-2500);
+    throw error;
   }finally{
     if(server?.pid&&server.exitCode===null){
       const stopped=once(server,'exit');
@@ -133,4 +143,19 @@ async function verify(){
       rmSync(dir,{recursive:true,maxRetries:6,retryDelay:250});
   }
 }
-verify().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>/tests[\\/](?:security|owner-offline-recovery|production-guards|safe-errors|exam-load)\.mjs:/.test(line))||error.code:error.code||error.message);process.exitCode=1});
+async function start(){
+  const scratch=process.argv.includes('--scratch-only');
+  for(let attempt=1;attempt<=2;attempt++){
+    try{return await verify()}
+    catch(error){
+      const transient=scratch && attempt===1 && (
+        /Command failed: mysql_install_db\.exe/.test(error.message) ||
+        /Isolated MariaDB did not start/.test(error.message) ||
+        (/Prisma migrate deploy failed/.test(error.message) && /P1017|Server has closed the connection/.test(error.message))
+      );
+      if(!transient)throw error;
+      console.warn('Isolated MariaDB startup was interrupted; retrying once with a fresh scratch directory.');
+    }
+  }
+}
+start().catch(error=>{console.error('Recovery check failed:',error.code==='ERR_ASSERTION'?error.stack?.split('\n').find(line=>/tests[\\/](?:security|owner-offline-recovery|production-guards|safe-errors|exam-load)\.mjs:/.test(line))||error.code:error.code||error.message);process.exitCode=1});

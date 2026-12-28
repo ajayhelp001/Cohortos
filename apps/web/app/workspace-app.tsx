@@ -22,6 +22,7 @@ import { ResultImport } from './results/result-import';
 import { RecordsPanel } from './workspace/records-panel';
 import { RoleOverview } from './dashboard/role-overview';
 import { PageHeader } from './workspace/page-header';
+import { AcademyKyc } from './workspace/academy-kyc';
 const AcademicSetup = dynamic(() => import('./academics/academic-setup'));
 const FacultySyllabus = dynamic(() => import('./academics/syllabus').then(module => module.FacultySyllabus));
 const InactiveStudents = dynamic(() => import('./students/inactive-students'));
@@ -110,6 +111,9 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
     );
   if (!session || !data) return <Login onSuccess={load} portalAcademy={portalAcademy} />;
   if (session.user.authenticatorResetRequired) return <main className="mx-auto min-h-screen max-w-5xl bg-[#f8f9fc] p-4 sm:p-8"><ProfilePage session={session} brand={session.branding || base} back={() => window.location.reload()} forcedSetup /></main>;
+  if (session.user.role === 'ADMIN' && session.kyc && session.kyc.status !== 'ACTIVE')
+    return <div className="min-h-screen bg-[#ecebe8]"><AcademyKyc tenantId={session.kyc.tenantId} onApproved={()=>void load()}
+      onSignOut={()=>void api('logout','POST').finally(()=>{setSession(null);setData(null);})} /></div>;
   const role = session.user.role,
     brand = session.branding || base;
   const admin = role === 'ADMIN';

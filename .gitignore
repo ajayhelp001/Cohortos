@@ -11,6 +11,7 @@ dist/
 /backups/
 /.private/
 /.restore-*/
+/.mysql-probe-*/
 .env.*
 !.env.example
 *.sql.gz

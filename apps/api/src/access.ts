@@ -149,9 +149,12 @@ export async function auth(req: Request): Promise<Auth> {
   if (!s.tenantId) throw fail();
   const m = await db.membership.findUnique({
     where: { tenant: { active: true }, disabledAt: null, tenantId_userId: { tenantId: s.tenantId, userId: s.userId } },
-    include: { grants: true, student: { select: { deactivatedAt: true } } },
+    include: { grants: true, tenant: {select:{kycStatus:true}}, student: { select: { deactivatedAt: true } } },
   });
   if (!m || m.student?.deactivatedAt || (m.role === 'ADMIN' && !s.id.startsWith('otp-'))) throw fail();
+  if (m.tenant.kycStatus !== 'ACTIVE' &&
+      !(m.role === 'ADMIN' && (req.path.startsWith('/kyc/') || ['/session','/workspace','/logout','/totp/setup','/totp/confirm','/devices'].includes(req.path))))
+    throw new ForbiddenException('Academy KYC approval is required before using this workspace.');
   const roles = [m.role, ...m.grants.map((g) => g.role).filter((r) => r !== 'ADMIN')];
   const role = roles.find((r) => r === s.role);
   if (!role) throw fail();

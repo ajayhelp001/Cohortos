@@ -1,0 +1,12 @@
+ALTER TABLE `Tenant` ADD COLUMN `kycStatus` ENUM('ACTIVE','DOCS_PENDING','UNDER_REVIEW','REJECTED') NOT NULL DEFAULT 'ACTIVE', ADD COLUMN `kycReason` VARCHAR(500) NULL;
+CREATE TABLE `KycDocument` (
+  `id` VARCHAR(191) NOT NULL,
+  `tenantId` VARCHAR(191) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `mime` VARCHAR(32) NOT NULL,
+  `encryptedData` LONGTEXT NOT NULL,
+  `uploadedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE INDEX `KycDocument_tenantId_kind_key`(`tenantId`,`kind`),
+  PRIMARY KEY (`id`),
+  CONSTRAINT `KycDocument_tenantId_fkey` FOREIGN KEY (`tenantId`) REFERENCES `Tenant`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

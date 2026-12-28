@@ -36,6 +36,7 @@ export class WorkspaceController {
     return {
       user: { name: a.name, role: a.role, publicId: identity?.code ?? null, authenticatorResetRequired: !!(await db.user.findUnique({ where: { id: a.userId }, select: { totpResetRequired: true } }))?.totpResetRequired, canAdmit, canEnquire: canManageEnquiries || canViewOwnEnquiries || canViewAllEnquiries, canManageEnquiries, canViewFees, canCollectFees, canReportFees, canEditInstallments, canDiscount, canExportFees },
       branding: t ? brand(t) : null,
+      kyc: t ? {tenantId:t.id,status:t.kycStatus,reason:t.kycReason} : null,
     };
   }
   @Get('dashboard') async overview(@Req() req: Request) {
@@ -55,7 +56,7 @@ export class WorkspaceController {
         take: 200,
         select: {
           id: true,
-          slug: true, active: true, examGift: true, instituteType: true,
+          slug: true, active: true, examGift: true, instituteType: true, kycStatus:true,
           name: true,
           displayName: true,
           primary: true,

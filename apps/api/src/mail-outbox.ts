@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' |
   'PARTNER_REGISTERED' | 'SETUP_LINK_RESEND' | 'AUTHENTICATOR_RESET' |
-  'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID' | 'SMTP_TEST';
+  'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID' | 'SMTP_TEST' | 'ACADEMY_SMTP_TEST';
 
 const subjects: Record<MailTemplate, string> = {
   ACADEMY_REGISTERED: 'Set up your CohortOS academy account',
@@ -17,7 +17,13 @@ const subjects: Record<MailTemplate, string> = {
   CREDIT_RECEIPT: 'Your CohortOS credit receipt',
   PAYOUT_PAID: 'Your CohortOS payout',
   SMTP_TEST: 'CohortOS email delivery test',
+  ACADEMY_SMTP_TEST: 'CohortOS academy email test',
 };
+// Tenant-linked onboarding notices are still sent by the company. Academy mail
+// needs its own explicit template and sender scope before entering this queue.
+export const companyMailTemplates: MailTemplate[] = ['ACADEMY_REGISTERED', 'KYC_APPROVED', 'KYC_REJECTED',
+  'PARTNER_REGISTERED', 'SETUP_LINK_RESEND', 'AUTHENTICATOR_RESET', 'INVOICE',
+  'CREDIT_RECEIPT', 'PAYOUT_PAID'];
 const mailKey = () => Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
 function seal(text: string) {
   const iv = randomBytes(12);
@@ -105,9 +111,10 @@ export async function sendExplicitTest(db: PrismaClient, id: string) {
       from: { name: config.senderName, address: config.senderEmail }, to: row.recipient,
       subject: subjects.SMTP_TEST, text: open(row.payload),
       messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+      headers: { 'X-Mailin-custom': `cohortos_id=${row.id}` },
     });
     accepted = true;
-    await db.mailOutbox.update({ where: { id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
+    await db.mailOutbox.updateMany({ where: { id, status: 'SENDING' }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
     return 'SENT';
   } catch (error) {
     if (accepted) {
@@ -128,6 +135,49 @@ export async function sendExplicitTest(db: PrismaClient, id: string) {
   }
 }
 
+// Academy tests have their own template and are never selected by the Company
+// worker. Each send is an explicit administrator action against one tenant.
+export async function sendExplicitAcademyTest(db: PrismaClient, id: string, tenantId: string) {
+  if (process.env.NODE_ENV === 'test') throw new Error('External SMTP is disabled in automated tests.');
+  const row = await db.mailOutbox.findFirst({ where: {
+    id, tenantId, template: 'ACADEMY_SMTP_TEST', deliveryScope: 'LIVE', status: 'PENDING',
+  } });
+  const integration = await db.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
+  if (!row || !integration) return 'FAILED';
+  const config = JSON.parse(open(integration.encryptedConfig)) as {
+    smtpLogin: string; smtpKey: string; senderEmail: string; senderName: string;
+  };
+  const claimed = await db.mailOutbox.updateMany({ where: {
+    id, tenantId, template: 'ACADEMY_SMTP_TEST', deliveryScope: 'LIVE', status: 'PENDING', attempts: 0,
+  }, data: { status: 'SENDING', attempts: 1, nextAttemptAt: new Date(Date.now() + 5 * 60000) } });
+  if (!claimed.count) return 'UNKNOWN';
+  const transport = nodemailer.createTransport({
+    host: 'smtp-relay.brevo.com', port: 587, secure: false, requireTLS: true,
+    tls: { minVersion: 'TLSv1.2', servername: 'smtp-relay.brevo.com' },
+    auth: { user: config.smtpLogin, pass: config.smtpKey },
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+  });
+  let accepted = false;
+  try {
+    await transport.sendMail({
+      from: { name: config.senderName, address: config.senderEmail }, to: row.recipient,
+      subject: subjects.ACADEMY_SMTP_TEST, text: open(row.payload),
+      messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+    });
+    accepted = true;
+    await db.mailOutbox.update({ where: { id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
+    return 'SENT';
+  } catch (error) {
+    const status = accepted ? 'UNKNOWN' : deliveryFailure(error);
+    await db.mailOutbox.updateMany({ where: { id, tenantId, status: 'SENDING', deliveryScope: 'LIVE' }, data: {
+      status: status === 'RETRY' ? 'FAILED' : status,
+      lastError: accepted ? 'SMTP accepted this test, but its final status needs provider review.' :
+        status === 'UNKNOWN' ? 'Delivery outcome uncertain; check Brevo logs.' : safeMailFailure(error),
+    } });
+    return status;
+  } finally { transport.close(); }
+}
+
 export async function drainMailOutbox(db: PrismaClient) {
   if (process.env.NODE_ENV !== 'production') return 0;
   const config = await db.companyMailConfig.findUnique({ where: { id: 'brevo' } });
@@ -135,11 +185,11 @@ export async function drainMailOutbox(db: PrismaClient) {
   // worker must never deliver any queued row while company mail is paused.
   if (!config?.enabled) return 0;
   await db.mailOutbox.updateMany({
-    where: { deliveryScope: 'LIVE', status: 'SENDING', nextAttemptAt: { lte: new Date() } },
+    where: { deliveryScope: 'LIVE', template: { in: companyMailTemplates }, status: 'SENDING', nextAttemptAt: { lte: new Date() } },
     data: { status: 'UNKNOWN', lastError: 'Delivery may have been accepted; review before any manual resend.' },
   });
   const rows = await db.mailOutbox.findMany({
-    where: { deliveryScope: 'LIVE', status: { in: ['PENDING', 'RETRY'] },
+    where: { deliveryScope: 'LIVE', template: { in: companyMailTemplates }, status: { in: ['PENDING', 'RETRY'] },
       nextAttemptAt: { lte: new Date() }, attempts: { lt: 5 } },
     orderBy: { createdAt: 'asc' }, take: 10,
   });
@@ -154,7 +204,7 @@ export async function drainMailOutbox(db: PrismaClient) {
   try {
     for (const row of rows) {
       const claimed = await db.mailOutbox.updateMany({
-        where: { id: row.id, deliveryScope: 'LIVE', status: row.status, attempts: row.attempts },
+        where: { id: row.id, deliveryScope: 'LIVE', template: { in: companyMailTemplates }, status: row.status, attempts: row.attempts },
         data: { status: 'SENDING', attempts: { increment: 1 }, nextAttemptAt: new Date(Date.now() + 5 * 60000) },
       });
       if (!claimed.count) continue;
@@ -168,9 +218,10 @@ export async function drainMailOutbox(db: PrismaClient) {
           from: { name: config.senderName, address: config.senderEmail },
           to: row.recipient, subject, text: body,
           messageId: `<${createHash('sha256').update(row.id).digest('hex')}@${config.senderEmail.split('@')[1]}>`,
+          headers: { 'X-Mailin-custom': `cohortos_id=${row.id}` },
         });
         accepted = true;
-        await db.mailOutbox.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
+        await db.mailOutbox.updateMany({ where: { id: row.id, status: 'SENDING' }, data: { status: 'SENT', sentAt: new Date(), lastError: null } });
         sent++;
       } catch (error) {
         if (accepted) {

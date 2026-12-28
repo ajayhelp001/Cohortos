@@ -1,8 +1,9 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { createHash, randomBytes } from 'node:crypto';
 import { auth, db } from './access';
-import { encryptMailSecret, enqueueMail, mailReady, sendExplicitTest } from './mail-outbox';
+import { companyMailTemplates, encryptMailSecret, enqueueMail, mailReady, sendExplicitTest } from './mail-outbox';
 import { validate } from './validation';
 
 async function owner(req: Request) {
@@ -17,14 +18,27 @@ export class MailController {
   async settings(@Req() req: Request) {
     await owner(req);
     const config = await db.companyMailConfig.findUnique({ where: { id: 'brevo' }, select: {
-      smtpLogin: true, senderEmail: true, senderName: true, enabled: true, testMailId: true, updatedAt: true,
+      smtpLogin: true, senderEmail: true, senderName: true, enabled: true, testMailId: true, webhookTokenHash: true, updatedAt: true,
     } });
     const test = config?.testMailId ? await db.mailOutbox.findUnique({
       where: { id: config.testMailId }, select: { status: true, recipient: true, sentAt: true, deliveryScope: true },
     }) : null;
     return { configured: !!config, smtpKeySaved: !!config, deliveryEnabled: await mailReady(db), localDevelopment: process.env.NODE_ENV !== 'production',
       smtpLogin: config?.smtpLogin ?? '', senderEmail: config?.senderEmail ?? '', senderName: config?.senderName ?? '',
-      enabled: !!config?.enabled, updatedAt: config?.updatedAt ?? null, test };
+      enabled: !!config?.enabled, webhookConfigured: !!config?.webhookTokenHash, updatedAt: config?.updatedAt ?? null, test };
+  }
+
+  @Post('settings/webhook-token')
+  async rotateWebhookToken(@Req() req: Request) {
+    const actor = await owner(req);
+    const token = randomBytes(32).toString('hex');
+    const webhookTokenHash = createHash('sha256').update(token).digest('hex');
+    await db.$transaction(async tx => {
+      const changed = await tx.companyMailConfig.updateMany({ where: { id: 'brevo' }, data: { webhookTokenHash } });
+      if (!changed.count) throw new ConflictException('Save Company Brevo settings first.');
+      await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: 'MAIL_WEBHOOK_TOKEN_ROTATED' } });
+    });
+    return { token, header: 'X-CohortOS-Mail-Token', path: '/backend/mail/webhook/brevo' };
   }
 
   @Put('settings')
@@ -88,7 +102,7 @@ export class MailController {
       const config = await tx.companyMailConfig.findUnique({ where: { id: 'brevo' } });
       if (!config?.testMailId) throw new ConflictException('Send a test email first.');
       const test = await tx.mailOutbox.findUnique({ where: { id: config.testMailId }, select: { status: true, deliveryScope: true } });
-      if (test?.status !== 'SENT' || test.deliveryScope !== 'LIVE') throw new ConflictException('Wait until the live test email is accepted by SMTP.');
+      if (!['SENT', 'DELIVERED'].includes(test?.status ?? '') || test?.deliveryScope !== 'LIVE') throw new ConflictException('Wait until the live test email is accepted by SMTP.');
       await tx.companyMailConfig.update({ where: { id: 'brevo' }, data: { enabled: true } });
       await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: 'MAIL_DELIVERY_ENABLED' } });
     });
@@ -111,15 +125,15 @@ export class MailController {
   async outbox(@Req() req: Request, @Query() query: unknown) {
     await owner(req);
     const { status } = validate(z.strictObject({
-      status: z.enum(['PENDING', 'SENDING', 'RETRY', 'FAILED', 'UNKNOWN', 'SENT']).optional(),
+      status: z.enum(['PENDING', 'SENDING', 'RETRY', 'FAILED', 'UNKNOWN', 'SENT', 'DELIVERED', 'DEFERRED', 'BOUNCED']).optional(),
     }), query);
     const rows = await db.mailOutbox.findMany({
-      where: status ? { status } : undefined,
+      where: { template: { in: [...companyMailTemplates, 'SMTP_TEST'] }, ...(status ? { status } : {}) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 51,
       select: {
         id: true, tenantId: true, recipient: true, template: true, deliveryScope: true, status: true,
-        attempts: true, lastError: true, createdAt: true, sentAt: true,
+        attempts: true, lastError: true, createdAt: true, sentAt: true, providerStatus: true, providerEventAt: true,
         tenant: { select: { name: true } },
       },
     });
@@ -131,10 +145,11 @@ export class MailController {
     const actor = await owner(req);
     const mailId = validate(z.string().min(1).max(191), id);
     return db.$transaction(async tx => {
-      const row = await tx.mailOutbox.findUnique({ where: { id: mailId }, select: { tenantId: true, status: true, deliveryScope: true } });
-      if (!row || !row.tenantId || row.status !== 'FAILED' || row.deliveryScope !== 'LIVE') throw new NotFoundException('Failed live mail not found.');
+      const row = await tx.mailOutbox.findUnique({ where: { id: mailId }, select: { tenantId: true, template: true, status: true, deliveryScope: true } });
+      if (!row || !row.tenantId || !companyMailTemplates.includes(row.template as typeof companyMailTemplates[number]) ||
+        row.status !== 'FAILED' || row.deliveryScope !== 'LIVE') throw new NotFoundException('Failed live mail not found.');
       const updated = await tx.mailOutbox.updateMany({
-        where: { id: mailId, status: 'FAILED', deliveryScope: 'LIVE', tenantId: row.tenantId },
+        where: { id: mailId, template: { in: companyMailTemplates }, status: 'FAILED', deliveryScope: 'LIVE', tenantId: row.tenantId },
         data: { status: 'PENDING', attempts: 0, lastError: null, nextAttemptAt: new Date() },
       });
       if (!updated.count) throw new NotFoundException('Failed mail not found.');

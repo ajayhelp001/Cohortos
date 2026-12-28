@@ -28,9 +28,11 @@ import { Access, db } from './access';
 import { cleanupAuth } from './auth-challenges';
 import { drainMailOutbox } from './mail-outbox';
 import { MailController } from './mail-controller';
+import { BrevoWebhookController } from './brevo-webhook.controller';
 import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
+import { KycController } from './kyc.controller';
 import { assertProductionSafety, ProductionGuardError } from './production-guard';
 import { assertRuntimeDatabase } from './database-guard';
 import { bodyParserError, errorCategory, identifyRequest, logBackgroundError, SafeExceptionFilter, sendError } from './error-handling';
@@ -82,6 +84,7 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     RefundController,
     CheckoutController,
     ManagementController,
+    KycController,
     AcademicsController,
     SyllabusController,
     FacultyController,
@@ -90,6 +93,7 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     StudentStatusController,
     Access,
     MailController,
+    BrevoWebhookController,
     Intake,
     StaffRoles,
     Admissions,
@@ -126,19 +130,19 @@ async function main() {
   app.use(identifyRequest);
   app.use(cookieParser());
   const signedBody = raw({ type: 'application/json', limit: '64kb', inflate: false });
-  const isWebhook = (req: Request) =>
-    req.method === 'POST' && req.path === '/tuition/sandbox/webhook';
+  const isSignedWebhook = (req: Request) => req.method === 'POST' && req.path === '/tuition/sandbox/webhook';
+  const isBrevoWebhook = (req: Request) => req.method === 'POST' && req.path === '/mail/webhook/brevo';
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (!isWebhook(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== origin) {
+    if (!isSignedWebhook(req) && !isBrevoWebhook(req) && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== origin) {
       sendError(req, res, new HttpException('Origin not allowed', 403), true);
       return;
     }
     next();
   });
-  const importBody = json({ limit: '1mb' }),
-    standardBody = json();
+  const importBody = json({ limit: '1mb' }), kycBody = json({ limit: '7mb' }),
+    standardBody = json(), brevoBody = json({ limit: '64kb' });
   app.use((req: Request, res: Response, next: NextFunction) =>
-    (isWebhook(req) ? signedBody : req.path === '/students/import' ? importBody : standardBody)(req, res, error => {
+    (isSignedWebhook(req) ? signedBody : isBrevoWebhook(req) ? brevoBody : req.path === '/students/import' ? importBody : /^\/kyc\/[^/]+\/documents$/.test(req.path) ? kycBody : standardBody)(req, res, error => {
       if (error) sendError(req, res, bodyParserError(error), true);
       else next();
     }),

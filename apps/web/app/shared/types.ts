@@ -14,6 +14,7 @@ export type Role = 'STAFF' | 'PLATFORM' | 'ADMIN' | 'FACULTY' | 'STUDENT' | 'PAR
 export type Session = {
   user: { name: string; role: Role; publicId?: string | null; authenticatorResetRequired?: boolean; canAdmit?: boolean; canEnquire?: boolean; canManageEnquiries?: boolean; canViewFees?: boolean; canCollectFees?: boolean; canReportFees?: boolean; canEditInstallments?: boolean; canDiscount?: boolean; canExportFees?: boolean };
   branding: Branding | null;
+  kyc?: {tenantId:string;status:'ACTIVE'|'DOCS_PENDING'|'UNDER_REVIEW'|'REJECTED';reason:string|null}|null;
 };
 export type Student = {
   id: string;
@@ -41,6 +42,7 @@ export type Resource = { id: string; title: string; subject: string; batch: { na
 export type Integration = { provider: string; label: string; updatedAt: string };
 export type Academy = {
   active:boolean; examGift:number|null;
+  kycStatus?: 'ACTIVE'|'DOCS_PENDING'|'UNDER_REVIEW'|'REJECTED';
   instituteType: 'JEE' | 'NEET' | 'JEE_NEET' | null;
   id: string;
   slug: string;

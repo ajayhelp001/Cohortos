@@ -1,5 +1,6 @@
 'use client';
 import { AcademyAccess, AcademyAuthenticatorReset, AcademyType } from './academy-status';
+import { CompanyKyc, CompanyKycQueue } from './academy-kyc';
 import { Search } from 'lucide-react';
 import { type Data } from '../shared/types';
 import { type Tab } from './navigation';
@@ -76,9 +77,11 @@ export function RecordsPanel({
             .map((r) => [r.title, r.subject, r.batch.name])}
         />
       ) : (
-        <div className="min-w-0 [&_table]:min-w-[920px]">
+        <div className="min-w-0">
+          {tab === 'Academies' && <CompanyKycQueue onChanged={refresh} />}
+          <div className="[&_table]:min-w-[1080px]">
           <Table
-            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'Access', 'Security']}
+            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'KYC', 'Access', 'Security']}
             rows={(data.tenants || [])
               .filter((t) => match(t.name + ' ' + t.slug))
               .map((t) => [
@@ -88,10 +91,12 @@ export function RecordsPanel({
                 t._count.memberships,
                 t.examGift === null ? 'Not issued' : t.examGift.toLocaleString('en-IN'),
                 <AcademyType key={'type-' + t.id} academy={t} refresh={refresh} />,
+                <div key={'kyc-'+t.id} className="grid gap-1"><span className="text-xs font-medium">{t.kycStatus?.replaceAll('_',' ')||'ACTIVE'}</span><CompanyKyc tenantId={t.id} onChanged={refresh}/></div>,
                 <AcademyAccess key={'access-' + t.id} academy={t} refresh={refresh} />,
                 <AcademyAuthenticatorReset key={'reset-' + t.id} academy={t} />,
               ])}
           />
+          </div>
         </div>
       )}
     </Panel>

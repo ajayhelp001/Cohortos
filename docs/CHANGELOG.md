@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-28 - Owner KYC review
+
+- New academies upload the registering owner's PAN and Aadhaar cards for Company review. Encrypted documents, a paginated queue, rejection reasons and approval gating are in place. Historical academies keep their previous access.
+- Company KYC details now open in a centered dialog with grouped owner identity, status, document downloads, rejection reason and confirmation actions. Academy table rows keep a fixed compact layout.
+
+## 2026-12-28 - Academy registration profile
+
+- Company creation collects the required legal, contact, address and tax details. PAN and optional GSTIN are validated and encrypted; only four owner ID digits are stored. Existing academy records remain intact. KYC documents and approval workflow remain pending.
+
+## 2026-12-28 - Company Brevo delivery events
+
+- Added an owner-generated webhook token, authenticated Company callback, outbox correlation and delivered/deferred/bounced states. Company Mail shows provider events separately from SMTP acceptance. Synthetic callback, migration, build and restore checks passed; live Brevo callback verification remains open.
+
+## 2026-12-28 - Academy Brevo test tracking
+
+- Academy SMTP tests now enter a tenant-scoped encrypted outbox before the explicit send. Academy settings show the latest test status, while Company Mail cannot list, send or retry academy test records. The local build and scratch security suite passed; live provider delivery remains unverified.
+
 ## 2026-12-27 - Academy admin setup link resend
 
 - Company Owner can reissue an academy admin setup link while the account remains pending. Each resend invalidates prior tokens, queues a fresh encrypted 48-hour link, enforces cooldown and daily limits, and writes academy and Company audit events.
