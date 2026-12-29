@@ -462,9 +462,13 @@ export class TimetableController {
             'Attendance already recorded. Keep this class and correct attendance in the register.',
           );
         let ref = when;
+        let auditBefore: Record<string, unknown> | undefined;
         if (x.action === 'schedule' || x.action === 'reschedule') {
           const checked = await checkSchedule(tx, tenantId, x);
           const { link, dow, lastDate, conflicts, original } = checked;
+          auditBefore = original ? { assignmentId: original.assignmentId, firstDate: original.firstDate,
+            lastDate: original.lastDate, startTime: original.startTime, endTime: original.endTime,
+            stoppedOn: original.stoppedOn } : undefined;
           const clash = conflicts[0];
           if (clash)
             throw new ConflictException(
@@ -526,8 +530,10 @@ export class TimetableController {
             });
           ref = row.id;
         } else if (x.action === 'holiday') {
-          await tx.holiday.create({ data: { tenantId, date: when, name: x.name } });
+          if (x.action === 'holiday') await tx.holiday.create({ data: { tenantId, date: when, name: x.name } });
         } else if (x.action === 'reopen') {
+          const holiday = await tx.holiday.findUnique({ where: { tenantId_date: { tenantId, date: when } }, select: { name: true } });
+          auditBefore = holiday ? { date: when, name: holiday.name } : undefined;
           if (!(await tx.holiday.deleteMany({ where: { tenantId, date: when } })).count)
             throw unavailable();
         } else {
@@ -540,6 +546,8 @@ export class TimetableController {
             (row.stoppedOn && when >= row.stoppedOn)
           )
             throw unavailable();
+          auditBefore = { firstDate: row.firstDate, lastDate: row.lastDate, startTime: row.startTime,
+            endTime: row.endTime, stoppedOn: row.stoppedOn };
           const event = { tenantId, lessonId: row.id, date: when };
           if (x.action === 'stop')
             await tx.weeklyLesson.update({
@@ -552,7 +560,15 @@ export class TimetableController {
           ref = row.id + ':' + when;
         }
         const auditRef = x.action === 'reschedule' ? x.lessonId + ':' + ref : ref;
-        await audit(tx, actor, tenantId, 'TIMETABLE_' + x.action.toUpperCase() + ':' + auditRef);
+        let after: Record<string, unknown>;
+        if (x.action === 'schedule') after = { assignmentId: x.assignmentId, firstDate: x.firstDate,
+          lastDate: x.lastDate, startTime: x.startTime, endTime: x.endTime };
+        else if (x.action === 'reschedule') after = { assignmentId: x.assignmentId, fromDate: x.fromDate,
+          firstDate: x.firstDate, lastDate: x.lastDate, startTime: x.startTime, endTime: x.endTime };
+        else if (x.action === 'holiday') after = { date: when, name: x.name };
+        else if (x.action === 'reopen') after = { date: when, removed: true };
+        else after = { lessonId: x.lessonId, date: when, action: x.action };
+        await audit(tx, actor, tenantId, 'TIMETABLE_' + x.action.toUpperCase() + ':' + auditRef, auditBefore, after);
         return { id: ref };
       });
     } catch (e) {

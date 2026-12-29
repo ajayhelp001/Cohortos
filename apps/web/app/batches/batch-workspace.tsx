@@ -25,6 +25,17 @@ function BatchForm({
   saved: (createdId?: string) => Promise<void>;
 }) {
   const [custom, setCustom] = useState(!programs.length);
+  const [name, setName] = useState(batch?.name ?? '');
+  const [templates, setTemplates] = useState<string[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (batch) return;
+    let active = true;
+    api<string[]>('academics/batch-templates')
+      .then(rows => { if (active) setTemplates(rows); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [batch]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -63,7 +74,26 @@ function BatchForm({
       >
         {error && <Notice>{error}</Notice>}
         <fieldset disabled={busy} className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
-          <Field name="name" label="Batch name" defaultValue={batch?.name} />
+          <div className="min-w-0 space-y-2">
+            <Field name="name" label="Batch name" value={name} onChange={e => setName(e.target.value)} />
+            {!batch && (failed ? (
+              <p role="status" className="text-xs text-slate-600">Templates unavailable. Enter a batch name above.</p>
+            ) : !templates ? (
+              <div className="h-9 w-40 rounded-lg bg-slate-100 motion-safe:animate-pulse" />
+            ) : templates.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-600">Batch templates</span>
+                {templates.map(item => (
+                  <button key={item} type="button" aria-pressed={name === item}
+                    className={subtle + ' focus-visible:ring-2 focus-visible:ring-[var(--brand)] aria-pressed:border-[var(--brand)]'}
+                    onClick={() => {
+                      setName(item);
+                      document.getElementById('name')?.focus();
+                    }}>{item}</button>
+                ))}
+              </div>
+            ))}
+          </div>
           <div className="min-w-0 space-y-2">
             {custom ? (
               <Field name="program" label="Program name" defaultValue={batch?.program} />

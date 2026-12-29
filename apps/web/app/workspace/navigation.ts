@@ -14,7 +14,9 @@ import {
   Building2,
   ShieldCheck,
   Mail,
+  ScrollText,
   UserRound,
+  Handshake,
 } from 'lucide-react';
 import { type Role } from '../shared/types';
 export const roles = {
@@ -33,6 +35,8 @@ export const icons = {
   Overview: LayoutDashboard,
   Academies: Building2,
   Mail: Mail,
+  Audit: ScrollText,
+  Partners: Handshake,
   'Inactive students': UserRoundX,
   Students: Users,
   Faculty: ContactRound,
@@ -48,7 +52,7 @@ export const icons = {
 export type Tab = keyof typeof icons;
 export const menus: Record<Role, Tab[]> = {
   STAFF: ['Enquiries'],
-  PLATFORM: ['Overview', 'Academies', 'Mail', 'Exams', 'Inactive students', 'Settings'],
+  PLATFORM: ['Overview', 'Academies', 'Partners', 'Mail', 'Audit', 'Exams', 'Inactive students', 'Settings'],
   ADMIN: [
     'Overview',
     'Enquiries',

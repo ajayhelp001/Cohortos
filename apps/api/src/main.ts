@@ -33,6 +33,9 @@ import { WorkspaceController } from './workspace.controller';
 import { SettingsController } from './settings.controller';
 import { ManagementController } from './management.controller';
 import { KycController } from './kyc.controller';
+import { CompanyAuditController } from './company-audit.controller';
+import { PartnersController } from './partners.controller';
+import { runAuditIntegrity } from './audit-integrity';
 import { assertProductionSafety, ProductionGuardError } from './production-guard';
 import { assertRuntimeDatabase } from './database-guard';
 import { bodyParserError, errorCategory, identifyRequest, logBackgroundError, SafeExceptionFilter, sendError } from './error-handling';
@@ -85,6 +88,8 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     CheckoutController,
     ManagementController,
     KycController,
+    CompanyAuditController,
+    PartnersController,
     AcademicsController,
     SyllabusController,
     FacultyController,
@@ -149,6 +154,14 @@ async function main() {
   );
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT || 4000), '127.0.0.1');
+  const checkAudit = () => {
+    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
+    if (hour >= 2) void runAuditIntegrity(db, true).then(result => {
+      if (result?.status === 'FAILED') console.error(JSON.stringify({ event: 'audit_integrity_failed' }));
+    }).catch(() => console.error(JSON.stringify({ event: 'audit_integrity_job_failed' })));
+  };
+  checkAudit();
+  setInterval(checkAudit, 60 * 60 * 1000).unref();
   console.log(JSON.stringify({ event: 'api_started' }));
 }
 main().catch(async (error: unknown) => {

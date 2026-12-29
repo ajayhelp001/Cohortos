@@ -2,7 +2,7 @@
 
 Source: `docs/CohortOS-Master-Build-Plan-2026-12-23.pdf`, sections 22-23. Section 22 overrides earlier phase-placement sections; section 23 controls UI ownership. The owner's later six-digit academy-scoped roll decision overrides the PDF's open prefix/year-format decision. A backend-only task adds no screen.
 
-Latest owner route decision overrides the hidden Company URL in task 2.2: Company uses `/panel`, academy members use `/<unique-academy-code>`, and partner accounts will use `/referral` when Phase 2.7 is built. Privileged logins use password plus authenticator after enrollment; routine family/staff/faculty logins use password.
+Latest owner route decision overrides the hidden Company URL in task 2.2: Company uses `/panel`, academy members use `/<unique-academy-code>`, and partner accounts use `/referral`. Privileged logins use password plus authenticator after enrollment; routine family/staff/faculty logins use password.
 
 Phase 1 contains only 1.1-1.7. Phase 2 is company security/KYC/mail; Phase 3 plans/billing/referral; Phase 4 product depth; Phase 5 import/export/devices; Phase 6 hardening; Phase 7 company website. The older `DEVELOPMENT-PLAN.md` numbering, including "1.10 Results", is historical. Existing results/assessment work stays, but does not advance the updated phase gate.
 

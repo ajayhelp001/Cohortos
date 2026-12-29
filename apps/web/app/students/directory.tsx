@@ -525,7 +525,7 @@ export default function Directory(props: Props) {
     );
   return (
     <div className="grid grid-cols-1 gap-4">
-      {props.role === 'ADMIN' && <div role="group" aria-label="Student views" className="flex w-fit max-w-full gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+      {props.role === 'ADMIN' && <div role="group" aria-label="Student views" className="grid w-full max-w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:w-fit sm:grid-cols-4 lg:max-xl:grid-cols-2 [&>button]:min-w-0 [&>button]:break-words [&>button]:py-2 max-sm:[&>button]:px-2 max-sm:[&>button]:text-xs">
         <button type="button" aria-pressed={view === 'all'} onClick={() => setView('all')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>All students</button>
         <button type="button" aria-pressed={view === 'pending'} onClick={() => setView('pending')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'pending' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Pending verification</button>
         <button type="button" aria-pressed={view === 'admissions'} onClick={() => setView('admissions')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold transition ' + (view === 'admissions' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>Pending admissions</button>

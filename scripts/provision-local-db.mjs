@@ -7,7 +7,7 @@ import { apiEnvFile, localDatabaseUrl, roleConfiguration, rolesFile, runtimeConf
 const names = { DATABASE_APP_URL: 'cohortos_app', DATABASE_MIGRATION_URL: 'cohortos_migration', DATABASE_BACKUP_URL: 'cohortos_backup' };
 const grants = {
   DATABASE_APP_URL: 'SELECT, INSERT, UPDATE, DELETE',
-  DATABASE_MIGRATION_URL: 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, SHOW VIEW',
+  DATABASE_MIGRATION_URL: 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER',
   DATABASE_BACKUP_URL: 'SELECT, SHOW VIEW',
 };
 const protect = path => run('powershell.exe', ['-NoProfile', '-File', resolve('scripts/protect-local-secrets.ps1'), '-Paths', resolve(path)]);

@@ -94,6 +94,7 @@ model KycDocument {
 }
 model User {
   authChallenges AuthChallenge[]
+  partnerAccount PartnerAccount?
   id String @id @default(cuid())
   email String? @unique
   name String
@@ -158,6 +159,37 @@ model AcademyAdminSetup {
   createdAt DateTime @default(now()) @db.DateTime(3)
   @@index([userId,expiresAt])
   @@index([tenantId,createdAt])
+}
+model PartnerAccount {
+  id String @id @default(uuid())
+  userId String @unique
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  code String @unique @db.VarChar(24)
+  encryptedMobile String @db.Text
+  mobileLast4 String @db.Char(4)
+  encryptedPan String @db.Text
+  panLast4 String @db.Char(4)
+  encryptedPayoutName String @db.Text
+  encryptedBankAccount String @db.Text
+  bankAccountLast4 String @db.Char(4)
+  encryptedIfsc String @db.Text
+  encryptedUpi String? @db.Text
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  setups PartnerSetup[]
+  @@index([active, createdAt])
+}
+model PartnerSetup {
+  id String @id @default(uuid())
+  tokenHash String @unique @db.Char(64)
+  partnerId String
+  partner PartnerAccount @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  purpose String @default("ACTIVATION") @db.VarChar(24)
+  expiresAt DateTime @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  @@index([partnerId, createdAt])
 }
 model RateBucket {
   key String @id @db.Char(64)
@@ -340,8 +372,14 @@ model AuditEvent {
   actorId String
   action String
   createdAt DateTime @default(now())
+  prevHash String? @db.Char(64)
+  hash String? @db.Char(64)
+  ordinal BigInt?
+  oldValue String? @db.LongText
+  newValue String? @db.LongText
   tenant Tenant @relation(fields: [tenantId], references: [id])
   @@index([tenantId,createdAt])
+  @@unique([tenantId,ordinal])
 }
 
 model MailOutbox {
@@ -381,7 +419,30 @@ model CompanyAuditEvent {
   actorId String
   action String @db.VarChar(80)
   createdAt DateTime @default(now()) @db.DateTime(3)
+  prevHash String? @db.Char(64)
+  hash String? @db.Char(64)
+  ordinal BigInt?
+  oldValue String? @db.LongText
+  newValue String? @db.LongText
   @@index([createdAt])
+  @@unique([ordinal])
+}
+
+model AuditChainHead {
+  scope String @id @db.VarChar(191)
+  lastHash String @db.Char(64)
+  lastOrdinal BigInt @default(0)
+}
+
+model AuditIntegrityRun {
+  id String @id @default(cuid())
+  startedAt DateTime @default(now()) @db.DateTime(3)
+  finishedAt DateTime? @db.DateTime(3)
+  status String @db.VarChar(16)
+  checkedCount Int @default(0)
+  failureScope String? @db.VarChar(191)
+  failureRowId String? @db.VarChar(191)
+  @@index([startedAt])
 }
 
 model AuthenticatorResetVerification {

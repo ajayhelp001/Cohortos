@@ -30,7 +30,8 @@ export class RefundController {
         const reserved=row.refunds.filter(r=>r.status==='PENDING'||r.status==='COMPLETED').reduce((n,r)=>n+r.paise,0);
         if(paise<=0||paise>row.paise-reserved)throw new ConflictException('Amount exceeds the available refund balance.');
         const refund=await tx.tuitionRefund.create({data:{tenantId,paymentId,paise,reason:x.reason,actorId:actor.userId}});
-        await audit(tx,actor,tenantId,'REFUND_REQUESTED:'+refund.id);
+        await audit(tx,actor,tenantId,'REFUND_REQUESTED:'+refund.id, undefined,
+          { paymentId, amountPaise: paise, status: refund.status, reason: refund.reason });
         return {id:refund.id,status:refund.status};
       }
       const refund=row.refunds.find(r=>r.id===x.refundId);
@@ -43,7 +44,9 @@ export class RefundController {
       if(refund.status!=='PENDING')throw new ConflictException('Refund already finalized.');
       await tx.tuitionRefund.update({where:{id:refund.id},data:{status,...(x.action==='complete'?{reference:x.reference,completedBy:actor.userId,completedAt:new Date()}: {})}});
       if(x.action==='complete')await tx.tuitionPayment.update({where:{id:paymentId},data:{refundedPaise:{increment:refund.paise}}});
-      await audit(tx,actor,tenantId,'REFUND_'+status+':'+refund.id);
+      await audit(tx,actor,tenantId,'REFUND_'+status+':'+refund.id,
+        { status: refund.status, amountPaise: refund.paise, reference: refund.reference },
+        { status, amountPaise: refund.paise, reference: x.action === 'complete' ? x.reference : refund.reference });
       return {id:refund.id,status};
     });}catch(e){
       if(e instanceof Prisma.PrismaClientKnownRequestError&&e.code==='P2002')throw new ConflictException('Refund reference already recorded.');

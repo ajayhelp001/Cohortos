@@ -54,13 +54,19 @@ export class SettingsController {
     return db.$transaction(async tx => {
       const old = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } } });
       if (!old && !x.smtpKey) throw new BadRequestException('Enter your Brevo SMTP key.');
-      const previous = old ? JSON.parse(decryptMailSecret(old.encryptedConfig)) as { smtpKey: string } : null;
+      const previous = old ? JSON.parse(decryptMailSecret(old.encryptedConfig)) as {
+        smtpKey: string; smtpLogin?: string; senderEmail?: string; senderName?: string;
+      } : null;
       const encryptedConfig = encryptMailSecret(JSON.stringify({ smtpLogin: x.smtpLogin, smtpKey: x.smtpKey ?? previous!.smtpKey,
         senderEmail: x.senderEmail.toLowerCase(), senderName: x.senderName }));
       await tx.integration.upsert({ where: { tenantId_provider: { tenantId, provider: 'Brevo SMTP' } },
         create: { tenantId, provider: 'Brevo SMTP', label: 'Brevo SMTP · delivery off', encryptedConfig },
         update: { label: 'Brevo SMTP · delivery off', encryptedConfig } });
-      await audit(tx, actor, tenantId, 'ACADEMY_BREVO_SETTINGS_SAVED');
+      await audit(tx, actor, tenantId, 'ACADEMY_BREVO_SETTINGS_SAVED',
+        previous ? { smtpLogin: previous.smtpLogin, senderEmail: previous.senderEmail,
+          senderName: previous.senderName } : undefined,
+        { smtpLogin: x.smtpLogin, senderEmail: x.senderEmail.toLowerCase(), senderName: x.senderName,
+          credentialChanged: !!x.smtpKey });
       return { saved: true, enabled: false };
     });
   }
@@ -121,8 +127,13 @@ export class SettingsController {
       body,
     );
     return db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
+      const before = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: {
+        displayName: true, tagline: true, primary: true, secondary: true,
+        primaryText: true, secondaryText: true, logoUrl: true,
+      } });
       const t = await tx.tenant.update({ where: { id: tenantId }, data: x });
-      await audit(tx, a, tenantId, 'BRANDING_UPDATED');
+      await audit(tx, a, tenantId, 'BRANDING_UPDATED', before, x);
       return brand(t);
     });
   }
@@ -150,12 +161,14 @@ export class SettingsController {
     const encryptedConfig = encrypt({ ...x, environment: 'sandbox', tenantId });
     return db.$transaction(async (tx) => {
       const data = { label: x.gateway, encryptedConfig };
+      const old = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider } }, select: { label: true } });
       await tx.integration.upsert({
         where: { tenantId_provider: { tenantId, provider } },
         create: { tenantId, provider, ...data },
         update: data,
       });
-      await audit(tx, a, tenantId, 'TUITION_SANDBOX_SAVED:' + x.gateway);
+      await audit(tx, a, tenantId, 'TUITION_SANDBOX_SAVED:' + x.gateway,
+        old ? { gateway: old.label } : undefined, { gateway: x.gateway, environment: 'sandbox', credentialChanged: true });
       return { gateway: x.gateway, connected: false };
     });
   }
@@ -173,6 +186,8 @@ export class SettingsController {
       body,
     );
     return db.$transaction(async (tx) => {
+      const old = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider: x.provider } },
+        select: { label: true } });
       const encryptedConfig = encrypt({
         apiKey: x.apiKey,
         apiSecret: x.apiSecret,
@@ -184,7 +199,9 @@ export class SettingsController {
         update: { label: x.label, encryptedConfig },
         select: { provider: true, label: true, updatedAt: true },
       });
-      await audit(tx, a, tenantId, 'INTEGRATION_CONFIG_SAVED:' + x.provider);
+      await audit(tx, a, tenantId, 'INTEGRATION_CONFIG_SAVED:' + x.provider,
+        old ? { label: old.label } : undefined,
+        { label: x.label, environment: x.environment, credentialChanged: true });
       return r;
     });
   }
@@ -196,8 +213,11 @@ export class SettingsController {
     const tenantId = admin(a);
     parse(z.enum([...providers, 'Tuition sandbox', 'Cashfree', 'Razorpay', 'Stripe']), provider);
     await db.$transaction(async (tx) => {
+      const old = await tx.integration.findUnique({ where: { tenantId_provider: { tenantId, provider } },
+        select: { label: true } });
       await tx.integration.deleteMany({ where: { tenantId, provider } });
-      await audit(tx, a, tenantId, 'INTEGRATION_CONFIG_REMOVED:' + provider);
+      await audit(tx, a, tenantId, 'INTEGRATION_CONFIG_REMOVED:' + provider,
+        old ? { label: old.label } : undefined, { removed: true });
     });
     return { ok: true };
   }

@@ -85,10 +85,7 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
   }
 
   return (
-    <main
-      className="relative isolate grid min-h-svh place-items-center bg-[radial-gradient(ellipse_at_top,white,color-mix(in_srgb,var(--brand)_9%,white))] px-4 py-7 text-slate-900"
-      style={brandTheme(brand)}
-    >
+    <main className="grid min-h-svh place-items-center bg-[#ecebe8] px-4 py-6 text-slate-900 sm:px-8 sm:py-10" style={brandTheme(brand)}>
       {access && (
         <Access
           mode={access}
@@ -104,36 +101,38 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
           success={onSuccess}
         />
       )}
-      <svg
-        className="absolute inset-0 -z-10 h-full w-full fill-none stroke-[var(--brand)] opacity-15"
-        aria-hidden="true"
-        viewBox="0 0 1440 850"
-        preserveAspectRatio="none"
-      >
-        {Array.from({ length: 32 }, (_, i) => (
-          <path
-            key={i}
-            d={`M-10 ${310 + i * 9} C290 ${270 + i * 15} 295 ${790 - i * 8} 715 ${665 - i * 4} S1120 ${175 + i * 15} 1450 ${240 + i * 6}`}
-          />
-        ))}
-      </svg>
-      <div className="w-full min-w-0 max-w-[436px] break-words text-center [&_section]:my-6 [&_section]:rounded-3xl [&_section]:border [&_section]:border-slate-200 [&_section]:bg-white [&_section]:p-5 sm:[&_section]:p-9 [&_section]:shadow-xl [&_section]:shadow-slate-900/5 [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:tracking-tight [&_p]:mt-2 [&_p]:text-sm [&_p]:text-slate-500 [&_form]:mt-6 [&_form]:text-left [&_label]:mb-1.5 [&_label]:mt-4 [&_label]:block [&_label]:text-sm [&_label]:font-medium [&_details]:mt-5 [&_details]:text-sm [&_details]:text-slate-600 [&_summary]:cursor-pointer [&_details_button]:rounded-lg [&_details_button]:bg-slate-100 [&_details_button]:p-2">
-        <header>
-          <div className="flex items-center justify-center gap-3 text-3xl tracking-tight [&_span]:grid [&_span]:size-11 [&_span]:shrink-0 [&_span]:place-items-center [&_span]:rounded-xl [&_span]:bg-[var(--brand)] [&_span]:text-[var(--ink)] [&_img]:size-11 [&_img]:object-contain">
-            {brand.logoUrl ? (
-              <img src={brand.logoUrl} referrerPolicy="no-referrer" alt="" />
-            ) : (
-              <span>
-                <Layers size={25} />
-              </span>
-            )}
-            <strong>{brand.displayName}</strong>
+      <div className="mx-auto w-full max-w-6xl">
+        <header className="mb-5 flex items-center gap-3 px-1 lg:hidden">
+          <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-[var(--brand)] text-[var(--ink)]">
+            {brand.logoUrl ? <img src={brand.logoUrl} referrerPolicy="no-referrer" alt="" className="size-9 object-contain" /> : <Layers size={24} />}
           </div>
-          <p>{brand.tagline}</p>
+          <div className="min-w-0"><strong className="block truncate font-display text-lg">{brand.displayName}</strong><p className="truncate text-xs text-slate-500">{brand.tagline}</p></div>
         </header>
-        <section className="motion-safe:animate-reveal" aria-labelledby="login-title">
-          <h1 id="login-title">Welcome back</h1>
-          <p>Sign in to your workspace</p>
+        <div className="grid overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5 lg:min-h-[640px] lg:grid-cols-[1.04fr_.96fr]">
+          <aside className="relative hidden overflow-hidden bg-[color-mix(in_srgb,var(--brand)_8%,white)] p-10 lg:flex lg:flex-col lg:justify-between xl:p-14">
+            <div aria-hidden="true" className="pointer-events-none absolute -right-32 -top-32 size-[28rem] rounded-full border border-[var(--brand)] opacity-10"><div className="absolute inset-10 rounded-full border border-[var(--brand)]"/><div className="absolute inset-20 rounded-full border border-[var(--brand)]"/><div className="absolute inset-32 rounded-full border border-[var(--brand)]"/></div>
+            <div className="relative flex items-center gap-3">
+              <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[var(--brand)] text-[var(--ink)]">
+                {brand.logoUrl ? <img src={brand.logoUrl} referrerPolicy="no-referrer" alt="" className="size-10 object-contain" /> : <Layers size={25} />}
+              </span>
+              <div className="min-w-0"><strong className="block truncate font-display text-xl">{brand.displayName}</strong><p className="truncate text-xs text-slate-500">{brand.tagline}</p></div>
+            </div>
+            <div className="relative max-w-lg py-12">
+              <span className="mb-6 grid size-14 place-items-center rounded-2xl border border-slate-200 bg-white text-[var(--brand)] shadow-sm"><LockKeyhole size={25}/></span>
+              <p className="text-xs font-bold uppercase tracking-[.18em] text-[var(--brand)]">SECURE WORKSPACE</p>
+              <h1 className="mt-4 font-display text-4xl font-bold leading-[1.12] tracking-tight xl:text-5xl">Everything you need, in one place.</h1>
+              <p className="mt-5 max-w-md text-base leading-7 text-slate-600">Sign in to continue to your workspace, account details and the work that matters to you.</p>
+            </div>
+            <p className="relative text-xs text-slate-500">{brand.displayName} · Secure sign in</p>
+          </aside>
+          <section className="flex min-w-0 flex-col justify-center p-5 sm:p-8 lg:p-10 xl:p-14" aria-labelledby="login-title">
+            <div className="mb-7 hidden items-center gap-2 text-sm font-semibold text-slate-500 lg:flex"><span className="size-2 rounded-full bg-emerald-500"/> Account access</div>
+            <div className="mb-6 flex items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--brand)_10%,white)] text-[var(--brand)]"><LockKeyhole size={21}/></span>
+              <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--brand)]">SIGN IN</p><h2 id="login-title" className="mt-1 font-display text-2xl font-bold tracking-tight sm:text-3xl">Welcome back</h2></div>
+            </div>
+            <p className="text-sm text-slate-600">Use your account details to enter this workspace.</p>
+            <div className="[&_form]:mt-6 [&_label]:mb-1.5 [&_label]:mt-4 [&_label]:block [&_label]:text-sm [&_label]:font-medium [&_details]:mt-5 [&_details]:text-sm [&_details]:text-slate-600 [&_summary]:cursor-pointer [&_details_button]:rounded-lg [&_details_button]:bg-slate-100 [&_details_button]:p-2">
           <ValidatedForm onSubmit={login} aria-busy={busy}>
             <label htmlFor="email">User ID, verified mobile or email</label>
             <div className="has-[input[aria-invalid=true]]:!border-rose-500 has-[input[aria-invalid=true]]:!ring-rose-100 flex h-12 items-center gap-3 rounded-xl border border-slate-300 bg-white pl-3 text-slate-500 shadow-sm focus-within:border-[var(--brand)] focus-within:ring-4 focus-within:ring-slate-100 [&_input]:h-full [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-xl [&_input]:pr-2 [&_input]:text-base sm:[&_input]:text-sm [&_input]:text-slate-900 [&_input]:outline-none [&_svg]:size-[18px] [&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
@@ -152,7 +151,7 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
               />
             </div>
             <Hint name="identifier" />
-            <p className="!mt-1 text-left text-xs text-slate-500">Student: six-digit roll number, including leading zeros. Parent: issued parent ID; one parent account can show multiple children.</p>
+            {portalAcademy !== 'platform' && <p className="mt-1 text-xs leading-5 text-slate-500">Student: six-digit roll number, including leading zeros. Parent: issued parent ID; one parent account can show multiple children.</p>}
             <label htmlFor="password">Password</label>
             <div className="has-[input[aria-invalid=true]]:!border-rose-500 has-[input[aria-invalid=true]]:!ring-rose-100 flex h-12 items-center gap-3 rounded-xl border border-slate-300 bg-white pl-3 text-slate-500 shadow-sm focus-within:border-[var(--brand)] focus-within:ring-4 focus-within:ring-slate-100 [&_input]:h-full [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-xl [&_input]:pr-2 [&_input]:text-base sm:[&_input]:text-sm [&_input]:text-slate-900 [&_input]:outline-none [&_svg]:size-[18px] [&_button]:grid [&_button]:size-11 [&_button]:place-items-center">
               <LockKeyhole />
@@ -226,10 +225,10 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
               </div>
             </details>
           )}
-        </section>
-        <p className="text-center text-sm text-slate-600">
-          Need access? Contact your academy administrator.
-        </p>
+            </div>
+            {portalAcademy !== 'platform' && <p className="mt-6 border-t border-slate-100 pt-5 text-xs leading-5 text-slate-500">Need access? Contact your academy administrator.</p>}
+          </section>
+        </div>
       </div>
     </main>
   );

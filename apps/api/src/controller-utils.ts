@@ -33,6 +33,8 @@ export function admin(a: Auth) {
   if (a.role !== 'ADMIN' || !a.tenantId) throw new ForbiddenException();
   return a.tenantId;
 }
-export async function audit(tx: Prisma.TransactionClient, a: Auth, tenantId: string, action: string) {
-  await tx.auditEvent.create({ data: { tenantId, actorId: a.userId, action } });
+export async function audit(tx: Prisma.TransactionClient, a: Auth, tenantId: string, action: string,
+  before?: Record<string, unknown>, after?: Record<string, unknown>) {
+  await tx.auditEvent.create({ data: { tenantId, actorId: a.userId, action,
+    oldValue: before ? JSON.stringify(before) : null, newValue: after ? JSON.stringify(after) : null } });
 }

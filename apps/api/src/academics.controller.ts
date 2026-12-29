@@ -38,6 +38,17 @@ const item = z.discriminatedUnion('kind', [
 
 @Controller('academics')
 export class AcademicsController {
+  @Get('batch-templates')
+  async batchTemplates(@Req() req: Request) {
+    const tenantId = admin(await auth(req));
+    const rows = await db.instituteDefault.findMany({
+      where: { tenantId, kind: 'BATCH', subject: '', tenant: { instituteType: { not: null } } },
+      select: { name: true },
+      orderBy: { name: 'asc' },
+    });
+    return rows.map(row => row.name);
+  }
+
   @Get()
   async list(@Req() req: Request) {
     const tenantId = admin(await auth(req));
@@ -140,13 +151,15 @@ export class AcademicsController {
     if (standardFeePaise <= 0) throw new BadRequestException('Enter a positive program fee.');
     return db.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM Program WHERE id=${programId} AND tenantId=${tenantId} FOR UPDATE`;
-      const current = await tx.program.findFirst({ where: { id: programId, tenantId }, select: { registrationFeePaise: true } });
+      const current = await tx.program.findFirst({ where: { id: programId, tenantId }, select: { standardFeePaise: true, registrationFeePaise: true } });
       if (!current) throw new BadRequestException('Program unavailable in this academy.');
       const registrationFeePaise = registrationAmount === undefined ? current.registrationFeePaise : registrationAmount === null ? null : (() => { const [r, f = ''] = registrationAmount.split('.'); return Number(r) * 100 + Number(f.padEnd(2, '0')); })();
       if (registrationFeePaise != null && (registrationFeePaise <= 0 || registrationFeePaise > standardFeePaise)) throw new BadRequestException('Admission payment must be positive and no more than the program fee.');
       const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { standardFeePaise, ...(registrationAmount !== undefined ? { registrationFeePaise } : {}) } });
       if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
-      await audit(tx, actor, tenantId, 'PROGRAM_STANDARD_FEE_UPDATED:' + programId);
+      await audit(tx, actor, tenantId, 'PROGRAM_STANDARD_FEE_UPDATED:' + programId,
+        { standardFeePaise: current.standardFeePaise, registrationFeePaise: current.registrationFeePaise },
+        { standardFeePaise, registrationFeePaise });
       return { id: programId, standardFeePaise, registrationFeePaise };
     });
   }
@@ -157,9 +170,13 @@ export class AcademicsController {
     const { rows } = parse(installmentTemplateInput, body);
     const template = parseTemplate(rows);
     return db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM Program WHERE id=${programId} AND tenantId=${tenantId} FOR UPDATE`;
+      const before = await tx.program.findFirst({ where: { id: programId, tenantId }, select: { installmentTemplate: true } });
+      if (!before) throw new BadRequestException('Program unavailable in this academy.');
       const changed = await tx.program.updateMany({ where: { id: programId, tenantId }, data: { installmentTemplate: template } });
       if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
-      await audit(tx, actor, tenantId, 'PROGRAM_INSTALLMENT_TEMPLATE_UPDATED:' + programId);
+      await audit(tx, actor, tenantId, 'PROGRAM_INSTALLMENT_TEMPLATE_UPDATED:' + programId,
+        { installmentTemplate: before.installmentTemplate }, { installmentTemplate: template });
       return { id: programId, rows: template };
     });
   }
@@ -172,7 +189,8 @@ export class AcademicsController {
       if (!program) throw new BadRequestException('Program unavailable in this academy.');
       if (program.status !== status) {
         await tx.program.update({ where: { id: programId }, data: { status } });
-        await audit(tx, actor, tenantId, 'PROGRAM_' + status + ':' + programId);
+        await audit(tx, actor, tenantId, 'PROGRAM_' + status + ':' + programId,
+          { status: program.status }, { status });
       }
       return { id: programId, status };
     });
@@ -190,6 +208,11 @@ export class AcademicsController {
     if (!!details.startsOn !== !!details.endsOn || (details.startsOn && details.endsOn && details.startsOn >= details.endsOn))
       throw new BadRequestException('Choose both program dates, with the end after the start.');
     return db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM Program WHERE id=${programId} AND tenantId=${tenantId} FOR UPDATE`;
+      const before = await tx.program.findFirst({ where: { id: programId, tenantId }, select: {
+        yearLabel: true, examType: true, level: true, startsOn: true, endsOn: true,
+      } });
+      if (!before) throw new BadRequestException('Program unavailable in this academy.');
       const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { instituteType: true } });
       if (details.examType && tenant.instituteType && tenant.instituteType !== 'JEE_NEET' && details.examType !== tenant.instituteType)
         throw new BadRequestException('Exam type is unavailable for this academy.');
@@ -197,7 +220,9 @@ export class AcademicsController {
         ...details, startsOn: details.startsOn ? new Date(details.startsOn) : null, endsOn: details.endsOn ? new Date(details.endsOn) : null,
       } });
       if (!changed.count) throw new BadRequestException('Program unavailable in this academy.');
-      await audit(tx, actor, tenantId, 'PROGRAM_DETAILS_UPDATED:' + programId);
+      await audit(tx, actor, tenantId, 'PROGRAM_DETAILS_UPDATED:' + programId,
+        { ...before, startsOn: before.startsOn?.toISOString().slice(0, 10) ?? null,
+          endsOn: before.endsOn?.toISOString().slice(0, 10) ?? null }, details);
       return { id: programId, ...details };
     });
   }
@@ -258,6 +283,11 @@ export class AcademicsController {
       )
         throw new BadRequestException('Choose subjects and faculty from this academy.');
       const scope = { tenantId, yearId, batchId };
+      const priorTerm = await tx.batchTerm.findUnique({ where: { tenantId_yearId_batchId: scope },
+        select: { startsOn: true, endsOn: true } });
+      const priorSubjects = await tx.batchSubject.findMany({ where: scope, select: { subjectId: true } });
+      const priorTeaching = await tx.teachingAssignment.findMany({ where: scope,
+        select: { subjectId: true, memberId: true } });
       const lessons = await tx.weeklyLesson.findMany({
         where: scope,
         select: { firstDate: true, lastDate: true, stoppedOn: true },
@@ -293,7 +323,13 @@ export class AcademicsController {
       );
       if (teaching.length)
         await tx.teachingAssignment.createMany({ data: teaching, skipDuplicates: true });
-      await audit(tx, actor, tenantId, 'BATCH_PLAN_UPDATED:' + batchId + ':' + yearId);
+      await audit(tx, actor, tenantId, 'BATCH_PLAN_UPDATED:' + batchId + ':' + yearId,
+        { startsOn: priorTerm?.startsOn?.toISOString().slice(0, 10) ?? null,
+          endsOn: priorTerm?.endsOn?.toISOString().slice(0, 10) ?? null,
+          subjects: priorSubjects.map(row => row.subjectId).sort(),
+          teaching: priorTeaching.map(row => `${row.subjectId}:${row.memberId}`).sort() },
+        { startsOn, endsOn, subjects: subjectIds.slice().sort(),
+          teaching: teaching.map(row => `${row.subjectId}:${row.memberId}`).sort() });
       return { ok: true };
     });
   }

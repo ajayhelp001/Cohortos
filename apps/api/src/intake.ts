@@ -92,9 +92,12 @@ export class Intake {
       if (!staff?.memberId) throw new BadRequestException('Staff ID unavailable.');
       const count = await tx.batch.count({ where: { tenantId, id: { in: batchIds } } });
       if (count !== batchIds.length) throw new BadRequestException('Choose batches from this academy.');
+      const before = await tx.staffBatchGrant.findMany({ where: { tenantId, memberId: staff.memberId }, select: { batchId: true } });
       await tx.staffBatchGrant.deleteMany({ where: { tenantId, memberId: staff.memberId } });
       if (batchIds.length) await tx.staffBatchGrant.createMany({ data: batchIds.map(batchId => ({ tenantId, memberId: staff.memberId!, batchId })) });
-      await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_BATCH_SCOPE_UPDATED:${code}:${batchIds.length}` } });
+      await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_BATCH_SCOPE_UPDATED:${code}:${batchIds.length}`,
+        oldValue: JSON.stringify({ batchIds: before.map(row => row.batchId).sort() }),
+        newValue: JSON.stringify({ batchIds: [...batchIds].sort() }) } });
       return { code, batchIds };
     });
   }
@@ -142,11 +145,14 @@ export class Intake {
       if (staff.member.canAdmit !== canAdmit || staff.member.canEnquire !== canEnquire || staff.member.staffRoleId || (canCollectFees !== undefined && staff.member.canCollectFees !== canCollectFees)) {
         await tx.membership.update({ where: { id: staff.memberId }, data: { canAdmit, canEnquire, staffRoleId: null, ...(canCollectFees !== undefined ? { canCollectFees } : {}) } });
         if (staff.member.canAdmit !== canAdmit)
-          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ADMISSION_${canAdmit ? 'GRANTED' : 'REVOKED'}_${code}` } });
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ADMISSION_${canAdmit ? 'GRANTED' : 'REVOKED'}_${code}`,
+            oldValue: JSON.stringify({ canAdmit: staff.member.canAdmit }), newValue: JSON.stringify({ canAdmit }) } });
         if (staff.member.canEnquire !== canEnquire)
-          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ENQUIRY_${canEnquire ? 'GRANTED' : 'REVOKED'}_${code}` } });
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ENQUIRY_${canEnquire ? 'GRANTED' : 'REVOKED'}_${code}`,
+            oldValue: JSON.stringify({ canEnquire: staff.member.canEnquire }), newValue: JSON.stringify({ canEnquire }) } });
         if (canCollectFees !== undefined && staff.member.canCollectFees !== canCollectFees)
-          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_FEE_COLLECTION_${canCollectFees ? 'GRANTED' : 'REVOKED'}_${code}` } });
+          await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_FEE_COLLECTION_${canCollectFees ? 'GRANTED' : 'REVOKED'}_${code}`,
+            oldValue: JSON.stringify({ canCollectFees: staff.member.canCollectFees }), newValue: JSON.stringify({ canCollectFees }) } });
       }
       return { code, canAdmit, canEnquire, canCollectFees: canCollectFees ?? staff.member.canCollectFees };
     });
@@ -162,7 +168,8 @@ export class Intake {
       if (!role || !staff?.memberId || !staff.member) throw new BadRequestException('Staff or role unavailable in this academy.');
       if (staff.member.staffRoleId !== roleId) {
         await tx.membership.update({ where: { id: staff.memberId }, data: { staffRoleId: roleId } });
-        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ROLE_ASSIGNED:${code}:${roleId}` } });
+        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_ROLE_ASSIGNED:${code}:${roleId}`,
+          oldValue: JSON.stringify({ roleId: staff.member.staffRoleId }), newValue: JSON.stringify({ roleId }) } });
       }
       return { code, roleId, roleName: role.name };
     });
@@ -180,7 +187,8 @@ export class Intake {
       if (Boolean(staff.member.disabledAt) !== !active) {
         await tx.membership.update({ where: { id: staff.memberId }, data: { disabledAt: active ? null : new Date() } });
         if (!active) await tx.loginSession.deleteMany({ where: { tenantId, userId: staff.member.userId } });
-        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_${active ? 'REACTIVATED' : 'DEACTIVATED'}_${code}` } });
+        await tx.auditEvent.create({ data: { tenantId, actorId, action: `STAFF_${active ? 'REACTIVATED' : 'DEACTIVATED'}_${code}`,
+          oldValue: JSON.stringify({ active: !staff.member.disabledAt }), newValue: JSON.stringify({ active }) } });
       }
       return { code, active };
     });
@@ -231,6 +239,7 @@ export class Intake {
     const { tenantId, actorId, own } = await authorize(req);
     const x = read(z.strictObject({ note: z.string().trim().min(1).max(500), followUp }), body);
     return db.$transaction(async (tx) => {
+      const before = await tx.enquiry.findFirst({ where: { tenantId, creatorId: own, code, studentId: null }, select: { followUp: true } });
       const changed = await tx.enquiry.updateMany({
         where: { tenantId, creatorId: own, code, studentId: null },
         data: { followUp: x.followUp ?? null },
@@ -239,7 +248,9 @@ export class Intake {
         throw new ConflictException('This enquiry is unavailable or already admitted.');
       const row = await tx.enquiry.findUniqueOrThrow({ where: { tenantId_code: { tenantId, code } } });
       await tx.enquiryNote.create({ data: { enquiryId: row.id, authorId: actorId, note: x.note } });
-      await tx.auditEvent.create({ data: { tenantId, actorId, action: 'ENQUIRY_UPDATED_' + row.code } });
+      await tx.auditEvent.create({ data: { tenantId, actorId, action: 'ENQUIRY_UPDATED_' + row.code,
+        oldValue: JSON.stringify({ followUp: before?.followUp ?? null }),
+        newValue: JSON.stringify({ followUp: x.followUp ?? null, noteAdded: true }) } });
       return { code: row.code };
     });
   }

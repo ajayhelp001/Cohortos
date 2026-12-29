@@ -22,7 +22,14 @@ export class PublicServiceError extends HttpException {
 }
 
 export function errorCategory(error: unknown) {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(error.code)) return error.code;
+  if (error instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(error.code)) {
+    if (error.code === 'P2028') {
+      const message = error.message.toLowerCase();
+      if (message.includes('unable to start a transaction')) return 'P2028_ACQUIRE_TIMEOUT';
+      if (message.includes('expired transaction') || message.includes('already closed')) return 'P2028_EXPIRED_TRANSACTION';
+    }
+    return error.code;
+  }
   if (error instanceof Prisma.PrismaClientInitializationError) return 'database_initialization';
   if (error instanceof Prisma.PrismaClientValidationError) return 'database_validation';
   if (error instanceof Prisma.PrismaClientUnknownRequestError) return 'database_unknown';

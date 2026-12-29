@@ -138,6 +138,21 @@ export function AcademyType({ academy, refresh }: Props) {
   );
 }
 
+export function AcademyAssessmentAccess({ academy }: Props) {
+  const lowAt = academy.examGift && academy.examGift > 0 ? Math.ceil(academy.examGift * 0.1) : null;
+  const low = lowAt !== null && academy.examCredits > 0 && academy.examCredits <= lowAt;
+  const status = (included: boolean) => !included ? 'Not enabled' : academy.examCredits <= 0 ? 'Paused · 0 credits' : low ? 'On · running low' : 'On';
+  const tone = (included: boolean) => !included || academy.examCredits <= 0 ? 'bg-slate-100 text-slate-600' : low ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800';
+  return <div className="grid min-w-[155px] gap-1.5 text-xs">
+    <span className="font-semibold text-slate-800">{academy.examCredits.toLocaleString('en-IN')} credits</span>
+    {(['testsEnabled', 'examsEnabled'] as const).map(kind => {
+      const label = kind === 'testsEnabled' ? 'Test' : 'Exam';
+      return <span key={kind} className={'w-fit rounded-full px-2 py-1 font-medium ' + tone(academy[kind])}>{label} · {status(academy[kind])}</span>;
+    })}
+    {academy.examCredits <= 0 && (academy.testsEnabled || academy.examsEnabled) && <span className="max-w-44 text-[11px] leading-4 text-slate-500">New papers resume automatically after credits are added.</span>}
+  </div>;
+}
+
 export function AcademyAccess({ academy, refresh }: Props) {
   const action = academy.active ? 'Deactivate' : 'Activate';
   async function change() {

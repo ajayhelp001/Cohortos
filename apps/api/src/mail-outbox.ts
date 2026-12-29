@@ -2,15 +2,17 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import nodemailer from 'nodemailer';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
-type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' |
-  'PARTNER_REGISTERED' | 'SETUP_LINK_RESEND' | 'AUTHENTICATOR_RESET' |
+type MailTemplate = 'ACADEMY_REGISTERED' | 'KYC_APPROVED' | 'KYC_REJECTED' | 'KYC_RESUBMISSION_REQUIRED' |
+  'PARTNER_REGISTERED' | 'PARTNER_PASSWORD_RESET' | 'SETUP_LINK_RESEND' | 'AUTHENTICATOR_RESET' |
   'INVOICE' | 'CREDIT_RECEIPT' | 'PAYOUT_PAID' | 'SMTP_TEST' | 'ACADEMY_SMTP_TEST';
 
 const subjects: Record<MailTemplate, string> = {
   ACADEMY_REGISTERED: 'Set up your CohortOS academy account',
   KYC_APPROVED: 'Your CohortOS documents were approved',
   KYC_REJECTED: 'Action needed on your CohortOS documents',
+  KYC_RESUBMISSION_REQUIRED: 'Upload fresh owner documents for your academy',
   PARTNER_REGISTERED: 'Your CohortOS partner registration',
+  PARTNER_PASSWORD_RESET: 'Reset your CohortOS partner password',
   SETUP_LINK_RESEND: 'Your CohortOS account setup link',
   AUTHENTICATOR_RESET: 'Your CohortOS authenticator was reset',
   INVOICE: 'Your CohortOS invoice',
@@ -22,7 +24,8 @@ const subjects: Record<MailTemplate, string> = {
 // Tenant-linked onboarding notices are still sent by the company. Academy mail
 // needs its own explicit template and sender scope before entering this queue.
 export const companyMailTemplates: MailTemplate[] = ['ACADEMY_REGISTERED', 'KYC_APPROVED', 'KYC_REJECTED',
-  'PARTNER_REGISTERED', 'SETUP_LINK_RESEND', 'AUTHENTICATOR_RESET', 'INVOICE',
+  'KYC_RESUBMISSION_REQUIRED',
+  'PARTNER_REGISTERED', 'PARTNER_PASSWORD_RESET', 'SETUP_LINK_RESEND', 'AUTHENTICATOR_RESET', 'INVOICE',
   'CREDIT_RECEIPT', 'PAYOUT_PAID'];
 const mailKey = () => Buffer.from(process.env.INTEGRATION_KEY || '', 'hex');
 function seal(text: string) {

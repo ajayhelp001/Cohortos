@@ -10,7 +10,7 @@ import { Field } from '../shared/field';
 export type SyllabusTarget = { yearId: string; batchId: string; subjectId: string };
 type Scope = { batch: { name: string }; subject: { name: string }; year: { name: string } };
 type Topic = { id: string; title: string; completedAt: string | null; version: number };
-type Detail = Scope & { topics: Topic[]; canEdit: boolean; canPlan: boolean };
+type Detail = Scope & { topics: Topic[]; suggestions: string[]; canEdit: boolean; canPlan: boolean };
 type Summary = SyllabusTarget & Scope & { total: number; completed: number };
 const button =
   'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border bg-white px-4 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50';
@@ -48,6 +48,8 @@ export function SyllabusTracker({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
+  const entered = new Set(draft.split('\n').map(line => line.trim().toLowerCase()).filter(Boolean));
+  const available = data?.suggestions?.filter(title => !entered.has(title.toLowerCase())) ?? [];
   const [editing, setEditing] = useState<Topic>();
   const [corrections, setCorrections] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -193,6 +195,21 @@ export function SyllabusTracker({
               <label htmlFor="syllabus-titles" className="text-sm font-semibold">
                 {admin ? 'Add or correct syllabus topics' : 'Plan syllabus topics'}
               </label>
+              {available.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs text-slate-600">Select suggested {data.subject.name} topics or write your own below.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {available.map(title => (
+                      <button type="button" key={title}
+                        className={button + ' focus-visible:ring-2 focus-visible:ring-[var(--brand)]'}
+                        disabled={busy || draft.split('\n').filter(line => line.trim()).length >= 50}
+                        onClick={() => setDraft(previous => [previous.trimEnd(), title].filter(Boolean).join('\n'))}>
+                        <Plus size={14} aria-hidden="true" /> {title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <textarea
                 id="syllabus-titles"
                 value={draft}

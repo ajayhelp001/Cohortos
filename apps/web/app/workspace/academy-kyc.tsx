@@ -2,12 +2,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../shared/request';
 import { toast } from 'sonner';
-import { FileCheck2, FileUp } from 'lucide-react';
+import { ArrowLeft, Check, FileCheck2, FileUp } from 'lucide-react';
 import { ConfirmAction } from '../shared/confirm-action';
 import { Modal } from '../students/modal';
 import { createPortal } from 'react-dom';
+import { Hint, Input, Notice, ValidatedForm } from '../shared/feedback';
 
-type Summary={id:string;name:string;kycStatus:string;kycReason:string|null;profile:{legalName:string;ownerName:string;aadhaarLast4:string;registeredPan?:string}|null;
+type Summary={id:string;name:string;kycStatus:string;kycReason:string|null;profile:{legalName:string;ownerName:string;aadhaarLast4:string;registeredPan?:string;address?:string;city?:string;state?:string;pincode?:string;phone?:string;email?:string;registeredGstin?:string;updatedAt?:string}|null;
   kycDocuments:{kind:string;mime:string;uploadedAt:string}[]};
 const kinds=['PAN','AADHAAR'] as const;
 function readFile(file:File):Promise<string>{return new Promise((resolve,reject)=>{const reader=new FileReader();
@@ -40,7 +41,8 @@ export function AcademyKyc({tenantId,onApproved,onSignOut}:{tenantId:string;onAp
           <span className="inline-flex w-fit items-center gap-2 rounded-lg border px-3 py-2"><FileUp size={16}/>Choose file</span>
           <input className="sr-only" type="file" accept=".pdf,.png,.jpg,.jpeg" disabled={!!busy} onChange={event=>void upload(kind,event.target.files?.[0])}/>
         </label>)}</div>
-        <button type="button" disabled={!!busy||item.kycDocuments.length<2} onClick={()=>void submit()}
+        {item.kycStatus==='REJECTED'&&<p className="mt-3 text-sm font-medium text-amber-800">Replace the document mentioned above to send your KYC for review again.</p>}
+        <button type="button" disabled={!!busy||item.kycDocuments.length<2||item.kycStatus==='REJECTED'} onClick={()=>void submit()}
           className="mt-5 rounded-xl bg-[var(--brand)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">Send for review</button>
       </>}
       {item?.kycStatus==='UNDER_REVIEW' && <p className="mt-5 text-sm text-slate-600">Company review is in progress. You can use the academy workspace after approval.</p>}
@@ -110,4 +112,31 @@ export function CompanyKycQueue({onChanged}:{onChanged:()=>Promise<void>}) {
     </div>)}</div>
     {cursor&&<button type="button" disabled={loading} className="mt-3 rounded-lg border bg-white px-3 py-2 text-sm" onClick={()=>void load(cursor)}>Load more</button>}
   </section>;
+}
+
+type EditProfile={academyName:string;legalName:string;ownerName:string;address:string;city:string;state:string;pincode:string;phone:string;email:string;pan:string;gstin:string;aadhaarLast4:string};
+const editField='h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-[var(--brand)] focus:ring-2 focus:ring-indigo-100';
+export function CompanyAcademyEditPage({tenantId,onBack,onSaved}:{tenantId:string;onBack:()=>void;onSaved:()=>Promise<void>}) {
+  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false),[error,setError]=useState('');
+  const [form,setForm]=useState<EditProfile>({academyName:'',legalName:'',ownerName:'',address:'',city:'',state:'',pincode:'',phone:'',email:'',pan:'',gstin:'',aadhaarLast4:''});
+  useEffect(()=>{let current=true;void api<Summary>('kyc/'+tenantId).then(item=>{if(current){setForm({academyName:item.name,legalName:item.profile?.legalName||item.name,ownerName:item.profile?.ownerName||'',address:item.profile?.address||'',city:item.profile?.city||'',state:item.profile?.state||'',pincode:item.profile?.pincode||'',phone:item.profile?.phone||'',email:item.profile?.email||'',pan:item.profile?.registeredPan||'',gstin:item.profile?.registeredGstin||'',aadhaarLast4:item.profile?.aadhaarLast4||''});setLoaded(true);}}).catch(e=>{if(current)setError((e as Error).message);}).finally(()=>{if(current)setLoading(false);});return()=>{current=false;};},[tenantId]);
+  async function save(){if(busy)return;setBusy(true);setError('');try{const result=await api<{saved:boolean;kycStatus:string}>('kyc/'+tenantId+'/profile','PATCH',form);
+    toast.success(result.saved?'Academy details saved. Owner KYC must be submitted again.':'No academy details changed.');await onSaved();
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  return <main className="min-w-0">
+    <button type="button" onClick={onBack} className="mb-4 inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium hover:bg-slate-50"><ArrowLeft size={16}/>Back to Academies</button>
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <header className="border-b border-slate-100 px-5 py-4 sm:px-7"><h1 className="text-xl font-semibold">Edit academy details</h1><p className="mt-1 text-sm text-slate-600">Update the academy profile and registered owner information.</p></header>
+      {loading?<div role="status" className="p-6 text-sm text-slate-500">Loading academy details…</div>:!loaded?<div className="p-5 sm:p-7"><Notice>{error||'Academy details could not be loaded.'}</Notice><button type="button" onClick={onBack} className="min-h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium">Back to Academies</button></div>:<ValidatedForm onSubmit={save} className="grid gap-5 p-5 sm:p-7">
+        <Notice warning>Changing registered details resets KYC to pending. The academy admin must upload fresh PAN and Aadhaar files before Company can approve it again.</Notice>
+        {error&&<Notice>{error}</Notice>}
+        <div><h2 className="font-semibold">Academy and owner</h2><p className="mt-1 text-sm text-slate-500">These details are used for account records and KYC review.</p></div>
+        <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
+          {([['academyName','Academy display name'],['legalName','Registered legal name'],['ownerName','Owner full name'],['email','Registered email'],['phone','Registered mobile'],['pan','PAN number'],['gstin','GSTIN (optional)'],['aadhaarLast4','Aadhaar last 4 digits'],['city','City'],['state','State'],['pincode','PIN code']] as const).map(([key,label])=><label key={key} className="grid min-w-0 gap-1 text-sm font-medium">{label}<Input name={key} required={key!=='gstin'} type={key==='email'?'email':'text'} inputMode={key==='phone'||key==='pincode'||key==='aadhaarLast4'?'numeric':undefined} maxLength={key==='aadhaarLast4'?4:key==='pincode'?6:key==='phone'?10:key==='pan'?10:key==='gstin'?15:160} value={form[key]} onChange={event=>setForm(current=>({...current,[key]:key==='pan'||key==='gstin'?event.target.value.toUpperCase():event.target.value}))} className={editField}/><Hint name={key}/></label>)}
+          <label className="grid gap-1 text-sm font-medium sm:col-span-2 xl:col-span-3">Registered address<textarea name="address" required minLength={5} maxLength={500} rows={3} value={form.address} onChange={event=>setForm(current=>({...current,address:event.target.value}))} className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm outline-none focus:border-[var(--brand)] focus:ring-2 focus:ring-indigo-100"/><Hint name="address"/></label>
+        </div>
+        <footer className="sticky bottom-0 -mx-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-white/95 px-5 py-3 backdrop-blur sm:-mx-7 sm:px-7"><button type="button" onClick={onBack} disabled={busy} className="min-h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium">Cancel</button><button type="submit" disabled={busy} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-white disabled:opacity-60"><Check size={16}/>{busy?'Saving…':'Save changes'}</button></footer>
+      </ValidatedForm>}
+    </section>
+  </main>;
 }

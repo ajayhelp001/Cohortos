@@ -38,6 +38,13 @@ test('Prisma failures retain only diagnostic codes and a request reference',t=>{
   assert.equal(entry.route,'/students/:id');
   assert.equal(entry.requestId,response.requestId);
   assert(!JSON.stringify(entry).includes(marker));
+  for(const [message,category] of [
+    ['Unable to start a transaction in the given time.','P2028_ACQUIRE_TIMEOUT'],
+    ['Transaction already closed: a query cannot be executed on an expired transaction.','P2028_EXPIRED_TRANSACTION'],
+  ]){
+    const categorized=new Prisma.PrismaClientKnownRequestError(message,{code:'P2028',clientVersion:'fixture'});
+    assert.equal(require(require('node:path').resolve(require('node:path').dirname(process.argv[2]),'error-handling.js')).errorCategory(categorized),category);
+  }
 });
 
 test('successful logins release their reservations, failed attempts are bounded',async()=>{

@@ -195,8 +195,9 @@ function admin(a: Auth) {
 async function admissionActor(a: Auth) {
   return requireRight(a, 'admissions.create');
 }
-async function audit(tx: Tx, a: Auth, action: string) {
-  await tx.auditEvent.create({ data: { tenantId: admin(a), actorId: a.userId, action } });
+async function audit(tx: Tx, a: Auth, action: string, before?: Record<string, unknown>, after?: Record<string, unknown>) {
+  await tx.auditEvent.create({ data: { tenantId: admin(a), actorId: a.userId, action,
+    oldValue: before ? JSON.stringify(before) : null, newValue: after ? JSON.stringify(after) : null } });
 }
 async function guardian(tx: Tx, tenantId: string, code: string, mail: string) {
   const match = await tx.publicIdentity.findFirst({
@@ -750,7 +751,9 @@ export class Admissions {
           where: { tenantId_id: { tenantId, id: studentId } },
           data: { address: x.address || null, photo: cleaned },
         });
-        await audit(tx, a, 'STUDENT_CARD_UPDATED_' + s.enrollment);
+        await audit(tx, a, 'STUDENT_CARD_UPDATED_' + s.enrollment,
+          { address: s.address, photoPresent: !!s.photo },
+          { address: x.address || null, photoPresent: x.photo === undefined ? !!s.photo : !!cleaned });
       } else if ('guardianId' in x) {
         const memberId = await guardian(tx, tenantId, x.guardianId, x.guardianEmail);
         await tx.guardianLink.create({ data: { tenantId, studentId, memberId } });
@@ -770,7 +773,7 @@ export class Admissions {
           data: { ended: now },
         });
         await tx.enrollmentPeriod.create({ data: { tenantId, studentId, batchId, started: now } });
-        await audit(tx, a, 'TRANSFER_' + s.enrollment);
+        await audit(tx, a, 'TRANSFER_' + s.enrollment, { batchId: s.batchId }, { batchId });
       } else {
         await schedule(tx, tenantId, studentId, x.fees);
         await audit(tx, a, 'FEE_SCHEDULE_' + s.enrollment);

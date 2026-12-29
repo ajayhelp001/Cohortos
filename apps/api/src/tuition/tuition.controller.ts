@@ -148,6 +148,7 @@ export class TuitionController {
         const delta = x.action === 'delete' ? -row.paise : paise - row.paise;
         if (delta && row.student.netFeePaise != null && !x.offset) throw new BadRequestException('Choose another installment to keep the student fee total balanced.');
         let offsetVersion: number | undefined;
+        let offsetChange: { id: string; fromPaise: number; toPaise: number } | undefined;
         if (x.offset && delta) {
           const other = await tx.installment.findFirst({ where: { tenantId, id: x.offset.installmentId,
             studentId: x.studentId, archiveKey: '' }, select: { id: true, version: true, due: true, paise: true,
@@ -165,6 +166,7 @@ export class TuitionController {
               throw new ConflictException('The student fee schedule needs an administrator review before changing amounts.');
           }
           offsetVersion = other.version + 1;
+          offsetChange = { id: other.id, fromPaise: other.paise, toPaise: otherAmount };
           await tx.installmentRevision.create({ data: { tenantId, installmentId: other.id, version: offsetVersion,
             previousDue: other.due, previousPaise: other.paise, actorId: actor.userId,
             reason: x.reason, action: 'edit' } });
@@ -188,7 +190,13 @@ export class TuitionController {
           where: { tenantId_id: { tenantId, id: row.id } },
           data: { version, ...(x.action === 'edit' ? { due: x.due, paise } : { archiveKey: log.id }) },
         });
-        await audit(tx, actor, tenantId, 'INSTALLMENT_' + x.action.toUpperCase() + ':' + log.id);
+        await audit(tx, actor, tenantId, 'INSTALLMENT_' + x.action.toUpperCase() + ':' + log.id,
+          { studentId: x.studentId, due: row.due, paise: row.paise,
+            version: row.version, offset: offsetChange ? { id: offsetChange.id, paise: offsetChange.fromPaise } : null },
+          { studentId: x.studentId, due: x.action === 'edit' ? x.due : null,
+            paise: x.action === 'edit' ? paise : null, version,
+            offset: offsetChange ? { id: offsetChange.id, paise: offsetChange.toPaise } : null,
+            deleted: x.action === 'delete' });
         return { version, offsetVersion };
       });
     } catch (e) {

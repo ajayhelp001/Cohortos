@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -24,6 +24,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
   const output=resolve(dir,'compiled');
   run(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'-p','tsconfig.json','--outDir',output],{env,cwd});
   const {deliveryFailure,safeMailFailure,drainMailOutbox}=createRequire(import.meta.url)(resolve(output,'mail-outbox.js'));
+  const {verifyAuditChain,runAuditIntegrity}=createRequire(import.meta.url)(resolve(output,'audit-integrity.js'));
   const decryptMailSecret=(payload)=>{
     const bytes=Buffer.from(payload,'base64');
     const decipher=createDecipheriv('aes-256-gcm',Buffer.from(env.INTEGRATION_KEY,'hex'),bytes.subarray(0,12));
@@ -108,6 +109,14 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
       if(expected>=400) assert.equal(data.requestId,r.headers.get('X-Request-ID'));
       return {data,cookie:r.headers.get('set-cookie')?.split(';')[0],browser:r.headers.getSetCookie().find(v=>v.startsWith('cohortos_browser='))?.split(';')[0]};
     }
+    async function patchCall(path,expected,cookie,body){
+      const r=await fetch(origin+'/'+path,{method:'PATCH',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(r.status!==expected)console.error('Unexpected PATCH response',path.split('/')[0],r.status,expected,new Error().stack.split('\n').find(l=>l.includes('at async testApi')));
+      assert.equal(r.status,expected,path+' status '+r.status);
+      const data=await r.json();
+      if(expected>=400) assert.equal(data.requestId,r.headers.get('X-Request-ID'));
+      return {data,cookie:r.headers.get('set-cookie')?.split(';')[0]};
+    }
     const backup=new Map();
     async function complete(result,setupCode){
       if(!result.data.ticket)return result;
@@ -171,8 +180,53 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call('public/branding/demo',200)).data.secondaryText,colors.secondaryText);
     assert.equal((await call('session',200,other)).data.branding.secondaryText,null);
     await call('branding',200,admin,{...colors,secondaryText:null,primaryText:null});
+    const brandAudit=await durable.auditEvent.findFirstOrThrow({where:{action:'BRANDING_UPDATED'},orderBy:{ordinal:'desc'}});
+    assert.equal(JSON.parse(brandAudit.newValue).primary,colors.primary);
+    assert(brandAudit.oldValue);
     const owner=await complete(await call('login',200,null,{academy:'platform',identifier:'owner@cohortos.test',password:env.DEMO_PASSWORD}));
-    run(process.execPath,['tests/smoke.mjs'],{env:{...env,SMOKE_URL:origin+'/',TEST_SESSION_demo:admin,TEST_SESSION_apex:other,TEST_SESSION_platform:owner.cookie}});
+    await call('company-audit',403,admin);
+    await durable.companyAuditEvent.create({data:{actorId:'audit-fixture',action:'COMPANY_AUDIT_SEARCH_FIXTURE',
+      oldValue:'{"active":false}',newValue:'{"active":true}'}});
+    const auditDemoTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'demo'},select:{id:true}});
+    await durable.auditEvent.create({data:{tenantId:auditDemoTenant.id,actorId:'audit-fixture',action:'ACADEMY_AUDIT_SEARCH_FIXTURE'}});
+    assert((await call('company-audit?action=COMPANY_AUDIT_SEARCH_FIXTURE',200,owner.cookie)).data.rows.every(row=>row.source==='COMPANY'));
+    assert.equal((await call('company-audit?action=COMPANY_AUDIT_SEARCH_FIXTURE',200,owner.cookie)).data.rows[0].newValue,'{"active":true}');
+    await call('company-audit/integrity',403,admin);
+    await call('company-audit/integrity',200,owner.cookie);
+    assert((await call('company-audit?academy=demo&action=ACADEMY_AUDIT_SEARCH_FIXTURE',200,owner.cookie)).data.rows.some(row=>row.academyCode==='demo'));
+    assert.equal((await call('company-audit?academy=apex&action=ACADEMY_AUDIT_SEARCH_FIXTURE',200,owner.cookie)).data.rows.length,0);
+    await call('company-audit?from=2026-02-30',400,owner.cookie);
+    await durable.companyAuditEvent.createMany({data:Array.from({length:60},()=>({actorId:'audit-fixture',action:'COMPANY_AUDIT_PAGE_FIXTURE'}))});
+    const auditFirst=(await call('company-audit?action=COMPANY_AUDIT_PAGE_FIXTURE',200,owner.cookie)).data;
+    assert.equal(auditFirst.rows.length,50);
+    assert(auditFirst.next);
+    const auditSecond=(await call('company-audit?action=COMPANY_AUDIT_PAGE_FIXTURE&cursorAt='+encodeURIComponent(auditFirst.next.at)+'&cursorId='+encodeURIComponent(auditFirst.next.id),200,owner.cookie)).data;
+    assert.equal(auditSecond.rows.length,10);
+    assert.equal(new Set([...auditFirst.rows,...auditSecond.rows].map(row=>row.id)).size,60);
+    const chained=await durable.companyAuditEvent.findFirstOrThrow({where:{action:'COMPANY_AUDIT_PAGE_FIXTURE'}});
+    assert.match(chained.hash,/^[0-9a-f]{64}$/);
+    assert(chained.ordinal>0n);
+    await assert.rejects(durable.companyAuditEvent.update({where:{id:chained.id},data:{action:'TAMPERED'}}));
+    await assert.rejects(durable.companyAuditEvent.delete({where:{id:chained.id}}));
+    assert((await verifyAuditChain(durable))>60);
+    assert.equal((await runAuditIntegrity(durable)).status,'PASSED');
+    const companyHead=await durable.auditChainHead.findUniqueOrThrow({where:{scope:'#COMPANY'}});
+    await durable.auditChainHead.update({where:{scope:'#COMPANY'},data:{lastHash:'0'.repeat(64)}});
+    const integrityTestDate=new Date('2034-06-07T12:00:00.000Z');
+    try {
+      await assert.rejects(verifyAuditChain(durable),/Audit chain head mismatch/);
+      assert.equal((await runAuditIntegrity(durable,true,integrityTestDate)).status,'FAILED');
+    } finally { await durable.auditChainHead.update({where:{scope:'#COMPANY'},data:{lastHash:companyHead.lastHash}}); }
+    assert.equal((await runAuditIntegrity(durable,true,integrityTestDate)).status,'PASSED');
+    assert.equal(await runAuditIntegrity(durable,true,integrityTestDate),null,'a successful daily integrity run must not repeat');
+    const staleRunDate=new Date('2034-06-08T12:00:00.000Z');
+    const staleDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(staleRunDate);
+    await durable.auditIntegrityRun.create({data:{id:'nightly-'+staleDay,status:'RUNNING',startedAt:new Date(Date.now()-7*60*60*1000)}});
+    assert.equal((await runAuditIntegrity(durable,true,staleRunDate)).status,'PASSED','stale interrupted integrity run must be reclaimed');
+    assert.equal(await runAuditIntegrity(durable,true,staleRunDate),null,'a successful daily integrity run must not repeat');
+    console.log('Daily audit retry, stale-run recovery, success deduplication and tamper alert passed');
+    const smoke=spawnSync(process.execPath,['tests/smoke.mjs'],{cwd:resolve('.'),env:{...env,SMOKE_URL:origin+'/',TEST_SESSION_demo:admin,TEST_SESSION_apex:other,TEST_SESSION_platform:owner.cookie},encoding:'utf8',windowsHide:true});
+    if(smoke.status!==0) throw new Error('Workspace smoke failed ('+(smoke.error?.code||smoke.status)+'): '+(smoke.stderr||smoke.stdout||'no diagnostic').slice(-1500));
     await call('dashboard',401);
     assert.equal((await call('sms',200,admin)).data.mode,'development');
     await call('sms',400,admin,{mode:'live',vendor:'MSG91',key:random()});
@@ -940,6 +994,25 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'000001');
     await call('students/next-roll',403,owner.cookie);
     const thirdBatch=(await call('batches',201,third.cookie,batch)).data;
+    await call('academics/batch-templates',403,teacherSession);
+    await call('academics/batch-templates',403,owner.cookie);
+    assert.deepEqual((await call('academics/batch-templates',200,admin)).data,[]);
+    assert.deepEqual((await call('academics/batch-templates',200,third.cookie)).data,['11th','12th','Dropper']);
+    {
+      const term=(await call('academics',201,third.cookie,year)).data;
+      const botany=(await call('academics',200,third.cookie)).data.subjects.find(s=>s.name==='Botany');
+      const target={yearId:term.id,batchId:thirdBatch.id,subjectId:botany.id};
+      await call('academics',201,third.cookie,{kind:'assignment',...target});
+      const path='syllabus/topics?'+new URLSearchParams(target);
+      await call(path,404,admin);
+      const initial=(await call(path,200,third.cookie)).data;
+      assert.deepEqual(initial.suggestions,['Cell biology','Genetics','Plant physiology']);
+      assert.equal(initial.topics.length,0);
+      await call('syllabus',201,third.cookie,{...target,action:'add',titles:['Genetics','Custom lesson']});
+      const updated=(await call(path,200,third.cookie)).data;
+      assert.deepEqual(updated.suggestions,['Cell biology','Plant physiology']);
+      assert.equal(updated.topics.length,2);
+    }
     const thirdStudentInput={name:'Roll fixture',email:'roll-student@example.test',mobile:'9876543220',guardianName:'Roll parent',guardianEmail:'roll-parent@example.test',guardianMobile:'9876543221',batchId:thirdBatch.id};
     const thirdStudent=(await call('students',201,third.cookie,thirdStudentInput)).data;
     assert.equal(thirdStudent.enrollment,'000001');
@@ -960,6 +1033,14 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminMobile:'9876543231',legalName:'Other Test Academy Private Limited',address:'45 Test Road, Jaipur',city:'Jaipur',state:'Rajasthan',pincode:'302001',phone:'9876543233',email:'contact@other.example.test',ownerName:'Other Owner',pan:'AAPFU0939F',gstin:'',aadhaarLast4:'5678'});
     const fourth=await setupAdmin(otherAcademy.data,'fourth','9876543231','other-admin@example.test');
     const fourthTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'fourth'}});
+    await call('workspace',403,fourth.cookie);
+    const fourthEdit={academyName:'Other academy',legalName:'Other Test Academy Private Limited',address:'45 Test Road, Jaipur',city:'Jaipur',state:'Rajasthan',pincode:'302001',phone:'9876543233',email:'contact@other.example.test',ownerName:'Other Owner',pan:'AAPFU0939F',gstin:'',aadhaarLast4:'5678'};
+    const fourthPath='kyc/'+fourthTenant.id+'/profile';
+    await patchCall(fourthPath,403,third.cookie,fourthEdit);
+    fourthEdit.city='Ajmer';
+    assert.equal((await patchCall(fourthPath,200,owner.cookie,fourthEdit)).data.saved,true);
+    assert.equal((await patchCall(fourthPath,200,owner.cookie,fourthEdit)).data.saved,false);
+    assert.equal(await durable.mailOutbox.count({where:{tenantId:fourthTenant.id,recipient:'other-admin@example.test',deliveryScope:'LOCAL_PREVIEW',template:'KYC_RESUBMISSION_REQUIRED'}}),1);
     await call('kyc/'+thirdTenant.id,403,fourth.cookie);
     const forbiddenDocument=await fetch(origin+'/kyc/'+thirdTenant.id+'/documents/PAN',{headers:{Cookie:fourth.cookie,Origin:origin}});
     assert.equal(forbiddenDocument.status,403);
@@ -968,8 +1049,13 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('kyc/'+fourthTenant.id+'/submit',201,fourth.cookie,{});
     await call('kyc/'+fourthTenant.id+'/review',201,owner.cookie,{decision:'REJECT',reason:'Owner name differs from registration.'});
     await call('batches',403,fourth.cookie,batch);
+    await call('kyc/'+fourthTenant.id+'/submit',409,fourth.cookie,{});
+    await call('kyc/'+fourthTenant.id+'/documents',409,fourth.cookie,{kind:'PAN',mime:'application/pdf',data:kycPdf});
+    await call('kyc/'+fourthTenant.id+'/documents',201,fourth.cookie,{kind:'PAN',mime:'application/pdf',data:Buffer.from('%PDF-1.4\ncorrected owner fixture\n%%EOF').toString('base64')});
     await call('kyc/'+fourthTenant.id+'/submit',201,fourth.cookie,{});
     await call('kyc/'+fourthTenant.id+'/review',201,owner.cookie,{decision:'APPROVE'});
+    assert.equal((await patchCall(fourthPath,200,owner.cookie,fourthEdit)).data.saved,false);
+    await call('workspace',200,fourth.cookie);
     const fourthBatch=(await call('batches',201,fourth.cookie,batch)).data;
     const fourthStudent=(await call('students',201,fourth.cookie,{...thirdStudentInput,batchId:fourthBatch.id,email:'fourth-student@example.test',guardianEmail:'fourth-parent@example.test'})).data;
     assert.equal(fourthStudent.enrollment,'000001');
@@ -1047,6 +1133,9 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
       assert.equal((await updateAcademyMail(third.cookie,{...academyMail,smtpKey:undefined,senderName:'Updated Academy'})).status,200);
       assert.equal(JSON.parse(decryptMailSecret((await instituteDb.integration.findUniqueOrThrow({where:{tenantId_provider:{tenantId:id,provider:'Brevo SMTP'}}})).encryptedConfig)).smtpKey,academyMail.smtpKey);
       assert.equal(await instituteDb.auditEvent.count({where:{tenantId:id,action:'ACADEMY_BREVO_SETTINGS_SAVED'}}),2);
+      const mailAudit=await instituteDb.auditEvent.findFirstOrThrow({where:{tenantId:id,action:'ACADEMY_BREVO_SETTINGS_SAVED'},orderBy:{ordinal:'desc'}});
+      assert.equal(JSON.parse(mailAudit.newValue).senderName,'Updated Academy');
+      assert(![mailAudit.action,mailAudit.oldValue,mailAudit.newValue].join(' ').includes(academyMail.smtpKey));
       await call('academy/mail-settings/test',403,owner.cookie,{recipient:'test@example.test'});
       await call('academy/mail-settings/test',409,third.cookie,{recipient:'test@example.test'});
       const academyOnlyTest=await instituteDb.mailOutbox.create({data:{tenantId:id,recipient:'test@example.test',
@@ -1864,6 +1953,77 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'}})).recovery.includes(
       createHash('sha256').update(recoveredOwner.bridgeCode).digest('hex')),false);
     console.log('Owner recovery-code reset, other-session revocation and fresh enrollment passed');
+    const partnerInput={name:'Ravi Referral',email:'ravi.partner@example.test',mobile:'9876501234',pan:'ABCDE1234F',
+      payoutName:'Ravi Referral',bankAccount:'123456789012',ifsc:'ABCD0123456',upi:'ravi@example'};
+    await call('partners',403,admin,partnerInput);
+    const partnerCreated=(await call('partners',201,owner.cookie,partnerInput)).data;
+    assert.match(partnerCreated.code,/^REF-[A-F0-9]{10}$/);
+    assert.equal(partnerCreated.pendingActivation,true);
+    assert.equal(partnerCreated.invitation,'LOCAL_PREVIEW');
+    const partnerList=(await call('partners',200,owner.cookie)).data;
+    const partnerRow=partnerList.find(row=>row.id===partnerCreated.id);
+    assert(partnerRow);
+    assert.equal(partnerRow.mobileLast4,'1234');
+    assert(!Object.hasOwn(partnerRow,'pan')&&!Object.hasOwn(partnerRow,'bankAccount'));
+    const partnerDb=await isolated.partnerAccount.findUniqueOrThrow({where:{id:partnerCreated.id},include:{user:true}});
+    assert.notEqual(partnerDb.encryptedPan,partnerInput.pan);
+    assert.notEqual(partnerDb.encryptedBankAccount,partnerInput.bankAccount);
+    const partnerMail=await isolated.mailOutbox.findFirstOrThrow({where:{recipient:partnerInput.email,template:'PARTNER_REGISTERED'}});
+    assert.equal(partnerMail.deliveryScope,'LOCAL_PREVIEW');
+    const partnerSetupToken=decryptMailSecret(partnerMail.payload).match(/setup=([a-f0-9]{64})/)?.[1];
+    assert(partnerSetupToken);
+    assert.equal(await call('partners/me',401,null).then(r=>r.data.requestId!==undefined),true);
+    const partnerSetupLogin=await call('partner-setup',200,null,{token:partnerSetupToken,password:env.DEMO_PASSWORD});
+    assert(partnerSetupLogin.cookie);
+    assert.equal(partnerSetupLogin.data.authenticatorRequired,true);
+    assert.equal((await call('partners/me',200,partnerSetupLogin.cookie)).data.authenticatorRequired,true);
+    const partnerTotpSetup=(await call('totp/setup',200,partnerSetupLogin.cookie,{})).data;
+    const partnerTotp=new TOTP({secret:Secret.fromBase32(partnerTotpSetup.secret),digits:6,period:30});
+    while(TOTP.counter({period:30,timestamp:Date.now()})<=
+      (await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId},select:{lastStep:true}})).lastStep) await wait(500);
+    await call('totp/confirm',200,partnerSetupLogin.cookie,{code:partnerTotp.generate()});
+    assert.equal((await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId}})).totpResetRequired,false);
+    const resetStart=(await call('partner-password-reset/start',200,null,{email:partnerInput.email})).data;
+    assert.equal(resetStart.ok,true);
+    const resetMail=await isolated.mailOutbox.findFirstOrThrow({where:{recipient:partnerInput.email,template:'PARTNER_PASSWORD_RESET'},orderBy:{createdAt:'desc'}});
+    const partnerResetToken=decryptMailSecret(resetMail.payload).match(/reset=([a-f0-9]{64})/)?.[1];
+    assert(partnerResetToken);
+    const oldTotp=(await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId},select:{totp:true}})).totp;
+    const resetPassword=env.DEMO_PASSWORD+'!Reset2026';
+    await call('partner-password-reset/complete',200,null,{token:partnerResetToken,password:resetPassword});
+    await call('partner-password-reset/complete',401,null,{token:partnerResetToken,password:resetPassword});
+    const resetUser=await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId},select:{totp:true}});
+    assert.equal(resetUser.totp,oldTotp);
+    await call('login',401,null,{academy:'referral',identifier:partnerCreated.code,password:env.DEMO_PASSWORD});
+    const partnerChallenge=(await call('login',200,null,{academy:'referral',identifier:partnerCreated.code,password:resetPassword})).data;
+    assert.equal(partnerChallenge.authenticator,true);
+    while(TOTP.counter({period:30,timestamp:Date.now()})<=
+      (await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId},select:{lastStep:true}})).lastStep) await wait(500);
+    const partnerLogin=await call('mfa',200,null,{ticket:partnerChallenge.ticket,code:partnerTotp.generate()});
+    assert(partnerLogin.cookie);
+    assert.equal((await call('partners/me',200,partnerLogin.cookie)).data.code,partnerCreated.code);
+    await call('dashboard',403,partnerLogin.cookie);
+    const partnerOwnerTotp=new TOTP({secret:Secret.fromBase32(ownerSetup.secret),digits:6,period:30});
+    while(TOTP.counter({period:30,timestamp:Date.now()})<=
+      (await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'},select:{lastStep:true}})).lastStep) await wait(500);
+    const payoutReveal=(await call('partners/'+partnerCreated.id+'/reveal-details',201,owner.cookie,{ownerCode:partnerOwnerTotp.generate()})).data;
+    assert.equal(payoutReveal.mobile,partnerInput.mobile);
+    assert.equal(payoutReveal.pan,partnerInput.pan);
+    assert.equal(payoutReveal.bankAccount,partnerInput.bankAccount);
+    assert.equal(await isolated.companyAuditEvent.count({where:{action:'PARTNER_DETAILS_VIEWED:'+partnerCreated.code}}),1);
+    await patchCall('partners/'+partnerCreated.id+'/access',403,partnerLogin.cookie,{active:false});
+    await call('partners/'+partnerCreated.id+'/authenticator-reset',403,partnerLogin.cookie,{method:'DOCUMENT_CHECK',verifierName:'Verifier',notes:'A sufficiently long verification note for this request.',ownerCode:'000000',confirmed:true});
+    await patchCall('partners/'+partnerCreated.id+'/access',200,owner.cookie,{active:false});
+    await call('partners/me',401,partnerLogin.cookie);
+    await patchCall('partners/'+partnerCreated.id+'/access',200,owner.cookie,{active:true});
+    while(TOTP.counter({period:30,timestamp:Date.now()})<=
+      (await isolated.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'},select:{lastStep:true}})).lastStep) await wait(500);
+    await call('partners/'+partnerCreated.id+'/authenticator-reset',201,owner.cookie,{method:'DOCUMENT_CHECK',verifierName:'Fixture verifier',
+      notes:'Partner identity verified by document check in the isolated security fixture.',ownerCode:partnerOwnerTotp.generate(),confirmed:true});
+    assert.equal((await isolated.user.findUniqueOrThrow({where:{id:partnerDb.userId}})).pending,true);
+    await call('partners/me',401,partnerLogin.cookie);
+    assert.equal(await isolated.companyAuditEvent.count({where:{action:'PARTNER_AUTHENTICATOR_RESET:'+partnerCreated.code}}),1);
+    console.log('Company-owned partner invitation, encrypted details, mandatory TOTP, isolation and secure reset passed');
     try {
       await examLoad({ db: isolated, call, admin });
       await verifyOwnerOfflineRecovery({ database, appDatabase, env, dir, db: isolated, call, ownerCookie: owner.cookie });

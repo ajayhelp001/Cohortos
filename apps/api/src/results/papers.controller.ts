@@ -1,5 +1,6 @@
 import { Body, ConflictException, Controller, Patch, Delete, Param, Query, NotFoundException, ForbiddenException, Get, Post, Req, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { Request } from 'express';
 import { z } from 'zod';
 import { auth, db } from '../access';
@@ -183,7 +184,9 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       if(x.gift!==undefined&&org.examGift!==null)throw new ConflictException('Welcome gift already issued.');
       await tx.tenant.update({where:{id:x.id},data:{school:x.school,examsEnabled:x.examsEnabled,testsEnabled:x.testsEnabled,
         ...(x.gift===undefined?{}:{examGift:x.gift,examCredits:{increment:x.gift}})}});
-      await audit(tx,actor,x.id,'EXAM_SETTINGS:'+x.school+':'+x.examsEnabled+':'+x.testsEnabled+':'+(x.gift??''));
+      await audit(tx,actor,x.id,'EXAM_SETTINGS:'+x.school+':'+x.examsEnabled+':'+x.testsEnabled+':'+(x.gift??''),
+        { school: org.school, examsEnabled: org.examsEnabled, testsEnabled: org.testsEnabled, examGift: org.examGift },
+        { school: x.school, examsEnabled: x.examsEnabled, testsEnabled: x.testsEnabled, examGift: x.gift ?? org.examGift });
       return {saved:true};
     });
   }
@@ -238,7 +241,12 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
         title: x.title, minutes: x.minutes, questions: x.questions,
         starts: new Date(x.starts), ends: new Date(x.ends),
       } });
-      await audit(tx, actor, tenantId, 'PAPER_EDITED:' + id);
+      const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      await audit(tx, actor, tenantId, 'PAPER_EDITED:' + id,
+        { title: paper.title, minutes: paper.minutes, starts: paper.starts.toISOString(),
+          ends: paper.ends.toISOString(), questionsHash: fingerprint(paper.questions) },
+        { title: x.title, minutes: x.minutes, starts: x.starts,
+          ends: x.ends, questionsHash: fingerprint(x.questions) });
       return { id };
     });
   }
@@ -321,7 +329,9 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
         paperId: id, revision, questionIndex: input.questionIndex, previousKey: original.key,
         newKey: updated.key, reason: input.reason, actorId: actor.userId, actorName: actor.name, changedCount,
       } });
-      await audit(tx, actor, tenantId, 'PAPER_KEY_CORRECTED:' + id + ':' + revision);
+      await audit(tx, actor, tenantId, 'PAPER_KEY_CORRECTED:' + id + ':' + revision,
+        { questionIndex: input.questionIndex, key: original.key, revision: paper.keyRevision },
+        { questionIndex: input.questionIndex, key: updated.key, revision });
       return { changedCount, revision };
     }, { timeout: 30000 });
   }
@@ -551,7 +561,9 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       if(await tx.paper.count({where:{...where,OR:[{ends:{gt:new Date()}},{seats:{some:{deadline:{not:null},submitted:null}}}]}}))
         throw new ConflictException('Wait for every paper to close and submissions to finish.');
       const changed=await tx.paper.updateMany({where:{...where,released:false},data:{released:true}});
-      if(changed.count)await audit(tx,actor,tenantId,'SERIES_RELEASED:'+id);
+      if(changed.count)await audit(tx,actor,tenantId,'SERIES_RELEASED:'+id,
+        { released: false, series: paper.series, batchId: paper.batchId },
+        { released: true, series: paper.series, batchId: paper.batchId });
       return changed;
     });
   }

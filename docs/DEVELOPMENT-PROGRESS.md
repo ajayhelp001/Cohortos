@@ -1,4 +1,15 @@
-# Current phase status • 2026-12-27
+# Phase review | 2026-12-29
+
+## 2026-12-29 - Phase 1.1 batch and syllabus templates
+
+New batch offers editable academy presets to Academy Admin. Assigned Faculty and authorized Admin corrections can append subject suggestions before saving. Read paths use session scope and exclude existing topics and defaults outside the current institute type. No migration or rewrite of existing lessons.
+
+Passed npm.cmd run check and npm.cmd run test:security including new role, academy boundary, template and saved topic assertions. Isolated controller fixtures covered type changes and retained custom content. Chrome component tests with fixture responses at 320, 390 and 1440 px verified touch selection, editable name, retained draft and zero horizontal overflow. These did not exercise an authenticated browser against live data.
+
+
+[Current Phase 1 and 2 checklist](PHASE-1-2-REVIEW.md) supersedes earlier status rows. Both gates remain open. Check and security suites passed, database drift was clean and npm audit reported zero known vulnerabilities. Live provider and full interactive acceptance remain outstanding.
+
+## Historical snapshot | 2026-12-27
 
 This snapshot follows the final task placement in `CohortOS-Master-Build-Plan-2026-12-23.pdf`, section 22, and panel ownership in section 23. Status means local implementation evidence; it is not production or pilot approval.
 
@@ -18,12 +29,56 @@ This snapshot follows the final task placement in `CohortOS-Master-Build-Plan-20
 | 2.3 Authenticator reset | Academy Admin reset and Company Owner backup-code self-recovery are scratch security-tested. A guarded offline Owner procedure for loss of every code is implemented and scratch-tested. Live operational drill, interactive review, Partner reset and provider delivery remain open. |
 | 2.4 Mail | Partial. Encrypted outbox, owner settings, local previews, retry safety, production gating and a secured Company delivery-event receiver exist. Real Brevo callback/header correlation, remaining templates and routine academy mail remain unverified/open. |
 | 2.5 Academy KYC | Owner PAN and Aadhaar uploads, encrypted storage, Company review queue, rejection reason and approval gate are implemented. Existing academies retain ACTIVE KYC status; new academies enter DOCS_PENDING. Local security and build checks are recorded below; live operator walkthrough remains. |
-| 2.6 Company audit | Partial audit event writes exist. Hash chaining, nightly integrity verification and searchable owner audit screen are absent. |
-| 2.7 Partner accounts | Pending. `/referral` is a placeholder; partner records, login and management are absent. |
-| 2.8 Company management | Partial. Academy creation, status and institute-type controls exist; comprehensive view/edit/deactivate for all Phase 2 records depends on KYC and partner work. |
-| Phase 2 gate | Open. KYC activation and the complete company/partner security flow are not demonstrated. Phase 3 remains gated. |
+| 2.6 Company audit | Core implementation locally verified. Company Owner search, per-scope SHA-256 chain, historical backfill, append-only database triggers, daily IST verification and owner alert are implemented. Structured before/after snapshots now cover academy/KYC, program and batch plans, staff access, timetable/syllabus, admission discount, installments/refunds, results/papers and mail settings, with secret and binary content excluded. Local scheduled audit run checked 195 events and passed on 2026-12-29; first unattended overnight run remains an operational follow-up. |
+| 2.7 Partner accounts | Implemented and locally security-tested: Company Owner provisioning, encrypted PAN/bank/mobile storage, setup email, required partner TOTP enrollment, `/referral` sign-in, scoped partner identity, owner edit/deactivate, audited payout reveal and verified authenticator reset. Referral leads, commission and payouts remain Phase 3. Live email delivery and authenticated responsive browser walkthrough remain unverified. |
+| 2.8 Company management | Implementation covers current Phase 2 scope: Company Owner can edit full registered academy details, institute type, KYC and active status; see credit-driven Test/Exam status and filter academies by low/empty credits, KYC and access; manage partner accounts; and inspect the owner audit trail. Academy names open a full-width profile edit page; saving refreshes and returns to Academies. With no unreserved credits, Faculty paper creation is paused while existing papers/results remain available; it resumes automatically after credits are added. Academy codes remain stable. Profile edits reset KYC and require fresh documents; sensitive values remain encrypted and audit-masked. Credit purchase is Phase 3. Build/security verification and interactive owner walkthrough remain open; do not close the phase gate yet. |
+| Phase 2 gate | Local API, build, restore and selected browser flows passed on 2026-12-29. Live provider delivery remains unverified. |
 
 Existing assessment, tuition and learning features were developed under earlier numbering. Per PDF section 22, their presence does not move Phase 3/4 tasks into Phase 1 or close a later phase gate. This audit used the current source and recorded local evidence; the full security suite was not rerun for this status review.
+
+## 2026-12-29 - Phase 2.8 local review
+
+Headless Chrome with isolated API fixtures covered Company and Academy demo login/MFA, Academies and Students navigation, and Partner invitation, password creation, authenticator setup after reload, recovery acknowledgment and profile. At 320, 390, 768 and 1440px the checked pages had no horizontal document overflow after fixing the Students tabs. Interactions used desktop controls. Physical devices, live delivery and visual fidelity were not verified. npm.cmd run check passed. The temporary browser harness originally inherited an unrelated full-suite audit count expectation. The browser-only rerun excluded that assertion. The original security suite remains unchanged.
+
+Full npm.cmd run test:security passed. The recovered backup matched the ordered dump, retained enrollment and member IDs and passed migration status. API scenarios ran on separate fresh fixtures covering owner recovery, academy invitation/resend, OTP, KYC correction/approval, partner setup, TOTP, isolation and password reset. npm.cmd run db:drift found no difference. npm.cmd run check passed after changing partner enrollment resume and retry. The UI retry and recovery-code screen still need an authenticated browser walkthrough.
+
+Phase 2.4/2.5 follow-up passed npm.cmd run check and npm.cmd run test:security:scratch. Covered one local notice for a changed registration followed by an unchanged save, rejection of unchanged resubmission and identical replacement, and review after a different upload. Human review determines whether the correction is valid. Live email delivery and browser walkthrough remain open.
+
+After KYC fixes, npm.cmd run check and npm.cmd run test:security:scratch passed. Added pending/approved workspace access, foreign admin profile denial and blank GSTIN no-op coverage. npm audit reported zero known vulnerabilities. Restored-data and interactive review remain open.
+
+## 2026-12-29 - Phase 2.6 Company audit search slice
+
+- Company Owner now has a read-only Audit screen with academy code, user ID, action and IST date filters. The API combines Company and academy event streams, pages results in batches of 50, resolves actor names and sends `Cache-Control: no-store`. Academy users are denied by the backend.
+- Scratch security checks covered non-owner denial, academy isolation, action search, invalid dates and pagination across 60 fixtures. `npm.cmd run check` and `npm.cmd run test:security:scratch` passed.
+- Superseded by the audit chain slice below for hash chain and scheduling status.
+
+## 2026-12-29 - Phase 2.6 audit chain and integrity
+
+- Migration `202612290001_audit_chain` backfills historical academy and Company audit rows in scope order, assigns a unique ordinal and SHA-256 predecessor hash, and installs transactional insert plus update/delete rejection triggers. An encrypted local backup was taken first. The restored copy replay preserved existing enrollments and login IDs; fresh scratch replay and schema drift checks passed.
+- The local migration account initially lacked routine/trigger grants, leaving only four additive schema statements applied. After granting the required migration privileges, the remaining reviewed statements were applied and the migration was marked applied. No existing table was reset. The local chain verifier passed on 194 historical rows and again after an application-account insert (195 rows).
+- API schedules one integrity run per IST day after 02:00 using a unique run ID across instances. Company Audit displays the latest result or failure alert. Structured before/after snapshots were added to selected privileged edits without storing SMTP keys. Earlier audit rows cannot gain edit snapshots retroactively.
+- `npm.cmd run check`, `npm.cmd run test:security:scratch`, `npm.cmd run db:verify` and `npm.cmd run db:drift` passed. Tests cover owner-only read access, pagination, hash generation, verifier traversal and append-only rejection. The first unattended overnight run and structured snapshots for other edit flows are still open; do not mark the whole 2.6 gate closed yet.
+
+## 2026-12-29 - Phase 2.6 edit snapshots continuation
+
+- Added structured before/after audit data for program installment templates, status and details; batch edits/deletion; academy branding and integration metadata; installment corrections; admission discount decisions; result corrections; staff roles, permissions, batch scopes and status; paper settings, edits and answer-key corrections; student transfers, card updates and activation status. Credential contents, photo bytes and full paper questions are excluded. Paper edits store a question-content SHA-256 fingerprint.
+- The scratch security suite passed after the changes, including secret exclusion, before/after reads, integrity run and deliberate head-mismatch detection. An earlier disposable MariaDB attempt ended before tests with `P1001`; a subsequent test-only assertion also required excluding the new `BigInt` ordinal from JSON serialization. Both were resolved and the final full scratch run passed. The first unattended overnight integrity run still needs operational observation.
+
+## 2026-12-29 - Phase 2.6 snapshot coverage and verification
+
+- Added audit before/after details for timetable schedule/reschedule/holiday and lesson changes, syllabus topic add/rename/remove/progress, installment and refund actions, admission discount requests and paper-series release. Snapshots contain the fields needed to explain the change; credentials, full paper text and uploaded files are excluded.
+- A failed daily integrity run can be claimed and retried once per day. A `RUNNING` job older than six hours is marked interrupted and reclaimed; successful or still-active checks are not duplicated across API instances. The owner can still start a separate manual check.
+- `npm.cmd run check` passed (Prisma validation, API type-check and optimized Next.js production build). `npm.cmd run test:security:scratch` passed on rerun, including Company Owner-only audit access, academy scope, pagination, chained insert, update/delete rejection, integrity pass and deliberate chain-head tamper detection. The first run ended at an isolated MariaDB `P1001`; it passed on the next clean scratch run. Local migration replay and schema-history verification passed. No overnight scheduled run has yet been observed.
+- Added deterministic scheduled-run tests: corrupt the chain head, observe a failed daily run, restore it, confirm same-day retry passes, confirm a duplicate success is skipped, and reclaim a simulated seven-hour-old interrupted run. Added safe diagnostic categories for Prisma transaction-acquire timeout versus expired transaction without logging the underlying message. Latest full scratch suite passed, including all academy isolation, exam, fee/refund, owner recovery, audit and migration-history checks. Earlier runs intermittently hit `P2028`; the latest run did not. The first unattended overnight run still needs observation before closing Phase 2.6.
+- Read-only local database check observed `nightly-2026-12-29` as `PASSED` with 195 events. This was a scheduled local run, not evidence of an unattended overnight production operation; keep that operational observation open.
+
+## 2026-12-29 - Phase 2.7 partner accounts implementation
+
+- Added a standalone Company-owned PartnerAccount identity with a unique referral partner code, one-time 48-hour setup link, activation password creation and mandatory authenticator enrollment. Partner access is isolated from academy membership; only `/referral` login resolves the partner code or email, and every active partner session rechecks account status.
+- Added Company Owner-only partner list/create/edit/access controls, setup-link resend throttling, encrypted PAN/mobile/payout/bank/IFSC/UPI values with masked list output, step-up Company Owner TOTP for audited payout detail reveal, and verified Company Owner TOTP plus session revocation for authenticator reset. Reset returns the account to a fresh password-and-authenticator setup link.
+- Added the responsive `/referral` account setup/sign-in page. Its current data is limited to the partner's own ID and masked account details; referral lead and commission data remain Phase 3. Setup emails are queued through Company Brevo and remain local previews in development.
+- Additive migration `202612290002_partner_accounts` passed clean replay, was deployed locally after an encrypted backup, and `db:drift` found no difference. Partner security tests passed for owner-only provisioning, encrypted fields, one-time setup, mandatory TOTP, tenant/role isolation, step-up audited payout reveal, session revocation and verified reset. `npm.cmd run check` passed after the six-box OTP UI was applied to Partner sign-in and Company Owner step-up forms. Live Brevo delivery and authenticated responsive browser walkthrough remain unverified; referral lead, commission and payout workflows are Phase 3.
+- The main `/` academy finder now shares the restrained two-panel sign-in layout and links to the separate Company and Partner entry pages. Partner login offers self-service password reset by a single-use, 30-minute link sent to the registered email; reset revokes active sessions, preserves mandatory TOTP and sends a change notice. Unknown email requests return the same response. Local reset requests are explicitly preview-only; production requires enabled Company Brevo mail. Migration `202612290003_partner_password_reset` passed clean scratch replay and full scratch security checks, then was applied locally after an encrypted 62-table backup; `db:drift` is clean. Live inbox delivery remains unverified.
 
 ## 2026-12-28 - Phase 2.5 academy registration profile
 

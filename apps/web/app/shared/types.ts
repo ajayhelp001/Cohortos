@@ -41,7 +41,8 @@ export type Batch = { id: string; name: string; program: string };
 export type Resource = { id: string; title: string; subject: string; batch: { name: string } };
 export type Integration = { provider: string; label: string; updatedAt: string };
 export type Academy = {
-  active:boolean; examGift:number|null;
+  active:boolean; examGift:number|null; examCredits:number;
+  testsEnabled: boolean; examsEnabled: boolean;
   kycStatus?: 'ACTIVE'|'DOCS_PENDING'|'UNDER_REVIEW'|'REJECTED';
   instituteType: 'JEE' | 'NEET' | 'JEE_NEET' | null;
   id: string;

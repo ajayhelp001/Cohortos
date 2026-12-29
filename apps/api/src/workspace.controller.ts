@@ -56,7 +56,7 @@ export class WorkspaceController {
         take: 200,
         select: {
           id: true,
-          slug: true, active: true, examGift: true, instituteType: true, kycStatus:true,
+          slug: true, active: true, examGift: true, examCredits: true, instituteType: true, kycStatus:true, testsEnabled: true, examsEnabled: true,
           name: true,
           displayName: true,
           primary: true,

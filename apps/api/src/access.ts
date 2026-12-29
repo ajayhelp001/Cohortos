@@ -55,6 +55,13 @@ const account = {
   identifier: z.string().trim().min(1).max(180),
 };
 async function find(academy: string, id: string) {
+  if (academy === 'referral') {
+    const code = id.toUpperCase();
+    const partner = id.includes('@')
+      ? await db.partnerAccount.findFirst({ where: { active: true, user: { email: id.toLowerCase() } }, include: { user: true } })
+      : await db.partnerAccount.findUnique({ where: { code }, include: { user: true } });
+    return partner ? { ...partner.user, memberships: [] } : null;
+  }
   const phone = mobile.safeParse(id);
   // Public IDs are unique only inside an academy. Resolve through the
   // academy-scoped unique index instead of a nested user/membership search.
@@ -122,7 +129,7 @@ async function find(academy: string, id: string) {
 export type Auth = {
   userId: string;
   name: string;
-  role: Role | 'PLATFORM';
+  role: Role | 'PLATFORM' | 'PARTNER';
   tenantId: string | null;
   memberId: string | null;
   roles: string[];
@@ -134,7 +141,7 @@ export async function auth(req: Request): Promise<Auth> {
     include: { user: true },
   });
   if (!s || s.role.startsWith('TRUST_') || s.expires <= new Date() || s.user.pending) throw fail();
-  if (s.user.totpResetRequired && !new Set(['/session', '/devices', '/totp/setup', '/totp/confirm', '/logout']).has(req.path))
+  if (s.user.totpResetRequired && !new Set(['/session', '/devices', '/totp/setup', '/totp/confirm', '/partners/me', '/logout']).has(req.path))
     throw new ForbiddenException('Set up a new authenticator before using this account.');
   if (s.role === 'PLATFORM') {
     if (!req.cookies?.[companyCookie] || !s.user.platformOwner) throw fail();
@@ -144,6 +151,10 @@ export async function auth(req: Request): Promise<Auth> {
     }
   }
   const base = { userId: s.userId, name: s.user.name, sid: s.id, tenantId: s.tenantId };
+  if (!s.tenantId && s.role === 'PARTNER') {
+    if (!(await db.partnerAccount.findFirst({ where: { userId: s.userId, active: true }, select: { id: true } }))) throw fail();
+    return { ...base, role: 'PARTNER', memberId: null, roles: ['PARTNER'] };
+  }
   if (!s.tenantId && s.role === 'PLATFORM' && s.user.platformOwner && s.id.startsWith('otp-'))
     return { ...base, role: 'PLATFORM', memberId: null, roles: ['PLATFORM'] };
   if (!s.tenantId) throw fail();
@@ -153,7 +164,7 @@ export async function auth(req: Request): Promise<Auth> {
   });
   if (!m || m.student?.deactivatedAt || (m.role === 'ADMIN' && !s.id.startsWith('otp-'))) throw fail();
   if (m.tenant.kycStatus !== 'ACTIVE' &&
-      !(m.role === 'ADMIN' && (req.path.startsWith('/kyc/') || ['/session','/workspace','/logout','/totp/setup','/totp/confirm','/devices'].includes(req.path))))
+      !(m.role === 'ADMIN' && (req.path.startsWith('/kyc/') || ['/session','/logout','/totp/setup','/totp/confirm','/devices'].includes(req.path))))
     throw new ForbiddenException('Academy KYC approval is required before using this workspace.');
   const roles = [m.role, ...m.grants.map((g) => g.role).filter((r) => r !== 'ADMIN')];
   const role = roles.find((r) => r === s.role);
@@ -189,11 +200,11 @@ async function checkMode(c: AuthChallenge) {
     throw fail();
 }
 const totpLockKey = (userId: string) => authDigest('totp-lock', userId);
-async function totpLocked(userId: string) {
+export async function totpLocked(userId: string) {
   const row = await db.rateBucket.findUnique({ where: { key: totpLockKey(userId) } });
   return !!row && row.count >= 5 && row.until > new Date();
 }
-async function totpFailed(user: User, tenantId: string | null) {
+export async function totpFailed(user: Pick<User, 'id'>, tenantId: string | null) {
   const key = totpLockKey(user.id), now = new Date(), until = new Date(now.getTime() + 15 * 60000);
   await db.$transaction(async tx => {
     await tx.$executeRaw`INSERT INTO RateBucket (\`key\`,\`count\`,\`until\`) VALUES (${key},1,${until})
@@ -239,6 +250,10 @@ async function start(
   await db.$transaction(async (tx) => {
     if (tenantId) {
       const rows = await tx.$queryRaw<{id:string}[]>`SELECT id FROM Tenant WHERE id = ${tenantId} AND active = TRUE FOR UPDATE`;
+      if (!rows.length) throw fail();
+    }
+    if (role === 'PARTNER') {
+      const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM PartnerAccount WHERE userId = ${user.id} AND active = TRUE FOR UPDATE`;
       if (!rows.length) throw fail();
     }
     const ok = await tx.user.updateMany({
@@ -302,6 +317,31 @@ async function start(
 }
 @Controller()
 export class Access {
+  @Post('partner-setup')
+  @HttpCode(200)
+  async finishPartnerSetup(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const x = read(z.strictObject({ token: z.string().regex(/^[a-f0-9]{64}$/), password: z.string().min(12).max(128) }), body);
+    const release = await reserveLogin(db, req.ip || 'local', 'partner-setup:' + hash(x.token), true);
+    try {
+      const setup = await db.partnerSetup.findUnique({ where: { tokenHash: hash(x.token) }, include: { partner: { include: { user: true } } } });
+      if (!setup || setup.purpose !== 'ACTIVATION' || setup.consumedAt || setup.expiresAt <= new Date() || !setup.partner.active || !setup.partner.user.pending)
+        throw fail();
+      const nextPassword = await passwordHash(x.password);
+      await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM PartnerAccount WHERE id = ${setup.partnerId} AND active = TRUE FOR UPDATE`;
+        const consumed = await tx.partnerSetup.updateMany({ where: { id: setup.id, consumedAt: null, expiresAt: { gt: new Date() } }, data: { consumedAt: new Date() } });
+        if (!consumed.count) throw fail();
+        const changed = await tx.user.updateMany({ where: { id: setup.partner.userId, pending: true, passwordHash: setup.partner.user.passwordHash },
+          data: { passwordHash: nextPassword, pending: false, totp: null, recovery: null, lastStep: 0, totpResetRequired: true } });
+        if (!changed.count) throw fail();
+        await tx.partnerSetup.updateMany({ where: { partnerId: setup.partnerId, id: { not: setup.id }, consumedAt: null }, data: { consumedAt: new Date() } });
+        await tx.companyAuditEvent.create({ data: { actorId: setup.partner.userId, action: 'PARTNER_SETUP_COMPLETED:' + setup.partner.code } });
+      });
+      const user = await db.user.findUniqueOrThrow({ where: { id: setup.partner.userId } });
+      await release();
+      return { ...(await start(req, res, user, null, 'PARTNER', true)), authenticatorRequired: true };
+    } finally { await release(); }
+  }
   @Post('academy-setup/start')
   @HttpCode(200)
   async startAcademySetup(@Req() req: Request, @Body() body: unknown) {
@@ -351,8 +391,9 @@ export class Access {
     );
     if (!!x.identifier === !!x.email) throw new BadRequestException();
     const company = x.academy === 'platform';
+    const privilegedLogin = company || x.academy === 'referral';
     const id = x.identifier || x.email!,
-      release = await reserveLogin(db, req.ip || 'local', id.toLowerCase(), company);
+      release = await reserveLogin(db, req.ip || 'local', id.toLowerCase(), privilegedLogin);
     const u = await find(x.academy, id);
     if (company && await db.user.count({ where: { platformOwner: true } }) !== 1) throw fail();
     if (!(await verifyPassword(x.password, u?.passwordHash)) || !u || u.pending) {
@@ -364,10 +405,12 @@ export class Access {
     }
     await release();
     const m = u.memberships[0],
-      role = m ? m.role : 'PLATFORM',
+      role = x.academy === 'referral' ? 'PARTNER' : m ? m.role : 'PLATFORM',
       tenantId = m?.tenantId || null;
-    if (!m && !(x.academy === 'platform' && u.platformOwner)) throw fail();
-    if (role === 'ADMIN' || role === 'PLATFORM') {
+    if (!m && !(x.academy === 'platform' && u.platformOwner) && role !== 'PARTNER') throw fail();
+    if (role === 'PARTNER' && storedTotp(u.totp)?.state !== 'active')
+      throw new ForbiddenException('Finish authenticator setup from your partner invitation before signing in.');
+    if (role === 'ADMIN' || role === 'PLATFORM' || role === 'PARTNER') {
       const authenticator = storedTotp(u.totp);
       if (authenticator?.state === 'active') {
         if (await totpLocked(u.id)) throw fail();
@@ -440,7 +483,7 @@ export class Access {
   @HttpCode(200)
   async setupTotp(@Req() req: Request) {
     const actor = await auth(req);
-    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN') throw new ForbiddenException();
+    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN' && actor.role !== 'PARTNER') throw new ForbiddenException();
     const user = await db.user.findUniqueOrThrow({ where: { id: actor.userId } });
     if (storedTotp(user.totp)?.state === 'active')
       throw new BadRequestException('Authenticator is already active. Use a verified reset before replacing it.');
@@ -448,7 +491,8 @@ export class Access {
     const pending = saveTotpSecret('pending', secret);
     const updated = await db.user.updateMany({ where: { id: user.id, totp: user.totp }, data: { totp: pending } });
     if (!updated.count) throw fail();
-    const label = actor.tenantId ? `${actor.tenantId}:${user.email || actor.name}` : `owner:${user.email || actor.name}`;
+    const scope = actor.tenantId ? actor.tenantId : actor.role === 'PARTNER' ? 'partner' : 'owner';
+    const label = `${scope}:${user.email || actor.name}`;
     return { secret, uri: totpFor(secret, label).toString() };
   }
   @Post('totp/recover')
@@ -485,7 +529,7 @@ export class Access {
   @HttpCode(200)
   async confirmTotp(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);
-    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN') throw new ForbiddenException();
+    if (actor.role !== 'PLATFORM' && actor.role !== 'ADMIN' && actor.role !== 'PARTNER') throw new ForbiddenException();
     const { code } = read(z.strictObject({ code: z.string().regex(/^\d{6}$/) }), body);
     const user = await db.user.findUniqueOrThrow({ where: { id: actor.userId } });
     const pending = storedTotp(user.totp);

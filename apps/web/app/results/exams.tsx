@@ -192,6 +192,7 @@ export function Exams({
   const credits = view.available !== undefined && view.balance !== undefined && (
     <CreditSummary available={view.available} balance={view.balance} gift={view.gift ?? null} />
   );
+  const canSchedulePaper = view.available !== undefined && view.available > 0;
   if (review)
     return (
       <SubmissionReview
@@ -226,6 +227,8 @@ export function Exams({
         {error && <Notice>{error}</Notice>}
         {!view.enabled ? (
           <Notice warning>Paper access is disabled. Contact your administrator.</Notice>
+        ) : build && !editing && !canSchedulePaper ? (
+          <Notice warning>No unreserved Test/Exam credits are available. New paper scheduling is paused; existing papers and results remain available. Scheduling resumes automatically when credits are added.</Notice>
         ) : !activeBatches.length ? (
           <Notice warning>
             No batches are active for you today. Upcoming assignments become available on their academic
@@ -358,9 +361,9 @@ export function Exams({
                 </button>
               )}
               {role === 'FACULTY' && view.enabled && (
-                <button className={primary} onClick={() => open('Create paper')}>
+                <button type="button" disabled={!canSchedulePaper} title={!canSchedulePaper ? 'Paper scheduling is paused until credits are available.' : undefined} className={primary + (!canSchedulePaper ? ' cursor-not-allowed opacity-50' : '')} onClick={() => canSchedulePaper && open('Create paper')}>
                   <FilePlus2 size={17} />
-                  Create paper
+                  {canSchedulePaper ? 'Create paper' : 'Scheduling paused'}
                 </button>
               )}
             </div>
@@ -375,6 +378,7 @@ export function Exams({
               assignments appear here when their academic year starts.
             </p>
           )}
+          {role === 'FACULTY' && view.enabled && !canSchedulePaper && <Notice warning>No unreserved Test/Exam credits are available. Existing papers and results remain available; new paper scheduling resumes automatically when credits are added.</Notice>}
           <PaperCatalog
             availableGroups={activeBatches}
             papers={view.papers}

@@ -1,3 +1,4 @@
+import { subjectNames } from './institute-defaults';
 import {
   Body,
   Controller,
@@ -122,7 +123,18 @@ export class SyllabusController {
       actor.role === 'ADMIN' ||
       (todayIST() >= dates.startsOn.toISOString().slice(0, 10) &&
         todayIST() <= dates.endsOn.toISOString().slice(0, 10));
-    return { ...curriculum, topics, canPlan, canEdit };
+    const templates = canPlan ? await db.instituteDefault.findMany({
+      where: { tenantId: actor.tenantId!, kind: 'SYLLABUS', subject: curriculum.subject.name },
+      select: { name: true, subject: true, tenant: { select: { instituteType: true } } },
+      orderBy: { name: 'asc' },
+    }) : [];
+    // A type change preserves earlier defaults and teaching history.
+    const existing = new Set(topics.map(topic => topic.title.trim().toLowerCase()));
+    const suggestions = templates
+      .filter(row => row.tenant.instituteType && subjectNames(row.tenant.instituteType).includes(row.subject))
+      .map(row => row.name)
+      .filter(name => !existing.has(name.toLowerCase()));
+    return { ...curriculum, topics, canPlan, canEdit, suggestions };
   }
 
   @Post()
@@ -168,13 +180,10 @@ export class SyllabusController {
         await tx.syllabusTopic.createMany({
           data: x.titles.map((title) => ({ ...fields, title })),
         });
-        await audit(
-          tx,
-          actor,
-          tenantId,
-          'SYLLABUS_TOPICS_ADDED:' + fields.batchId + ':' + fields.subjectId,
-        );
+        await audit(tx, actor, tenantId, 'SYLLABUS_TOPICS_ADDED:' + fields.batchId + ':' + fields.subjectId,
+          undefined, { titles: x.titles });
       } else if (x.action === 'rename') {
+        const before = await tx.syllabusTopic.findFirst({ where: { ...fields, id: x.topicId }, select: { title: true, completedAt: true } });
         const duplicate = await tx.syllabusTopic.findFirst({
           where: { ...fields, id: { not: x.topicId }, title: x.title },
         });
@@ -185,8 +194,11 @@ export class SyllabusController {
         });
         if (!changed.count)
           throw new ConflictException('Topic changed or unavailable. Refresh and try again.');
-        await audit(tx, actor, tenantId, 'SYLLABUS_TOPIC_RENAMED:' + x.topicId);
+        await audit(tx, actor, tenantId, 'SYLLABUS_TOPIC_RENAMED:' + x.topicId,
+          before ? { title: before.title, completedAt: before.completedAt?.toISOString() ?? null } : undefined,
+          { title: x.title });
       } else if (x.action === 'remove') {
+        const before = await tx.syllabusTopic.findFirst({ where: { ...fields, id: x.topicId }, select: { title: true, completedAt: true } });
         if (x.version !== 0)
           throw new ConflictException('Keep topics with existing progress history.');
         const removed = await tx.syllabusTopic.deleteMany({
@@ -194,8 +206,11 @@ export class SyllabusController {
         });
         if (!removed.count)
           throw new ConflictException('Topic changed or unavailable. Refresh and try again.');
-        await audit(tx, actor, tenantId, 'SYLLABUS_TOPIC_REMOVED:' + x.topicId);
+        await audit(tx, actor, tenantId, 'SYLLABUS_TOPIC_REMOVED:' + x.topicId,
+          before ? { title: before.title, completedAt: before.completedAt?.toISOString() ?? null } : undefined,
+          { removed: true });
       } else {
+        const before = await tx.syllabusTopic.findFirst({ where: { ...fields, id: x.topicId }, select: { title: true, completedAt: true } });
         const changed = await tx.syllabusTopic.updateMany({
           where: { ...fields, id: x.topicId, version: x.version },
           data: {
@@ -206,12 +221,10 @@ export class SyllabusController {
         });
         if (!changed.count)
           throw new ConflictException('Topic changed or unavailable. Refresh and try again.');
-        await audit(
-          tx,
-          actor,
-          tenantId,
+        await audit(tx, actor, tenantId,
           `${x.completed ? 'SYLLABUS_TOPIC_COMPLETED' : 'SYLLABUS_TOPIC_REOPENED'}:${x.topicId}`,
-        );
+          before ? { title: before.title, completedAt: before.completedAt?.toISOString() ?? null } : undefined,
+          { title: before?.title ?? null, completedAt: x.completed ? new Date().toISOString() : null });
       }
       return { ok: true };
     });

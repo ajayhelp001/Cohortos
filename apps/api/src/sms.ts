@@ -155,15 +155,9 @@ export async function deliver(
     throw new PublicServiceError('verifiedMobileRequired');
   await reserveLogin(db, 'sms:' + tenantId, phone);
   const action = 'SMS_' + config.vendor + '_' + kind + '_';
-  const log =
-    tenantId &&
-    (await db.auditEvent.create({ data: { tenantId, actorId, action: action + 'PENDING' } }));
+  if (tenantId) await db.auditEvent.create({ data: { tenantId, actorId, action: action + 'PENDING' } });
   const accepted = await sendSms(config, phone, code);
-  if (log)
-    await db.auditEvent.update({
-      where: { id: log.id },
-      data: { action: action + (accepted ? 'ACCEPTED' : 'UNCONFIRMED') },
-    });
+  if (tenantId) await db.auditEvent.create({ data: { tenantId, actorId, action: action + (accepted ? 'ACCEPTED' : 'UNCONFIRMED') } });
   if (!accepted)
     throw new PublicServiceError('smsUnconfirmed');
   return {};

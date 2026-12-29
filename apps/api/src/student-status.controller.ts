@@ -107,7 +107,8 @@ export class StudentStatusController {
       });
       if (!changed.count) throw new ConflictException('Student status changed. Refresh the directory.');
       await tx.loginSession.deleteMany({ where: { userId: student.member.userId, tenantId } });
-      await audit(tx, actor, tenantId, 'STUDENT_DEACTIVATED:' + id + ':' + reason);
+      await audit(tx, actor, tenantId, 'STUDENT_DEACTIVATED:' + id + ':' + reason,
+        { active: true, statusVersion: version }, { active: false, statusVersion: version + 1, reason });
       return { ok: true };
     });
   }
@@ -125,7 +126,8 @@ export class StudentStatusController {
         data: { deactivatedAt: null, inactiveReason: null, statusVersion: { increment: 1 } },
       });
       if (!result.count) throw new ConflictException('Student status changed. Refresh the list.');
-      await audit(tx, actor, tenantId, 'STUDENT_REACTIVATED:' + id);
+      await audit(tx, actor, tenantId, 'STUDENT_REACTIVATED:' + id,
+        { active: false, statusVersion: version }, { active: true, statusVersion: version + 1 });
       return { ok: true };
     });
   }

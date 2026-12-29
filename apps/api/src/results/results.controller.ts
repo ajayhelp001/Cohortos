@@ -94,7 +94,8 @@ export class ResultsController {
    });
    if (!updated.count) throw new ConflictException('This result changed. Reload before correcting it.');
    const marks = [current.score, current.maximum, input.score, input.maximum].join('/');
-   await audit(tx, actor, tenantId, correctionPrefix(current.id) + marks + ':' + input.reason);
+   await audit(tx, actor, tenantId, correctionPrefix(current.id) + marks + ':' + input.reason,
+    { score: current.score, maximum: current.maximum }, { score: input.score, maximum: input.maximum });
    return { id: current.id };
   });
  }

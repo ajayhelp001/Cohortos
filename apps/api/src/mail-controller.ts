@@ -58,7 +58,11 @@ export class MailController {
       const data = { smtpLogin: input.smtpLogin, encryptedKey, senderEmail: input.senderEmail,
         senderName: input.senderName, enabled: false, testMailId: null };
       await tx.companyMailConfig.upsert({ where: { id: 'brevo' }, create: { id: 'brevo', ...data }, update: data });
-      await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: 'MAIL_SETTINGS_SAVED' } });
+      await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: 'MAIL_SETTINGS_SAVED',
+        oldValue: existing ? JSON.stringify({ smtpLogin: existing.smtpLogin, senderEmail: existing.senderEmail,
+          senderName: existing.senderName, enabled: existing.enabled }) : null,
+        newValue: JSON.stringify({ smtpLogin: input.smtpLogin, senderEmail: input.senderEmail,
+          senderName: input.senderName, enabled: false, credentialChanged: !!input.smtpKey }) } });
     });
     return { saved: true, enabled: false, message: 'Saved. Send a test email before enabling delivery.' };
   }

@@ -243,7 +243,8 @@ export class ManagementController {
         });
         if (!changed.count)
           throw new ConflictException('The batch changed. Reopen it to load the latest details.');
-        await audit(tx, actor, tenantId, 'BATCH_UPDATED:' + id);
+        await audit(tx, actor, tenantId, 'BATCH_UPDATED:' + id,
+          { name: batch.name, program: batch.program }, { name, program });
         return { id, name, program };
       });
     } catch (error) {
@@ -266,7 +267,7 @@ export class ManagementController {
         const key = { tenantId_id: { tenantId, id } };
         const batch = await tx.batch.findUnique({
           where: key,
-          select: { _count: { select: batchLinks } },
+          select: { name: true, program: true, _count: { select: batchLinks } },
         });
         if (!batch) throw new NotFoundException('Batch not found.');
         if (
@@ -275,7 +276,8 @@ export class ManagementController {
         )
           throw linked();
         await tx.batch.delete({ where: key });
-        await audit(tx, actor, tenantId, 'BATCH_DELETED:' + id);
+        await audit(tx, actor, tenantId, 'BATCH_DELETED:' + id,
+          { name: batch.name, program: batch.program }, { deleted: true });
         return { deleted: true };
       });
     } catch (error) {
@@ -300,7 +302,8 @@ export class ManagementController {
         await tx.loginSession.deleteMany({ where: { tenantId: id } });
         await tx.authChallenge.deleteMany({ where: { tenantId: id } });
       }
-      await audit(tx, actor, id, active ? 'ACADEMY_ACTIVATED' : 'ACADEMY_DEACTIVATED');
+      await audit(tx, actor, id, active ? 'ACADEMY_ACTIVATED' : 'ACADEMY_DEACTIVATED',
+        { active: current.active }, { active });
     });
     return { active };
   }
@@ -391,8 +394,10 @@ export class ManagementController {
       if (previous.instituteType === instituteType) return {instituteType};
       await tx.tenant.update({where:{id},data:{instituteType}});
       await seedInstituteDefaults(tx,id,instituteType);
-      await audit(tx,actor,id,`INSTITUTE_TYPE:${previous.instituteType}->${instituteType}`);
+      await audit(tx,actor,id,`INSTITUTE_TYPE:${previous.instituteType}->${instituteType}`,
+        { instituteType: previous.instituteType }, { instituteType });
       return {instituteType};
     });
   }
+
 }

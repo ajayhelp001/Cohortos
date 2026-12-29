@@ -103,6 +103,9 @@ async function verify(){
       }
       prisma('restored','migrate','deploy');
       diff('restored');
+      if(mysql('SELECT COUNT(*) FROM AuditEvent WHERE hash IS NULL OR prevHash IS NULL OR ordinal IS NULL','restored')!=='0' ||
+          mysql('SELECT COUNT(*) FROM CompanyAuditEvent WHERE hash IS NULL OR prevHash IS NULL OR ordinal IS NULL','restored')!=='0')
+        throw Error('Historical audit backfill incomplete');
       if(mysql('SELECT id, enrollment FROM Student ORDER BY id','restored')!==legacy)throw Error('Enrollment changed');
       if(mysql('SELECT id, slug, active, school FROM Tenant ORDER BY id','restored')!==legacyAcademies)throw Error('Existing academy records changed');
       if(hadInstituteType){

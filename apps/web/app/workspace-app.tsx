@@ -22,7 +22,7 @@ import { ResultImport } from './results/result-import';
 import { RecordsPanel } from './workspace/records-panel';
 import { RoleOverview } from './dashboard/role-overview';
 import { PageHeader } from './workspace/page-header';
-import { AcademyKyc } from './workspace/academy-kyc';
+import { AcademyKyc, CompanyAcademyEditPage } from './workspace/academy-kyc';
 const AcademicSetup = dynamic(() => import('./academics/academic-setup'));
 const FacultySyllabus = dynamic(() => import('./academics/syllabus').then(module => module.FacultySyllabus));
 const InactiveStudents = dynamic(() => import('./students/inactive-students'));
@@ -36,6 +36,8 @@ const Intake = dynamic(() => import('./admissions/intake'));
 const StaffForm = dynamic(() => import('./admissions/staff-form').then(module => module.StaffForm));
 const StaffRoles = dynamic(() => import('./admissions/staff-roles'));
 const MailOutboxPage = dynamic(() => import('./workspace/mail-outbox-page'));
+const CompanyAuditPage = dynamic(() => import('./workspace/company-audit-page'));
+const PartnersPage = dynamic(() => import('./workspace/partners-page'));
 const CompanySettingsPage = dynamic(() => import('./workspace/company-settings-page'));
 const ProfilePage = dynamic(() => import('./workspace/profile-page').then(module => module.ProfilePage));
 const PendingAdmissions = dynamic(() => import('./admissions/pending-admissions').then(module => module.PendingAdmissions));
@@ -78,6 +80,11 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       setSession(s);
       setData({ counts: {} });
       setTab('Profile');
+      return;
+    }
+    if (s.user.role === 'ADMIN' && s.kyc && s.kyc.status !== 'ACTIVE') {
+      setSession(s);
+      setData({ counts: {} });
       return;
     }
     const d = await api<Data>('workspace');
@@ -154,6 +161,10 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
   const batchForm = tab === 'Batches' && (section === 'New batch' || section.startsWith('edit-batch:'));
   const staffForm = tab === 'Staff' && (section === 'New staff' || section === 'Edit staff' || section === 'Roles');
   const renderTab = () => {
+    if (tab === 'Academies' && role === 'PLATFORM' && section.startsWith('edit-academy:')) {
+      const academyId = section.slice('edit-academy:'.length);
+      return <CompanyAcademyEditPage tenantId={academyId} onBack={() => navigate('Academies')} onSaved={async () => { await refresh(); navigate('Academies'); }} />;
+    }
     if (tab === 'Profile') return <ProfilePage session={session} brand={brand} back={() => navigate(nav.includes(profileReturn) ? profileReturn : nav[0])} />;
     if (tab === 'Staff' && admin && section === 'New staff')
       return <StaffForm back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
@@ -210,6 +221,10 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       return <InactiveStudents revision={data} refresh={refresh} />;
     if (tab === 'Mail' && role === 'PLATFORM')
       return <MailOutboxPage />;
+    if (tab === 'Audit' && role === 'PLATFORM')
+      return <CompanyAuditPage />;
+    if (tab === 'Partners' && role === 'PLATFORM')
+      return <PartnersPage />;
     if (tab === 'Settings' && role === 'PLATFORM')
       return <CompanySettingsPage onOpenProfile={() => navigate('Profile')} />;
     if (tab === 'Faculty' && admin)
@@ -291,7 +306,8 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
         />
       );
     const records = (
-      <RecordsPanel refresh={refresh} tab={tab} data={data} query={query} setQuery={setQuery} />
+      <RecordsPanel refresh={refresh} tab={tab} data={data} query={query} setQuery={setQuery}
+        openAcademy={tab === 'Academies' && role === 'PLATFORM' ? id => { setSection('edit-academy:' + id); window.scrollTo(0, 0); } : undefined} />
     );
     if (tab === 'Batches' && role === 'FACULTY') return <>{records}<FacultySyllabus /></>;
     if (tab === 'Results' && ['ADMIN', 'FACULTY', 'STUDENT', 'PARENT'].includes(role))
@@ -368,7 +384,7 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
         key={tab}
         className="motion-safe:animate-reveal mx-auto max-w-[1680px] pb-6 [&>footer]:py-4 [&>footer]:text-xs [&>footer]:text-slate-500"
       >
-        {!recordForm && !batchForm && !staffForm && !overview && tab !== 'Profile' && section !== 'Create paper' && (
+        {!recordForm && !batchForm && !staffForm && !(tab === 'Academies' && section.startsWith('edit-academy:')) && !overview && tab !== 'Profile' && section !== 'Create paper' && (
           <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={createRecord} />
         )}
         {error && <Notice>{error}</Notice>}

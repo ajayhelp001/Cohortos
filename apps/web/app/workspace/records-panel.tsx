@@ -1,11 +1,13 @@
 'use client';
-import { AcademyAccess, AcademyAuthenticatorReset, AcademyType } from './academy-status';
+import { AcademyAccess, AcademyAssessmentAccess, AcademyAuthenticatorReset, AcademyType } from './academy-status';
 import { CompanyKyc, CompanyKycQueue } from './academy-kyc';
-import { Search } from 'lucide-react';
+import { Search, ArrowRight } from 'lucide-react';
 import { type Data } from '../shared/types';
 import { type Tab } from './navigation';
 import { date } from '../shared/date';
 import { Panel, Table } from '../shared/panel';
+import { useState } from 'react';
+type AcademyFilter = 'ALL'|'LOW'|'EMPTY'|'KYC'|'INACTIVE';
 export function RecordsPanel({
   data,
   title,
@@ -13,6 +15,7 @@ export function RecordsPanel({
   tab,
   query,
   setQuery,
+  openAcademy,
 }: {
   data: Data;
   title?: string;
@@ -20,7 +23,9 @@ export function RecordsPanel({
   tab: Tab;
   query: string;
   setQuery: (value: string) => void;
+  openAcademy?: (id: string) => void;
 }) {
+  const [academyFilter,setAcademyFilter]=useState<AcademyFilter>('ALL');
   const match = (v: string) => v.toLowerCase().includes(query.toLowerCase());
   const resultRows = (data.results || [])
     .filter((r) => match(r.exam + ' ' + r.student.member.user.name))
@@ -79,19 +84,32 @@ export function RecordsPanel({
       ) : (
         <div className="min-w-0">
           {tab === 'Academies' && <CompanyKycQueue onChanged={refresh} />}
-          <div className="[&_table]:min-w-[1080px]">
+          {tab === 'Academies' && <div className="mb-3 flex flex-wrap gap-2" aria-label="Filter academies">
+            {([['ALL','All academies'],['LOW','Running low'],['EMPTY','No credits'],['KYC','KYC pending'],['INACTIVE','Inactive']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={academyFilter===value} onClick={()=>setAcademyFilter(value)} className={'min-h-9 rounded-lg border px-3 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] '+(academyFilter===value?'border-[var(--brand)] bg-indigo-50 text-indigo-800':'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>{label}</button>)}
+          </div>}
+          <div className="overflow-x-auto [&_table]:min-w-[1450px]">
           <Table
-            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'KYC', 'Access', 'Security']}
+            headers={['Academy', 'Academy code', 'Students', 'Users', 'Welcome gift', 'Institute type', 'KYC', 'Credits · Test / Exam', 'Access', 'Security']}
             rows={(data.tenants || [])
-              .filter((t) => match(t.name + ' ' + t.slug))
+              .filter((t) => {
+                if (!match(t.name + ' ' + t.slug)) return false;
+                if (academyFilter==='LOW') return t.examCredits>0 && !!t.examGift && t.examCredits<=Math.ceil(t.examGift*.1);
+                if (academyFilter==='EMPTY') return t.examCredits<=0;
+                if (academyFilter==='KYC') return !!t.kycStatus && t.kycStatus!=='ACTIVE';
+                if (academyFilter==='INACTIVE') return !t.active;
+                return true;
+              })
               .map((t) => [
-                t.name,
+                <button key={'academy-' + t.id} type="button" onClick={() => openAcademy?.(t.id)} className="group inline-flex min-h-9 items-center gap-2 font-semibold text-slate-900 hover:text-[var(--brand)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]">
+                  {t.name}<ArrowRight size={15} className="text-slate-400 transition-transform group-hover:translate-x-0.5" />
+                </button>,
                 t.slug,
                 t._count.students,
                 t._count.memberships,
                 t.examGift === null ? 'Not issued' : t.examGift.toLocaleString('en-IN'),
                 <AcademyType key={'type-' + t.id} academy={t} refresh={refresh} />,
                 <div key={'kyc-'+t.id} className="grid gap-1"><span className="text-xs font-medium">{t.kycStatus?.replaceAll('_',' ')||'ACTIVE'}</span><CompanyKyc tenantId={t.id} onChanged={refresh}/></div>,
+                <AcademyAssessmentAccess key={'assessment-' + t.id} academy={t} refresh={refresh} />,
                 <AcademyAccess key={'access-' + t.id} academy={t} refresh={refresh} />,
                 <AcademyAuthenticatorReset key={'reset-' + t.id} academy={t} />,
               ])}

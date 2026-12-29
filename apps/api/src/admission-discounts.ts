@@ -100,12 +100,15 @@ export class AdmissionDiscounts {
       const result = await tx.admissionDiscountRequest.create({ data: { id, tenantId: actor.tenantId!, requesterId: actor.userId, programName: batch.program,
         batchId: x.batchId, studentMobileHash: discountMobileHash(actor.tenantId!, x.studentMobile),
         listFeePaise, discountPaise, reason: x.reason, draftPayload: x.draft ? sealDraft(actor.tenantId!, id, boundDraft(x.draft, actor.tenantId!, x.batchId, discountMobileHash(actor.tenantId!, x.studentMobile))) : undefined,
-        expiresAt: new Date(Date.now() + 7 * 86400000) }, select: { id: true, status: true } });
+        expiresAt: new Date(Date.now() + 7 * 86400000) }, select: { id: true, status: true, batchId: true, listFeePaise: true, discountPaise: true } });
       if (x.workDraftId) {
         const linked = await tx.admissionWorkDraft.updateMany({ where: { id: x.workDraftId, tenantId: actor.tenantId!, ownerId: actor.userId, status: 'ACTIVE' }, data: { discountRequestId: result.id } });
         if (!linked.count) throw new ConflictException('Admission draft changed. Please retry.');
       }
-      await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId, action: 'ADMISSION_DISCOUNT_REQUESTED:' + result.id } });
+      await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId,
+        action: 'ADMISSION_DISCOUNT_REQUESTED:' + result.id,
+        newValue: JSON.stringify({ status: result.status, batchId: result.batchId,
+          listFeePaise: result.listFeePaise, requestedDiscountPaise: result.discountPaise }) } });
       return result;
     });
   }
@@ -146,7 +149,10 @@ export class AdmissionDiscounts {
       const changed = await tx.admissionDiscountRequest.updateMany({ where: { id, tenantId, status: 'PENDING', expiresAt: { gt: new Date() } },
         data: { status, discountPaise, approverId: actor.userId, decidedAt: new Date() } });
       if (!changed.count) throw new ConflictException('Request unavailable or already decided.');
-      await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: `ADMISSION_DISCOUNT_${status}:${id}:${current.discountPaise}->${discountPaise}` } });
+      await tx.auditEvent.create({ data: { tenantId, actorId: actor.userId,
+        action: `ADMISSION_DISCOUNT_${status}:${id}:${current.discountPaise}->${discountPaise}`,
+        oldValue: JSON.stringify({ status: 'PENDING', discountPaise: current.discountPaise }),
+        newValue: JSON.stringify({ status, discountPaise }) } });
       return { id, status, discountPaise };
     });
   }

@@ -47,7 +47,9 @@ export class StaffRoles {
       return await db.$transaction(async tx => {
         const role = await tx.staffRole.create({ data: { id: randomUUID(), tenantId: actor.tenantId!, name: x.name,
           permissions: { create: x.permissions.map(key => ({ key, scope: scope(key, x.batchScoped) })) } }, select: { id: true, name: true } });
-        await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId, action: 'STAFF_ROLE_CREATED:' + role.id } });
+        await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId,
+          action: 'STAFF_ROLE_CREATED:' + role.id,
+          newValue: JSON.stringify({ name: x.name, permissions: x.permissions, batchScoped: x.batchScoped }) } });
         return role;
       });
     } catch (error) {
@@ -59,12 +61,17 @@ export class StaffRoles {
     const actor = await academyAdmin(req), roleId = validate(id, rawId), x = validate(details, body);
     try {
       return await db.$transaction(async tx => {
-        const role = await tx.staffRole.findFirst({ where: { id: roleId, tenantId: actor.tenantId! }, select: { id: true, system: true } });
+        const role = await tx.staffRole.findFirst({ where: { id: roleId, tenantId: actor.tenantId! }, select: {
+          id: true, system: true, name: true, permissions: { select: { key: true, scope: true } },
+        } });
         if (!role || role.system) throw new BadRequestException('Editable staff role unavailable.');
         await tx.staffRole.update({ where: { id: roleId }, data: { name: x.name } });
         await tx.rolePermission.deleteMany({ where: { roleId } });
         await tx.rolePermission.createMany({ data: x.permissions.map(key => ({ roleId, key, scope: scope(key, x.batchScoped) })) });
-        await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId, action: 'STAFF_ROLE_UPDATED:' + roleId } });
+        await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId,
+          action: 'STAFF_ROLE_UPDATED:' + roleId,
+          oldValue: JSON.stringify({ name: role.name, permissions: role.permissions }),
+          newValue: JSON.stringify({ name: x.name, permissions: x.permissions.map(key => ({ key, scope: scope(key, x.batchScoped) })) }) } });
         return { id: roleId, name: x.name };
       });
     } catch (error) {
@@ -75,11 +82,17 @@ export class StaffRoles {
   @Delete(':id') async remove(@Req() req: Request, @Param('id') rawId: string) {
     const actor = await academyAdmin(req), roleId = validate(id, rawId);
     return db.$transaction(async tx => {
-      const role = await tx.staffRole.findFirst({ where: { id: roleId, tenantId: actor.tenantId! }, select: { id: true, system: true, _count: { select: { members: true } } } });
+      const role = await tx.staffRole.findFirst({ where: { id: roleId, tenantId: actor.tenantId! }, select: {
+        id: true, system: true, name: true, permissions: { select: { key: true, scope: true } },
+        _count: { select: { members: true } },
+      } });
       if (!role || role.system) throw new BadRequestException('Editable staff role unavailable.');
       if (role._count.members) throw new ConflictException('Reassign staff before deleting this role.');
       await tx.staffRole.delete({ where: { id: roleId } });
-      await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId, action: 'STAFF_ROLE_DELETED:' + roleId } });
+      await tx.auditEvent.create({ data: { tenantId: actor.tenantId!, actorId: actor.userId,
+        action: 'STAFF_ROLE_DELETED:' + roleId,
+        oldValue: JSON.stringify({ name: role.name, permissions: role.permissions }),
+        newValue: JSON.stringify({ deleted: true }) } });
       return { deleted: true };
     });
   }

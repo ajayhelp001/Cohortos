@@ -1,5 +1,66 @@
 # Changelog
 
+## 2026-12-29 - Phase 1.1 batch and syllabus templates
+
+New batch offers editable academy presets to Academy Admin. Assigned Faculty and authorized Admin corrections can append subject suggestions before saving. Read paths use session scope and exclude existing topics and defaults outside the current institute type. No migration or rewrite of existing lessons.
+
+
+## 2026-12-29 - Phase 1 and 2 review
+
+Recorded task-level gaps, later owner decisions and local checks in [the acceptance review](PHASE-1-2-REVIEW.md). No application changes.
+
+## 2026-12-29 - Student directory on mobile
+
+Student view tabs now wrap into two columns on narrow screens. The 57px page overflow at 390px was resolved in Chrome.
+
+## 2026-12-29 - Partner enrollment recovery
+
+Resuming enrollment keeps the profile hidden until authenticator setup finishes and recovery codes are acknowledged. Setup key loading can be retried without submitting the invitation again. Setup and password reset links take precedence over session restoration.
+
+## 2026-12-29 - KYC corrections and company mail
+
+Rejected submissions require a replacement file before resubmission. The reason stays visible until submission. A changed academy registration queues an encrypted company notice to an active academy administrator. Unchanged saves queue nothing.
+
+## 2026-12-29 - KYC access and profile corrections
+
+Pending KYC blocks workspace reads. Unchanged profiles with blank GSTIN retain approval. KYC summaries exclude uploads older than the profile. Corrected the TypeScript error in the review flag.
+
+## 2026-12-29 - Phase 2.8 academy assessment access
+
+When no unreserved Test/Exam credits remain, Faculty can still open existing papers and results, but new paper creation is visibly paused and disabled. The server already checks the whole roster against available credit when scheduling; adding credits makes scheduling available again without changing the academy's configured Test/Exam entitlements. Credit-package checkout remains Phase 3.
+Web TypeScript check passed after this UI update. No security suite or database command was run.
+
+Company → Academies no longer has a separate Edit details column. Selecting an academy name opens its full-width academy profile editor inside the protected Company workspace; Save returns to the refreshed Academies list, and Back/Cancel returns without saving.
+
+- Added a Company Owner full academy edit form for display name, legal/contact/address details, PAN, GSTIN and Aadhaar last four. The unique academy code is immutable. PAN/GSTIN remain encrypted; audit entries contain masked identifiers only. Editing registered details resets KYC to pending and requires fresh PAN and Aadhaar uploads before the academy can be approved again.
+- Replaced manual Test/Exam controls with read-only effective status and the credit balance. Included modules show paused at zero balance and return to active automatically when credits are added; disabled modules stay not enabled. Running-low is shown at or below 10% of the welcome gift. Added All, Running low, No credits, KYC pending and Inactive academy filters.
+- Added owner-only profile update endpoint with row locking and audit, and made KYC submission require documents uploaded after the latest profile edit. Company academy summaries provide balances and module entitlements for the table.
+- Build/security verification, interactive owner walkthrough and Phase 2 gate review remain open.
+
+## 2026-12-29 - Sign-in and missing page layout
+
+- Reworked the shared academy and owner sign-in page into a responsive two-panel layout while keeping existing authentication and recovery actions. Removed academy-only ID guidance from the owner sign-in screen.
+- Simplified the 404 page and removed public links and hints to the owner sign-in route from the academy finder and missing-page screen. The owner route remains available directly.
+- `npm.cmd run check` passed, including Prisma validation, API types and the production web build. Interactive desktop and mobile review remains open.
+- Centered the Academy finder, shared Academy/Company sign-in and Partner sign-in on mobile as well as desktop. Content taller than the viewport can scroll normally.
+
+## 2026-12-29 - Audit edit details
+
+- Expanded Company Owner audit before/after details across academy, program, fee, staff, paper, result and student edits. Secrets and binary data stay out of the snapshots. Scratch security tests passed, including deliberate hash-chain mismatch detection.
+
+## 2026-12-29 - Audit snapshot coverage and daily retry
+
+- Added safe before/after context to timetable, syllabus, admission discount, installment/refund and paper-series actions. Failed daily integrity checks can be retried without duplicating a successful or active run. Full project check and scratch security suite passed; the first isolated DB test attempt hit `P1001`, then passed on rerun.
+- Added deterministic daily integrity recovery tests: failed-chain retry, successful-run deduplication and reclaiming a seven-hour-old interrupted run. Added safe `P2028` categories for acquire timeout and expired transaction. The latest full scratch security run passed end-to-end after earlier intermittent timeout failures.
+
+## 2026-12-29 - Audit hash chain and daily integrity check
+
+- Historical Company and academy audit events were backfilled into per-scope SHA-256 chains. Database triggers now chain new inserts and reject audit row edits/deletes. A daily IST verifier records the result and the Company Audit screen displays failures. Selected privileged edits record before/after snapshots without secrets. Local backup, restored migration rehearsal, build, scratch security suite and schema drift checks passed.
+
+## 2026-12-29 - Company audit search
+
+- Added an owner-only, read-only Audit screen with academy, user, action and date filters plus cursor pagination. The API combines Company and academy events without exposing the log to academy accounts. Hash chaining and integrity monitoring remain Phase 2.6 work.
+
 ## 2026-12-28 - Owner KYC review
 
 - New academies upload the registering owner's PAN and Aadhaar cards for Company review. Encrypted documents, a paginated queue, rejection reasons and approval gating are in place. Historical academies keep their previous access.
@@ -520,3 +581,7 @@ Added one-time academy roll prefixes and transactional PREFIX-YY-00001 student r
 - Phase 2.4: tested emailed Academy Admin setup and resend against disposable scratch data. Separated Admin setup challenges from Student/Parent activation, blocked ordinary Admin OTP activation from bypassing the setup link, and retained failed token attempts in rate limits.
 
 - Phase 2.4: added owner-visible onboarding readiness to the pending Admin setup dialog, showing setup-email state and whether academy SMS is unavailable, local demo only or configured without a proven live connection.
+- Phase 2.6: recorded the locally observed scheduled integrity run (195 events, passed); unattended overnight operational confirmation remains open.
+- Phase 2.7: added separate Company-managed Partner accounts, encrypted payout/KYC data, email-based one-time setup, mandatory authenticator enrollment, `/referral` sign-in and a scoped partner profile. Company Owner actions include edit, activation/deactivation with session revocation, bounded setup-link resend, step-up audited payout-detail reveal and verified authenticator reset. Reused six-box OTP entry for Partner sign-in and Company Owner step-up actions. Migration, partner security suite and `npm.cmd run check` passed locally; live Brevo delivery and authenticated responsive browser review remain unverified. Referral leads and earnings remain Phase 3.
+- Referral workspace UI: redesigned `/referral` as a responsive two-panel sign-in and account setup experience, with a compact mobile view, visible password toggle, shared inline field validation, clear error state, six-box authenticator entry and matching recovery-code/profile layouts. `npm.cmd run check` passed.
+- Main entry and password recovery: redesigned `/` as the matching academy entry screen with direct Company and Partner links. Added Partner self-service password reset through a short-lived, one-use registered-email link; reset revokes sessions but keeps TOTP mandatory. Unregistered addresses receive the same response. Local requests are preview-only; production requires enabled Company Brevo mail. Clean migration replay, full scratch security suite, local encrypted backup, migration deployment and drift check passed. Brevo inbox delivery remains unverified.
