@@ -28,6 +28,12 @@ export function Login({ onSuccess, portalAcademy }: { onSuccess: () => Promise<v
     const defaults = portalDefaults(params);
     if (defaults?.academy === portalAcademy) setEmail(defaults.identifier);
     const setupId = params.get('setup');
+    const familyId = new URLSearchParams(window.location.hash.slice(1)).get('activate');
+    if (portalAcademy !== 'platform' && !setupId && familyId && /^[a-z0-9-]{1,120}$/i.test(familyId)) {
+      setEmail(familyId);
+      setAccess('activate');
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     if (portalAcademy !== 'platform' && setupId && /^[a-f0-9]{64}$/.test(setupId)) {
       setSetupToken(setupId);
       setAccess('activate');

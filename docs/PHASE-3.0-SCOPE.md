@@ -1,0 +1,32 @@
+# Phase 3.0 — Plans, features and add-ons
+
+Kickoff: 2026-12-30. Phase 2 is on hold at the owner's request. Gate 2 is not closed; this is a non-billing implementation start, not a production rollout approval.
+
+## Scope and safety boundary
+
+- Build the Basic, Standard and Premium feature catalogue from the plan matrix in `CohortOS-V3-Master.md`.
+- Represent `included`, `eligible`, `optional`, `preview-only` and `blocked` separately. Keep package boundaries that the master document marks as undecided out of the implementation until approved.
+- Add Company Owner-controlled draft, preview and publish versions. Published versions are immutable; edits create a new version and are auditable.
+- Resolve effective features on the server for the assigned academy plan. Enforce entitlements in APIs and queued work; UI visibility alone is not authorization.
+- Preserve current behavior for existing academies with no plan assignment. Do not default them to Basic or silently disable any current module.
+- Downgrade preserves historical records but blocks new restricted actions and queued sends.
+- No billing, invoice, checkout, credit purchase, payment-provider activation, commission or payout work in this slice. Those remain Phase 3.1–3.5.
+
+## Acceptance
+
+1. Only Company Owner can create, edit, preview and publish catalogue versions.
+2. A published version cannot be changed in place; changes have a new version and audit evidence.
+3. Feature lookup is tenant-scoped and uses the effective plan assignment resolved by the server.
+4. Existing unassigned academies retain current behavior; tests cover this compatibility rule.
+5. Restricted API and queued actions fail closed after a downgrade while records remain readable to authorized users.
+6. Desktop/mobile UI, permission checks, migration replay and rollback are evidenced before calling 3.0 complete.
+
+## Current state
+
+The additive Prisma schema and migration for plan catalogue, version metadata, feature states and tenant assignment history were deployed to the local `cohortos` database on 2026-12-30 after an encrypted, authenticated 62-table backup. Isolated scratch migration replay matched Prisma; post-deploy `db:drift` reported no difference. Company Owner-only catalogue list, draft creation/edit and publish endpoints exist with transaction-bound audit records. Published versions have frozen names, descriptions and entitlements; the server validates all feature states against the approved V3 matrix. The Company panel has a responsive Plans page with plan summary, draft editing, version history and a publication confirmation. Company Owner can search paginated academy assignments and assign a published version with a required reason. The change closes the previous effective period and writes a Company audit event in one transaction. Academy Admin sees the current plan in Settings. The effective-plan resolver gates new online paper scheduling and editing; unassigned legacy academies retain current behavior. The current online-test and question-bank write paths are enforced. WhatsApp, custom domains and mini websites have no enabled send or provision path in this phase; later adapters must check entitlements before use. API and web TypeScript checks passed. The prior no-engine Prisma generation caused API startup failure; normal client generation after briefly stopping the dev processes restored API health and academy branding. `/demo` returned HTTP 200 and unauthenticated catalogue access returned 401 after deployment. An authenticated Owner Plans page was observed loading the catalogue, feature matrix and academy list. No real academy assignment was made during verification. Focused transactional verification passed academy isolation, Basic denial, Standard upgrade, prior-period closure and rollback. `npm.cmd run check` passed the production web build. Full browser visual capture failed in the Windows capture API, and the older full security suite remains blocked at the unrelated 100-seat fixture in tests/security.mjs:719.
+
+2026-12-30 continuation: New question-bank writes also check the effective online-test entitlement. API type check passed. A fresh isolated migration replay and early security checks passed, but the full scratch suite stopped at the existing timed-paper scale fixture in `tests/security.mjs:719` because fewer than 100 unique learners were seated; this does not verify the new plan endpoint. No plan assignment was made.
+
+2026-12-30 server enforcement continuation: Attendance reads and writes now check `ATTENDANCE`; fee reports, register reads/exports and writes check `FEES`; result reads, imports, corrections and history check `RESULTS`. Online paper scheduling, editing and question-bank writes were already gated; a downgrade now blocks a student's new online-test start while allowing an already-started attempt to save and submit. This preserves learner work. API type check and the focused transactional plan isolation/downgrade/upgrade/rollback verification passed. Fee and result capabilities are included in all currently defined plans, so these checks preserve behavior for published plans and legacy unassigned academies. No WhatsApp send, custom-domain or mini-website provision route is enabled in Phase 3.0; those checks belong at the future adapter boundary.
+
+2026-12-30 security verification follow-up: Repaired the 100+ learner timed-paper fixture so it creates distinct synthetic seat IDs independent of demo roster size, bulk-writes test deadlines within the existing 10-second bound, and removes only its own synthetic seats. This leaves the real roster and credit behavior intact. `node scripts/verify-restore.mjs --scratch-only --test-api` passed the clean migration replay and the full isolated API security suite, including 100+ timed-paper persistence, concurrency, tenant isolation, permissions, fees, admissions, audit integrity and owner recovery. `node tests/proxy-ingress.mjs` passed. A separate `node scripts/verify-restore.mjs` run authenticated and restored the latest encrypted backup into an isolated MariaDB, matched the ordered dump, applied pending migrations on the restored copy, confirmed enrollment and member IDs were unchanged, and passed fresh migration replay plus drift and migration-history checks. The normal local database was not reset or altered. Authenticated browser walkthrough remains unverified because the browser access host was unavailable; Phase 3.0 release gate is still open.

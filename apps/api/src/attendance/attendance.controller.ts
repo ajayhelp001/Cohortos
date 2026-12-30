@@ -15,6 +15,7 @@ import { auth, db } from '../access';
 import { audit, parse } from '../controller-utils';
 import { lockCalendar } from '../calendar';
 import { register } from './roster';
+import { requirePlanFeature } from '../plan-entitlements';
 const date = z
   .string()
   .date()
@@ -41,6 +42,7 @@ export class AttendanceController {
   @Get()
   async read(@Req() req: Request, @Query() query: unknown) {
     const a = await auth(req);
+    if (a.tenantId) await requirePlanFeature(db, a.tenantId, 'ATTENDANCE');
     const q = parse(z.strictObject({ date, lessonId: id.optional() }), query);
     return db.$transaction((tx) => register(tx, a, q.date, q.lessonId));
   }
@@ -49,6 +51,7 @@ export class AttendanceController {
     const a = await auth(req),
       tenantId = a.tenantId;
     if (!tenantId || !['ADMIN', 'FACULTY'].includes(a.role)) throw new ForbiddenException();
+    await requirePlanFeature(db, tenantId, 'ATTENDANCE');
     const x = parse(change, body);
     if (new Set(x.rows.map((r) => r.id)).size !== x.rows.length)
       throw new BadRequestException('Duplicate students.');

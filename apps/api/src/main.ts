@@ -35,6 +35,7 @@ import { ManagementController } from './management.controller';
 import { KycController } from './kyc.controller';
 import { CompanyAuditController } from './company-audit.controller';
 import { PartnersController } from './partners.controller';
+import { PlanCatalogueController } from './plan-catalogue.controller';
 import { runAuditIntegrity } from './audit-integrity';
 import { assertProductionSafety, ProductionGuardError } from './production-guard';
 import { assertRuntimeDatabase } from './database-guard';
@@ -90,6 +91,7 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     KycController,
     CompanyAuditController,
     PartnersController,
+    PlanCatalogueController,
     AcademicsController,
     SyllabusController,
     FacultyController,

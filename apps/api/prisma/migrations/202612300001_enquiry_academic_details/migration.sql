@@ -1,0 +1,15 @@
+ALTER TABLE `Enquiry`
+  ADD COLUMN `guardianName` VARCHAR(120) NULL,
+  ADD COLUMN `guardianMobile` VARCHAR(16) NULL,
+  ADD COLUMN `birthDate` VARCHAR(10) NULL,
+  ADD COLUMN `address` VARCHAR(300) NULL,
+  ADD COLUMN `currentClass` VARCHAR(40) NULL,
+  ADD COLUMN `schoolName` VARCHAR(120) NULL,
+  ADD COLUMN `targetExam` VARCHAR(20) NULL,
+  ADD COLUMN `targetYear` INTEGER NULL;
+
+ALTER TABLE `Student`
+  ADD COLUMN `currentClass` VARCHAR(40) NULL,
+  ADD COLUMN `schoolName` VARCHAR(120) NULL,
+  ADD COLUMN `targetExam` VARCHAR(20) NULL,
+  ADD COLUMN `targetYear` INTEGER NULL;

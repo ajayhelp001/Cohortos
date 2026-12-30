@@ -84,6 +84,10 @@ const record = z
       .refine((d) => d <= new Date().toISOString().slice(0, 10), 'Future birth date')
       .optional(),
     address: z.string().trim().max(300).optional(),
+    currentClass: z.string().trim().max(40).optional(),
+    schoolName: z.string().trim().max(120).optional(),
+    targetExam: z.string().trim().max(20).optional(),
+    targetYear: z.coerce.number().int().min(2020).max(2100).optional(),
     guardianEmail: email,
     guardianName: text.optional(),
     guardianMobile: mobile.optional(),
@@ -114,6 +118,10 @@ const verifiedRecord = z.strictObject({
   batchId: text,
   birthDate: date.optional(),
   address: z.string().trim().max(300).optional(),
+  currentClass: z.string().trim().max(40).optional(),
+  schoolName: z.string().trim().max(120).optional(),
+  targetExam: z.string().trim().max(20).optional(),
+  targetYear: z.coerce.number().int().min(2020).max(2100).optional(),
   guardianName: text.optional(),
   guardianMobile: mobile,
   guardianId: text.toUpperCase().optional(),
@@ -291,6 +299,10 @@ async function admit(tx: Tx, a: Auth, x: Row, fromImport = false) {
       photo: x.photo ? await portrait(x.photo) : undefined,
       address: x.address,
       birthDate: x.birthDate,
+      currentClass: x.currentClass,
+      schoolName: x.schoolName,
+      targetExam: x.targetExam,
+      targetYear: x.targetYear,
     },
   });
   if (x.enquiryCode) {
@@ -411,6 +423,8 @@ export class Admissions {
     const resendField = recipient === 'student' ? 'studentResendAt' : 'parentResendAt';
     const draft = await db.registrationDraft.findFirst({ where: { id, tenantId, actorId: actor.userId, expiresAt: { gt: now }, [resendField]: { lte: now } } });
     if (!draft) throw new ConflictException('Codes are unavailable or the resend wait has not ended.');
+    const { batchId } = read(z.object({ batchId: text }), JSON.parse(draft.payload));
+    await requireBatchRight(actor, 'admissions.create', batchId);
     const reserved = await db.registrationDraft.updateMany({ where: { id, tenantId, actorId: actor.userId, [resendField]: { lte: now }, expiresAt: { gt: now } }, data: { [resendField]: new Date(now.getTime()+60000) } });
     if (!reserved.count) throw new ConflictException('Codes were already resent.');
     const code = registrationCode();
@@ -473,6 +487,7 @@ export class Admissions {
       const student = await tx.student.create({ data: {
         id: randomUUID(), tenantId, memberId: studentMember.id, batchId: x.batchId, enrollment, admissionProgram,
         photo: x.photo ? await portrait(x.photo) : undefined, address: x.address, birthDate: x.birthDate,
+        currentClass: x.currentClass, schoolName: x.schoolName, targetExam: x.targetExam, targetYear: x.targetYear,
         ...feeTerms,
         ...(directDiscountProgram ? {
           directDiscountProgram,
@@ -564,7 +579,7 @@ export class Admissions {
       query,
     );
     const term = { contains: q };
-    return db.student.findMany({
+    const students = await db.student.findMany({
       where: {
         ...where,
         OR: [
@@ -580,6 +595,7 @@ export class Admissions {
       select: {
         id: true,
         enrollment: true,
+        history: { where: { ended: null }, orderBy: { started: 'asc' }, take: 1, select: { started: true } },
         batch: { select: batch },
         member: {
           select: {
@@ -592,6 +608,18 @@ export class Admissions {
       take: 21,
       skip: (page - 1) * 20,
     });
+    const fees = students.length ? await db.installment.groupBy({
+      by: ['studentId'],
+      where: { tenantId: a.tenantId!, studentId: { in: students.map(student => student.id) }, archiveKey: '' },
+      _sum: { paise: true },
+    }) : [];
+    const totalByStudent = new Map(fees.map(row => [row.studentId, row._sum.paise ?? 0]));
+    return students.map(student => ({
+      ...student,
+      admittedAt: student.history[0]?.started ?? null,
+      totalFeePaise: totalByStudent.get(student.id) ?? 0,
+      history: undefined,
+    }));
   }
   @Post('card-colors') async colors(@Req() req: Request, @Body() body: unknown) {
     const a = await auth(req),
@@ -624,6 +652,10 @@ export class Admissions {
         batch: { select: batch },
         birthDate: privateData,
         address: privateData,
+        currentClass: privateData,
+        schoolName: privateData,
+        targetExam: privateData,
+        targetYear: privateData,
         photo: privateData,
         member: {
           select: {
@@ -737,12 +769,17 @@ export class Admissions {
       z.union([
         z.strictObject({ address: z.string().trim().max(300), photo: photo.nullable().optional() }),
         existing,
+        z.strictObject({ guardianName: text, guardianMobile: mobile }),
+        z.strictObject({ guardianId: text.toUpperCase(), guardianMobile: mobile }),
         z.strictObject({ batchId: text }),
         z.strictObject({ fees: fees.refine((v) => v.length > 0) }),
       ]),
       body,
     );
     return transaction(async (tx) => {
+      if ('guardianName' in x || 'guardianId' in x) {
+        await tx.$queryRaw`SELECT id FROM Student WHERE tenantId=${tenantId} AND id=${studentId} FOR UPDATE`;
+      }
       const s = await tx.student.findFirst({ where: { tenantId, id: studentId, deactivatedAt: null } });
       if (!s) throw new NotFoundException();
       if ('address' in x) {
@@ -754,8 +791,32 @@ export class Admissions {
         await audit(tx, a, 'STUDENT_CARD_UPDATED_' + s.enrollment,
           { address: s.address, photoPresent: !!s.photo },
           { address: x.address || null, photoPresent: x.photo === undefined ? !!s.photo : !!cleaned });
+      } else if ('guardianName' in x) {
+        const linked = await tx.guardianLink.findMany({
+          where: { tenantId, studentId }, take: 2,
+          select: { member: { select: { user: { select: { mobile: true } } } } },
+        });
+        if (linked.length !== 1) throw new ConflictException('Refresh the profile and check the linked guardians.');
+        if (linked[0].member.user.mobile === x.guardianMobile)
+          throw new BadRequestException('This mobile is already linked to this student.');
+        const user = await tx.user.create({ data: {
+          id: randomUUID(), name: x.guardianName, mobile: x.guardianMobile, pending: true, passwordHash: 'pending',
+        } });
+        const memberId = randomUUID();
+        await tx.membership.create({ data: { id: memberId, tenantId, userId: user.id, role: 'PARENT' } });
+        const guardianId = await issueId(tx, tenantId, 'PID', memberId, s.enrollment, 2);
+        await tx.guardianLink.create({ data: { tenantId, studentId, memberId } });
+        await audit(tx, a, 'GUARDIAN_CREATED_' + s.enrollment + '_' + guardianId);
+        return { ok: true, guardianId };
       } else if ('guardianId' in x) {
-        const memberId = await guardian(tx, tenantId, x.guardianId, x.guardianEmail);
+        const memberId = 'guardianEmail' in x
+          ? await guardian(tx, tenantId, x.guardianId, x.guardianEmail)
+          : (await tx.publicIdentity.findFirst({
+              where: { tenantId, kind: 'PID', code: x.guardianId, member: {
+                role: 'PARENT', disabledAt: null, user: { mobile: x.guardianMobile, verified: true, pending: false, mobileVerifiedAt: { not: null } },
+              } }, select: { memberId: true },
+            }))?.memberId;
+        if (!memberId) throw new BadRequestException('Check the verified parent ID and mobile for this academy.');
         await tx.guardianLink.create({ data: { tenantId, studentId, memberId } });
         await audit(tx, a, 'GUARDIAN_LINK_' + s.enrollment + '_' + x.guardianId);
       } else if ('batchId' in x) {

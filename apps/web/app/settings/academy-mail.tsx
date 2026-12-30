@@ -46,10 +46,10 @@ export function AcademyMail() {
     {!settings && !error && <p role="status" className="mt-4 text-sm text-slate-500">Loading email settings…</p>}
     {settings && <ValidatedForm onSubmit={save} className="mt-5 space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
-        <label className="text-sm font-medium">SMTP login<Input name="smtpLogin" className={field} value={smtpLogin} onChange={e => setSmtpLogin(e.target.value)} required maxLength={254} /><Hint name="smtpLogin" /></label>
+        <label className="text-sm font-medium">SMTP login<Input name="smtpLogin" className={field} value={smtpLogin} onChange={e => setSmtpLogin(e.target.value)} required maxLength={254} placeholder="Brevo SMTP login" /><Hint name="smtpLogin" /></label>
         <label className="text-sm font-medium">SMTP key {settings.smtpKeySaved && <span className="text-xs text-emerald-700">· Saved securely</span>}<Input name="smtpKey" type="password" autoComplete="new-password" className={field} value={smtpKey} onChange={e => setSmtpKey(e.target.value)} required={!settings.smtpKeySaved} maxLength={512} placeholder={settings.smtpKeySaved ? 'Leave blank to keep saved key' : 'Enter Brevo SMTP key'} /><Hint name="smtpKey" /></label>
-        <label className="text-sm font-medium">Verified sender email<Input name="senderEmail" type="email" className={field} value={senderEmail} onChange={e => setSenderEmail(e.target.value)} required maxLength={254} /><Hint name="senderEmail" /></label>
-        <label className="text-sm font-medium">Sender name<Input name="senderName" className={field} value={senderName} onChange={e => setSenderName(e.target.value)} required maxLength={120} /><Hint name="senderName" /></label>
+        <label className="text-sm font-medium">Verified sender email<Input name="senderEmail" type="email" className={field} value={senderEmail} onChange={e => setSenderEmail(e.target.value)} required maxLength={254} placeholder="name@yourdomain.com" /><Hint name="senderEmail" /></label>
+        <label className="text-sm font-medium">Sender name<Input name="senderName" className={field} value={senderName} onChange={e => setSenderName(e.target.value)} required maxLength={120} placeholder="e.g. Academy Office" /><Hint name="senderName" /></label>
       </div>
       <button type="submit" disabled={busy} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)] disabled:opacity-50"><Save size={16} />Save Brevo settings</button>
     </ValidatedForm>}

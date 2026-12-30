@@ -5,7 +5,8 @@ import { dashboard } from './dashboard';
 import { scope, facultyBatches } from './admissions';
 import { auth, db } from './access';
 import { brand, admin } from './controller-utils';
-import { can } from './staff-permissions';
+import { allowedBatches, can } from './staff-permissions';
+import { currentPlan } from './plan-entitlements';
 
 @Controller()
 export class WorkspaceController {
@@ -42,12 +43,19 @@ export class WorkspaceController {
   @Get('dashboard') async overview(@Req() req: Request) {
     return dashboard(db, admin(await auth(req)));
   }
+  @Get('my-plan') async myPlan(@Req() req: Request) {
+    const actor = await auth(req);
+    if (!actor.tenantId) throw new BadRequestException('Academy account required.');
+    return { plan: await currentPlan(db, actor.tenantId) };
+  }
   @Get('workspace') async workspace(@Req() req: Request) {
     const a = await auth(req);
     if (a.role === 'STAFF') {
       const permission = await can(a, 'admissions.create');
+      const assigned = permission ? await allowedBatches(a, 'admissions.create') : [];
       return { counts: {}, integrations: [], batches: permission ? await db.batch.findMany({
-        where: { tenantId: a.tenantId! }, select: { id: true, name: true, program: true }, orderBy: { name: 'asc' }, take: 500,
+        where: { tenantId: a.tenantId!, ...(assigned === undefined ? {} : { id: { in: assigned } }) },
+        select: { id: true, name: true, program: true }, orderBy: { name: 'asc' }, take: 500,
       }) : [] };
     }
     if (a.role === 'PLATFORM') {

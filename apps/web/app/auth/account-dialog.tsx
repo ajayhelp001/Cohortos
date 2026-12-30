@@ -57,6 +57,7 @@ function OtpPrompt({ ticket }: { ticket: Challenge }) {
       ) : ticket.mockCode ? (
         <>
           <span className="font-semibold">Local demo · No SMS sent</span>
+          {ticket.last4 && <span>Registered mobile ending in <b>{ticket.last4}</b></span>}
           <strong className="font-mono text-2xl tracking-[.25em]">{ticket.mockCode}</strong>
         </>
       ) : (
@@ -149,6 +150,19 @@ export default function Access({
   const [view, setView] = useState(mode);
   const [details, setDetails] = useState({ academy, identifier, mobile: '' });
   const [ticket, setTicket] = useState(challenge);
+  const [cooldown, setCooldown] = useState(0);
+  const passwordOtp = (view === 'activate' || view === 'reset') && !setupToken;
+  useEffect(() => {
+    if (!ticket || !passwordOtp) return;
+    const until = Date.now() + 60000;
+    setCooldown(60);
+    const timer = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      setCooldown(left);
+      if (!left) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [ticket, passwordOtp]);
   const [recover, setRecover] = useState(!!challenge?.recoveryOnly);
   const [codes, setCodes] = useState<string[]>();
   const [info, setInfo] = useState<Devices>();
@@ -521,13 +535,21 @@ export default function Access({
                 {view !== 'bind' && <PasswordFields />}
                 <button
                   type="button"
-                  className="text-left text-sm underline"
+                  disabled={busy || (passwordOtp && cooldown > 0)}
+                  className="min-h-10 text-left text-sm font-medium text-[var(--brand)] underline disabled:text-slate-500 disabled:no-underline"
                   onClick={() => {
+                    if (passwordOtp) {
+                      void run(async () => {
+                        setTicket(await api<Challenge>('otp', 'POST', { ...details, kind: view }));
+                        toast.success('New verification code ready');
+                      });
+                      return;
+                    }
                     setTicket(undefined);
                     setError('');
                   }}
                 >
-                  Request a new code
+                  {passwordOtp && cooldown > 0 ? 'Resend code in ' + cooldown + 's' : 'Request a new code'}
                 </button>
               </>
             ) : (
@@ -537,11 +559,11 @@ export default function Access({
                   <>
                     <p className="text-sm leading-5 text-slate-600">
                       {view === 'activate'
-                        ? 'Verify your registered mobile once, then create a password. Next time, sign in with your ID or verified mobile and password.'
+                        ? 'First sign-in? Enter your student roll number, parent ID, faculty ID or staff ID and registered mobile. Verify the code to set your password.'
                         : 'Verify your mobile to reset your password. If you are already signed in, use Account security to change it without an SMS.'}
                     </p>
                     <Field name="academy" label="Academy code" initial={details.academy} />
-                    <Field name="identifier" label="User ID or email" initial={details.identifier} />
+                    <Field name="identifier" label="Roll number, user ID or email" initial={details.identifier} />
                   </>
                 )}
                 <Field

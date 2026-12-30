@@ -21,6 +21,12 @@ import { validate as read } from './validation';
 import { can, requireRight } from './staff-permissions';
 
 const label = z.string().trim().min(1).max(120);
+const optionalText = (max: number) => z.string().trim().max(max).transform(value => value || undefined).optional();
+const birthDate = z.string().regex(/^\d{4}-\d\d-\d\d$/).refine(value => {
+  const date = new Date(value);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value && value <= new Date().toISOString().slice(0, 10);
+}, 'Choose a valid past date.').optional();
+const targetYear = z.coerce.number().int().min(2020).max(2100).optional();
 const followUp = z
   .string()
   .regex(/^\d{4}-\d\d-\d\d$/)
@@ -212,6 +218,14 @@ export class Intake {
         mobile: true,
         code: true,
         program: true,
+        guardianName: true,
+        guardianMobile: true,
+        birthDate: true,
+        address: true,
+        currentClass: true,
+        schoolName: true,
+        targetExam: true,
+        targetYear: true,
         followUp: true,
         createdAt: true,
         creator: { select: { user: { select: { name: true } } } },
@@ -223,7 +237,11 @@ export class Intake {
   }
   @Post('enquiries') async create(@Req() req: Request, @Body() body: unknown) {
     const { tenantId, memberId, actorId } = await authorize(req);
-    const x = read(z.strictObject({ name: label, mobile, program: label, followUp }), body);
+    const x = read(z.strictObject({ name: label, mobile, program: label, followUp,
+      guardianName: optionalText(120), guardianMobile: mobile.optional(), birthDate,
+      address: optionalText(300), currentClass: optionalText(40), schoolName: optionalText(120),
+      targetExam: z.enum(['JEE', 'NEET', 'JEE + NEET']).optional(), targetYear,
+    }), body);
     return db.$transaction(async (tx) => {
       const code = await issueId(tx, tenantId, 'ENQ', null);
       await tx.enquiry.create({ data: { ...x, tenantId, creatorId: memberId, code } });

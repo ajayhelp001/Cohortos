@@ -37,7 +37,7 @@ export function DiscountReview({ request, batch, close, decided }: { request: Di
       <div className="border-t border-slate-200 pt-3"><span className="text-slate-600">Reason</span><p className="mt-1 break-words font-medium">{request.reason}</p></div>
     </div>
     <label className="grid gap-1.5 text-sm font-medium text-slate-700">Approved discount (₹)
-      <input value={amount} onChange={event => setAmount(event.target.value)} inputMode="decimal" aria-invalid={!valid} className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)] aria-[invalid=true]:border-rose-500" />
+      <input value={amount} onChange={event => setAmount(event.target.value)} inputMode="decimal" placeholder="Enter approved amount in rupees" aria-invalid={!valid} className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)] aria-[invalid=true]:border-rose-500" />
       <span className="text-xs font-normal text-slate-600">You may increase or reduce the requested amount before approval.</span>
       {!valid && <span role="alert" className="text-xs text-rose-700">Enter an amount above ₹0 and below the program fee.</span>}
     </label>

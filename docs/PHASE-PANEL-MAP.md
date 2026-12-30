@@ -1,5 +1,10 @@
 # Phase-to-panel map (2026-12-22)
 
+## 2026-12-30 - Phase 1.3 password activation (Option B)
+
+Student, Parent and Faculty use Create password with their academy, ID and registered mobile OTP. This owner decision supersedes automatic 24-hour password setup links for these roles, including legacy activation. Verified admissions awaiting a password now use the same flow as pending accounts. Existing parents retain their password. Forgot password is for previously activated accounts. Each action has a 60-second resend cooldown per account. Normal login uses a password. Live 2Factor delivery is deferred.
+
+
 Source: `docs/CohortOS-Master-Build-Plan-2026-12-23.pdf`, sections 22-23. Section 22 overrides earlier phase-placement sections; section 23 controls UI ownership. The owner's later six-digit academy-scoped roll decision overrides the PDF's open prefix/year-format decision. A backend-only task adds no screen.
 
 Latest owner route decision overrides the hidden Company URL in task 2.2: Company uses `/panel`, academy members use `/<unique-academy-code>`, and partner accounts use `/referral`. Privileged logins use password plus authenticator after enrollment; routine family/staff/faculty logins use password.
@@ -56,6 +61,18 @@ Panel codes: Co = Company owner, Pt = Partner, Ad = Academy admin, St = Academy 
 | 5.5 Device pilot | Co, Ad |
 | 6.1-6.8 Hardening and operations | Co, Ad; rest backend |
 | 7.1 Company website | Co, Pt; public visitors use the website |
+
+## Phase 3.0 implementation boundary (2026-12-30)
+
+Phase 3.0 starts with the plan and feature-entitlement foundation. It does not collect subscription money or change an academy's access merely because a plan is being configured. Phase 2 remains on hold and Gate 2 is not declared complete; this work is a non-billing foundation and is not a production rollout approval.
+
+- Define the Basic, Standard and Premium feature catalogue from the V3 plan table. Keep unapproved package boundaries out of the catalogue until the owner decides them. Represent included, eligible, optional, preview-only and blocked distinctly; do not treat a saved provider configuration as connected.
+- Add versioned plan/add-on definitions and draft/preview/publish lifecycle under Company Owner control. Every published change must be attributable and auditable; publishing must not rewrite a customer's accepted price or past entitlement history.
+- Resolve entitlements on the server from the academy's effective subscription assignment. Enforce them in APIs, queued work and exports as applicable; UI hiding is only a convenience. A downgrade preserves records but prevents new restricted actions and queued sends.
+- Until a tenant has an explicit effective plan assignment, retain its current access behavior. Do not default existing academies to Basic or silently disable tests, exams, messaging or other modules. Plan assignment and billing activation require their later task and migration review.
+- Keep rates, quotes, subscription invoices, payment collection, credit purchases and partner commission/payouts for Phase 3.1–3.5. Phase 3.0 must not enable a payment provider or make a paid API call.
+
+Acceptance for the 3.0 foundation: Company Owner-only catalog writes; immutable published versions; tenant-scoped effective assignment lookup; explicit feature states; no cross-academy access; no access change for legacy unassigned academies; downgrade preserves historical data and blocks disallowed queued work; UI and API agree on the same entitlement source. Record migration, authorization, downgrade and mobile UI evidence before closing 3.0.
 
 For student-facing fees, tests, results, progress, reports, syllabus, notices, ID-card validity and the PWA, build and test the matching parent view in the same task when listed above.
 

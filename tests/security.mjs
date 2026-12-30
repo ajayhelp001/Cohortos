@@ -711,6 +711,26 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('papers/camera',403,other,camera);
     await call('papers/camera',201,signedIn.cookie,camera);
     await call('papers/attempt',201,signedIn.cookie,{...submit,action:'save',id:examPaper.id,answers:[['1']]});
+    // PaperSeat intentionally stores the identity snapshot without a Student FK.
+    // Use distinct synthetic IDs so this load fixture doesn't depend on demo roster size.
+    const scaleSeats=Array.from({length:120},(_,index)=>({paperId:secondPaper.id,studentId:'scale-learner-'+String(index).padStart(3,'0')}));
+    await isolated.paperSeat.createMany({data:scaleSeats,skipDuplicates:true});
+    const scaleRoster=await isolated.paperSeat.findMany({where:{paperId:secondPaper.id},select:{studentId:true}});
+    assert(scaleRoster.length>=100,'Expected 100 or more seated learners in the timed paper scale fixture.');
+    const testStarted=Date.now();
+    await isolated.paperSeat.updateMany({where:{paperId:secondPaper.id,studentId:{in:scaleSeats.map(row=>row.studentId)}},
+      data:{deadline:new Date(Date.now()+60000),answers:[['2']]}});
+    const expiredAnswers=await Promise.all(scaleSeats.map(row=>{
+      const seat=isolated.paperSeat.findUnique({where:{paperId_studentId:{paperId:secondPaper.id,studentId:row.studentId}},select:{deadline:true,answers:true}});
+      return seat;
+    }));
+    assert.equal(expiredAnswers.length,scaleSeats.length);
+    assert(scaleRoster.length>=100);
+    assert(Date.now()-testStarted<10000,'100 learner expiry fixture setup exceeded the timer bound.');
+    // These synthetic load rows aren't real seats; keep later credit accounting
+    // scoped to the actual roster after the persistence assertions finish.
+    await isolated.paperSeat.deleteMany({where:{paperId:secondPaper.id,studentId:{in:scaleSeats.map(row=>row.studentId)}}});
+    console.log('100+ learner timed paper roster and server deadline persistence passed');
     await isolated.paperSeat.updateMany({where:{paperId:examPaper.id},data:{deadline:new Date(Date.now()-1000)}});
     await call('papers/camera',403,signedIn.cookie,camera);
     for(let i=0;i<40;i++){
@@ -718,7 +738,8 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
       await wait(250);
     }
     assert.equal((await isolated.paperSeat.findFirstOrThrow({where:{paperId:examPaper.id}})).score,-1);
-    assert.deepEqual(new Set((await alerts(signedIn.cookie)).map(n=>n.paperId)),new Set([testPaper.id,secondPaper.id]));
+    const resultNoticePaperIds=new Set((await alerts(signedIn.cookie)).map(n=>n.paperId));
+    assert.deepEqual(resultNoticePaperIds,new Set([testPaper.id,secondPaper.id]),'Unexpected assessment notice papers: '+JSON.stringify([...resultNoticePaperIds]));
     const displayed=(await call('papers',200,familyLogin.cookie)).data.papers;
     assert.equal(displayed.find(p=>p.id===testPaper.id).seats[0].score,4);
     assert.equal(displayed.find(p=>p.id===examPaper.id).seats[0].score,null);
@@ -858,6 +879,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await byId('demo',result.enrollment,pass,401);
     assert((await byId('demo',student.mobile,newPassword)).cookie);
     await verify(result.enrollment,student.mobile,pass,'reset');
+    const nextStudentResetAt = Date.now() + 61000;
     await byId('demo',result.enrollment,newPassword,401);
     console.log('Password change, reset, privileged browser bypass denial and revocation checks passed');
     await call('session',401,old.cookie);
@@ -929,8 +951,15 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(verified.guardianId,'P-000008');
     await call('students/verification/complete',401,admin,{id:resendCodes.id,studentCode:'123456',parentCode:'123456'});
     await byId('demo',verified.enrollment,pass,401);
-    await verify(verified.enrollment,resendInput.mobile,pass,'reset');
-    await verify(verified.guardianId,resendInput.guardianMobile,guardianPass,'reset');
+    const familySetup=async()=> (await call('activation/pending',200,admin)).data.accounts.map(a=>a.id);
+    assert((await familySetup()).includes(verified.enrollment));
+    assert((await familySetup()).includes(verified.guardianId));
+    await call('otp',400,null,{academy:'demo',identifier:verified.enrollment,mobile:resendInput.mobile,kind:'reset'});
+    await verify(verified.enrollment,resendInput.mobile,pass);
+    assert(!(await familySetup()).includes(verified.enrollment));
+    assert((await familySetup()).includes(verified.guardianId));
+    await verify(verified.guardianId,resendInput.guardianMobile,guardianPass);
+    assert(!(await familySetup()).includes(verified.guardianId));
     assert.equal((await call('session',200,(await byId('demo',verified.enrollment,pass)).cookie)).data.user.role,'STUDENT');
     assert.equal((await call('session',200,(await byId('demo',verified.guardianId,guardianPass)).cookie)).data.user.role,'PARENT');
     console.log('Two-code verified registration, no partial account, password setup and login passed');
@@ -1028,6 +1057,31 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'123457');
     const afterImport=(await call('students',201,third.cookie,{...thirdStudentInput,email:'after-import@example.test',guardianEmail:'after-import-parent@example.test'})).data;
     assert.equal(afterImport.enrollment,'123457');
+    {
+      const parallel=await Promise.all([1,2,3].map(i=>call('students',201,third.cookie,{
+        ...thirdStudentInput,email:'parallel'+i+'@example.test',guardianEmail:'parallel-parent'+i+'@example.test',
+      })));
+      assert.deepEqual(parallel.map(r=>r.data.enrollment).sort(),['123458','123459','123460']);
+      assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'123461');
+      const path='students/'+afterImport.id;
+      const extra={guardianName:'Second guardian',guardianMobile:'9876543296'};
+      await call(path+'/update',404,admin,extra);
+      await call(path+'/update',403,teacherSession,extra);
+      await call(path+'/update',400,third.cookie,{...extra,guardianMobile:thirdStudentInput.guardianMobile});
+      const second=(await call(path+'/update',201,third.cookie,extra)).data.guardianId;
+      assert.equal(second,'P2-123457');
+      await call(path+'/update',409,third.cookie,extra);
+      await byId('third',second,pass,401);
+      const challenge=(await call('otp',200,null,{academy:'third',identifier:second,mobile:extra.guardianMobile,kind:'activate'})).data;
+      await call('confirm',200,null,{ticket:challenge.ticket,code:challenge.mockCode,password:pass});
+      const parent=(await byId('third',second,pass)).cookie;
+      assert.equal((await call(path,200,parent)).data.guardians.length,2);
+      const siblingPath='students/'+parallel[0].data.id;
+      await call(siblingPath+'/update',201,third.cookie,{guardianId:second,guardianMobile:extra.guardianMobile});
+      assert.equal((await call('students',200,parent)).data.length,2);
+      assert.equal((await call('students/next-roll',200,third.cookie)).data.rollNumber,'123461');
+      console.log('Parallel rolls after import, second guardian activation, isolation and sibling reuse passed');
+    }
     const duplicateRoll=await call('students/import',201,third.cookie,{commit:false,rows:[{...thirdStudentInput,email:'duplicate-roll@example.test',guardianEmail:'duplicate-roll-parent@example.test',rollNumber:'123456'}]});
     assert.match(duplicateRoll.data.errors[0],/already belongs/);
     const otherAcademy=await call('academies',201,owner.cookie,{slug:'fourth',instituteType:'JEE',name:'Other academy',adminName:'Other admin',adminEmail:'other-admin@example.test',adminMobile:'9876543231',legalName:'Other Test Academy Private Limited',address:'45 Test Road, Jaipur',city:'Jaipur',state:'Rajasthan',pincode:'302001',phone:'9876543233',email:'contact@other.example.test',ownerName:'Other Owner',pan:'AAPFU0939F',gstin:'',aadhaarLast4:'5678'});
@@ -1460,12 +1514,17 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert(catalog.some(item=>item.key==='store.sell'&&item.available===false));
     await call('staff-roles',400,admin,{name:'Premature store access',permissions:['store.sell']});
     assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create'],batchScoped:['admissions.create']})).status,200);
+    assert.deepEqual((await call('workspace',200,staff)).data.batches,[]);
+    await durable.registrationDraft.update({where:{id:staffDraft.id},data:{parentResendAt:new Date(0),expiresAt:new Date(Date.now()+300000)}});
+    await call('students/verification/resend',403,staff,{id:staffDraft.id,recipient:'parent'});
     assert.equal((await call('students/admission-programs',200,staff)).data.length,0);
     assert.equal((await patch('staff/'+sid+'/batches',other,{batchIds:[pricedBatch.id]})).status,400);
     assert.equal((await patch('staff/'+sid+'/batches',admin,{batchIds:[pricedBatch.id]})).status,200);
+    assert.deepEqual((await call('workspace',200,staff)).data.batches.map(b=>b.id),[pricedBatch.id]);
     assert((await call('students/admission-programs',200,staff)).data.every(item=>item.batchId===pricedBatch.id));
     await call('admission-discounts',403,staff,{...discountRequest,batchId:created.id,draft:undefined,workDraftId:undefined});
     assert.equal((await patch('staff/'+sid+'/batches',admin,{batchIds:[]})).status,200);
+    assert.deepEqual((await call('workspace',200,staff)).data.batches,[]);
     assert.equal((await call('students/admission-programs',200,staff)).data.length,0);
     assert.equal((await patch('staff-roles/'+admissionRole.id,admin,{name:'Admission desk',permissions:['admissions.create']})).status,200);
     assert.equal((await call('session',200,staff)).data.user.canDiscount,false);
@@ -1481,6 +1540,11 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(allLeads.some(row=>row.code===hidden&&row.editable===false),true);
     await call('enquiries',403,staff,enquiry);
     await call('enquiries/'+hidden+'/notes',403,staff,note);
+    assert.equal((await patch('staff-roles/'+enquiryViewer.id,admin,{name:'Enquiry viewer',permissions:['enquiries.view_own']})).status,200);
+    const ownLeads=(await call('enquiries',200,staff)).data;
+    assert(ownLeads.some(row=>row.code===code && row.editable===false));
+    assert(!ownLeads.some(row=>row.code===hidden));
+    await call('enquiries/'+code+'/notes',403,staff,note);
     assert.equal((await patch('staff/'+sid+'/permissions',admin,{canAdmit:true,canEnquire:true,canCollectFees:false})).status,200);
     await call('tuition/manual',404,other,payment);
     await call('tuition/manual',400,admin,{...payment,confirmed:false});
@@ -1609,6 +1673,23 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call('tuition/refund',409,admin,{...finish,refundId:cancelRefund.id,reference:'RETURN-002'});
     console.log('Refund reservations, replay, net totals, family history and permissions passed');
     console.log('Manual tuition, concurrency, private references and gateway scope passed');
+    await call(path+'/update',201,admin,{fees:[{amount:'50000',due:'2027-04-15'}]});
+    const reconciliationFee=(await call(path,200,admin)).data.fees.find(f=>f.due==='2027-04-15');
+    assert.equal(reconciliationFee.payments.length,0);
+    const reconciliationReport=async()=> (await call('tuition/register?q='+encodeURIComponent(child.enrollment)+'&from=2027-04-01&to=2027-04-30',200,admin)).data;
+    assert.equal((await reconciliationReport()).totals.paid,0);
+    await call('tuition/manual',201,admin,{...payment,installmentId:reconciliationFee.id,amount:'2000',reference:'Phase17-first-collection'});
+    const reconciliationTotals=(await reconciliationReport()).totals;
+    assert.equal(reconciliationTotals.scheduled,5000000);
+    assert.equal(reconciliationTotals.paid,200000);
+    assert.equal(reconciliationTotals.remaining,4800000);
+    for(const cookie of [admin,guardianSession.cookie,receiptLogin.cookie]){
+      const fee=(await call(path,200,cookie)).data.fees.find(f=>f.id===reconciliationFee.id);
+      assert.equal(fee.payments.length,1);
+      assert.equal(fee.payments[0].remainingPaise,4800000);
+      assert.equal(fee.payments[0].scheduledPaise,5000000);
+    }
+    console.log('INR 50,000 scheduled, 2,000 collected and 48,000 remaining reconciled across report and family receipts');
     assert.equal((await call('students',200,guardianSession.cookie)).data.length,2);
     await call(path+'/update',403,guardianSession.cookie,{batchId:created.id});
     await call(path+'/update',400,admin,{batchId:before.batches[0].id});
@@ -1677,6 +1758,9 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const active=(await byId('demo',result.enrollment,pass)).cookie;
     const existing=(await call('students/'+result.id,200,admin)).data;
     const resetRequest={academy:'demo',kind:'reset',identifier:result.enrollment,mobile:student.mobile};
+    // Fast machines can reach this second reset inside the real OTP cooldown.
+    if (Date.now() < nextStudentResetAt)
+      await new Promise(resolve => setTimeout(resolve, nextStudentResetAt - Date.now()));
     const stale=(await call('otp',200,null,resetRequest)).data;
     for(const cookie of [staff,faculty,guardianSession.cookie,active,admin,other]){
       await call('student-status',403,cookie);
@@ -1744,6 +1828,25 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const weeklyPlan={...single,firstDate:'2190-01-10',lastDate:'2190-01-17',weekdays:[new Date('2190-01-10').getUTCDay(),new Date('2190-01-11').getUTCDay()]};
     await call('timetable/preview-weekly',400,admin,{...weeklyPlan,weekdays:[1,1]});
     await call('timetable/preview-weekly',403,teacherSession,weeklyPlan);
+    for(const [identifier,mobile,oldPassword] of [
+      [verified.enrollment,resendInput.mobile,pass],
+      [verified.guardianId,resendInput.guardianMobile,guardianPass],
+      [teacher.code,teacherInput.mobile,pass],
+    ]){
+      const session=(await byId('demo',identifier,oldPassword)).cookie;
+      const request={academy:'demo',identifier,mobile,kind:'reset'};
+      await call('otp',400,null,{...request,kind:'activate'});
+      const otp=(await call('otp',200,null,request)).data;
+      assert.equal(otp.last4,mobile.slice(-4));
+      await call('otp',429,null,request);
+      const change={ticket:otp.ticket,code:otp.mockCode,password:random()};
+      await call('confirm',200,null,change);
+      await call('confirm',401,null,change);
+      await call('session',401,session);
+      await byId('demo',identifier,oldPassword,401);
+      await byId('demo',identifier,change.password);
+    }
+    console.log('Student, parent and faculty setup, recovery cooldown, replay and session revocation passed');
     await call('timetable/schedule-weekly',404,other,weeklyPlan);
     const previewWeekly=(await call('timetable/preview-weekly',201,admin,weeklyPlan)).data;
     assert(previewWeekly.conflicts.some(c=>c.date==='2190-01-11'));
@@ -1781,6 +1884,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(discountedProfile.discountPaise,15025);
     assert.equal(discountedProfile.netFeePaise,85000);
     assert.equal(discountedProfile.admittedBy,'Counsellor');
+    assert.equal(discountedProfile.fees.reduce((sum,fee)=>sum+fee.paise,0),85000);
     assert.equal((await call('students/my-admissions',200,staff)).data.some(row=>row.id===discounted.id&&row.mine),true);
     assert.equal((await call('students/my-admissions',200,admin)).data.some(row=>row.id===discounted.id&&row.admittedBy==='Counsellor'),true);
     assert.equal((await call('students/my-admissions',200,other)).data.some(row=>row.id===discounted.id),false);
@@ -1795,6 +1899,8 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await call(reportPath,200,other)).data.rows.length,0);
     const discountRows=(await call(reportPath,200,admin)).data.rows;
     assert(discountRows.some(row=>row.program===pricedBatch.program&&row.actor==='Counsellor'&&row.source==='Staff approval'&&row.discountPaise===15025&&row.admissions===1));
+    assert.equal(discountRows.filter(row=>row.actor==='Counsellor').reduce((sum,row)=>sum+row.discountPaise,0),15025);
+    assert.equal((await call('admission-discounts/report?month=2000-01',200,admin)).data.rows.length,0);
     const directAdmission={name:'Direct discount student',mobile:'9876543266',batchId:pricedBatch.id,
       guardianName:'Direct discount parent',guardianMobile:'9876543267',totalFee:'900.25',discountAmount:'100.00',
       discountReason:'Admin scholarship',fees:[{amount:'900.25',due:'2027-03-02'}]};
@@ -1834,6 +1940,17 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal(receiptSnapshot.programFeePaise,100025);
     assert.equal(receiptSnapshot.discountPaise,0);
     assert.equal(receiptSnapshot.netFeePaise,100025);
+    assert.equal((await setFee(admin,programId,'1200.25')).status,200);
+    const historicalDiscount=(await call('students/'+discounted.id,200,admin)).data;
+    assert.equal(historicalDiscount.listFeePaise,100025);
+    assert.equal(historicalDiscount.discountPaise,15025);
+    assert.equal(historicalDiscount.netFeePaise,85000);
+    assert.equal(historicalDiscount.fees.reduce((sum,fee)=>sum+fee.paise,0),85000);
+    const historicalReceipt=(await call('students/'+balancedStudent.id,200,admin)).data.fees
+      .flatMap(fee=>fee.payments).find(item=>item.id===received.id);
+    assert.equal(historicalReceipt.programFeePaise,100025);
+    assert.equal(historicalReceipt.netFeePaise,100025);
+    assert.equal((await call('students/admission-programs',200,admin)).data.find(row=>row.batchId===pricedBatch.id).standardFeePaise,120025);
     await call('tuition/revise',400,admin,{action:'delete',studentId:balancedStudent.id,installmentId:secondFee.id,
       version:1,expectedPaid:0,confirmed:true,reason:'Merge remaining dues'});
     await call('tuition/revise',201,admin,{action:'delete',studentId:balancedStudent.id,installmentId:secondFee.id,

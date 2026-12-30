@@ -17,6 +17,7 @@ import {
   ScrollText,
   UserRound,
   Handshake,
+  Layers3,
 } from 'lucide-react';
 import { type Role } from '../shared/types';
 export const roles = {
@@ -37,6 +38,7 @@ export const icons = {
   Mail: Mail,
   Audit: ScrollText,
   Partners: Handshake,
+  Plans: Layers3,
   'Inactive students': UserRoundX,
   Students: Users,
   Faculty: ContactRound,
@@ -52,7 +54,7 @@ export const icons = {
 export type Tab = keyof typeof icons;
 export const menus: Record<Role, Tab[]> = {
   STAFF: ['Enquiries'],
-  PLATFORM: ['Overview', 'Academies', 'Partners', 'Mail', 'Audit', 'Exams', 'Inactive students', 'Settings'],
+  PLATFORM: ['Overview', 'Academies', 'Plans', 'Partners', 'Mail', 'Audit', 'Exams', 'Inactive students', 'Settings'],
   ADMIN: [
     'Overview',
     'Enquiries',

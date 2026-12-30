@@ -20,7 +20,7 @@ export function ParentFields() {
       </label>
       <label className="grid min-w-0 gap-2 text-sm font-medium">
         Registered parent email
-        <Input name="guardianEmail" type="email" required className={input} />
+        <Input name="guardianEmail" type="email" required placeholder="parent@example.com" className={input} />
         <Hint name="guardianEmail" />
       </label>
     </>
@@ -188,6 +188,6 @@ export function payload(form: HTMLFormElement) {
     delete data['amount' + i];
     delete data['due' + i];
   }
-  for (const key of ['birthDate', 'address']) if (!data[key]) delete data[key];
+  for (const key of ['birthDate', 'address', 'currentClass', 'schoolName', 'targetExam', 'targetYear']) if (!data[key]) delete data[key];
   return { ...data, ...(fees.length ? { fees } : {}) };
 }

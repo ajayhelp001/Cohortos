@@ -24,6 +24,7 @@ function Field({ label, name, type = 'text' }: { label: string; name: string; ty
         name={name}
         type={type}
         required
+        placeholder={type === 'tel' ? '10-digit mobile number' : name === 'key' ? 'Enter 2Factor API key' : `Enter ${label.toLowerCase()}`}
         autoComplete={type === 'password' ? 'new-password' : 'off'}
         className="h-11 min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base font-normal outline-none transition focus:ring-2 focus:ring-[var(--brand)] aria-[invalid=true]:border-rose-500 sm:text-sm"
       />

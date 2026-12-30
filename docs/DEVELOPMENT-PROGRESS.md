@@ -1,4 +1,38 @@
-# Phase review | 2026-12-29
+# Phase review | 2026-12-30
+
+## 2026-12-30 - Phase 1.6 staff access
+
+Passed npm.cmd run check:types, npm.cmd run test:security (isolated API, migrations and restored copy), and git diff --check. Second reset fixture waits for the real cooldown. Live SMS deferred.
+
+Workspace batches now respect admissions assignments. OTP resend checks the saved batch before reserving a code. Membership and permission scope are read together. Only explicit ALL or authorized legacy access permits an unrestricted academy batch list.
+
+- Enquiries ? manage own notes, read all without editing, read own without seeing other creators.
+- Admissions ? no grants, one grant, removal in the same session and denied resend on an existing draft.
+- Fees ? view, collect, discount request, report, edit plan and export requests remain separate rights. Cross-academy role changes are denied.
+- Inactive rights stay with their modules (student records, academic setup, attendance, assessments, HR, messaging, administration, refunds and store).
+
+## 2026-12-30 - Phase 1.5 pending family activation
+
+Academy links open Create password using the ID in a URL fragment. The mobile OTP is still required. Pending search now runs on the server with 100 rows per page and excludes disabled memberships and deactivated students. Chrome verified student and parent links at 320 and 1440 px. Pagination and search used a 101-record fixture. Read-only handler checks with a simulated admin on demo data returned 10 students and 13 parents. Live SMS remains deferred.
+
+
+## 2026-12-30 - Academy lookup recovery
+
+MariaDB stopped after an InnoDB flush error (Windows I/O 1117). Restarted with existing XAMPP settings. Verified encrypted backup of 62 tables, demo page and branding HTTP 200, scoped student reads and route handling of simulated 400/404, 500/503 and connection failure. Transient failures show a retry page. Storage cause unresolved.
+
+## 2026-12-30 - Phase 1.3 password activation (Option B)
+
+Student, Parent and Faculty use Create password with their academy, ID and registered mobile OTP. This owner decision supersedes automatic 24-hour password setup links for these roles, including legacy activation. Verified admissions awaiting a password now use the same flow as pending accounts. Existing parents retain their password. Forgot password is for previously activated accounts. Each action has a 60-second resend cooldown per account. Normal login uses a password. Live 2Factor delivery is deferred.
+
+Passed npm.cmd run check and node scripts/verify-restore.mjs --scratch-only --test-api including three-role activation, cooldown, replay, password and session revocation. Chrome fixture checks passed at 320, 390 and 1440 px for activation and reset. Combined npm.cmd run test:security did not finish cleanly. Restore checks succeeded but the first run hit P2028 during staff permissions and the retry hit P1017 during fresh deployment. Both checks subsequently passed on scratch.
+
+
+## 2026-12-30 - Phase 1.2 guardian linking and roll allocation
+
+Academy Admin opens Students > student profile > Link parent. Existing verified accounts can be linked with their parent ID plus registered mobile or email. With one guardian linked, New guardian issues P2- followed by the student enrollment. The new account requires mobile OTP activation and password creation. Siblings reuse the existing identity. Guardian changes lock the student row and are audited. No data migration.
+
+Passed npm.cmd run check and final npm.cmd run test:security. Two earlier fresh deploys lost their scratch connection (P1017). A scratch run started with the previous 17-event expectation. The full rerun checked 20 including three post-import admissions, plus restore and migration status. OTP was local. Chrome component fixtures checked parent method switching and submit payloads at 320, 390 and 1440 px with no horizontal overflow.
+
 
 ## 2026-12-29 - Phase 1.1 batch and syllabus templates
 
@@ -952,3 +986,34 @@ npm run check passed schema validation, API types, production web build and head
 - Replaced the workspace header account popup with a shared dropdown containing My profile and Sign out across Company, Academy Admin, Faculty, Student, Parent and Staff. My profile opens a full responsive workspace page; the previous mobile verification, password, authenticator, role and session actions are reused there. Company Settings links to this page for authenticator setup. The header dropdown closes on outside click or Escape.
 - No authentication or permission API changed in this slice. `npm.cmd run check` passed (Prisma validation, API types and isolated production web build). Authenticated desktop/mobile interaction review remains pending.
 - Profile layout follow-up: removed its fixed maximum width, aligned the avatar and title within the identity card, and placed sign-in and session controls in separate responsive sections. No account behavior changed.
+
+### Phase 1.7 review started — 2026-12-30
+Existing security suite covers partial collection, concurrent overpayment rejection, receipt sequence and snapshots, parent/student ledger visibility, refund replay and net totals. These cases passed in the preceding full suite. Admission fee terms preserve list fee, discount and net fee. Remaining verification includes the explicit INR 50,000 / 2,000 / 48,000 scenario, historical program price changes, adjusted discount, counsellor/month splits and weekly/monthly due reconciliation. Phase 1.7 is not yet complete. No fee behavior changed during this review.
+
+Phase 1.7 reconciliation evidence: added INR 50,000 installment / 2,000 payment / 48,000 balance API regression with zero receipts before payment, monthly register totals and matching administrator/student/parent receipt snapshots. Scratch migration and full isolated API suite passed using node scripts/verify-restore.mjs --scratch-only --test-api. Initial npm test:security restore attempt failed with mysql EOF, so backup restore was not reverified this turn. Remaining phase coverage includes adjusted discount, historical program price and counsellor/month reports.
+
+Phase 1.7 follow-up: API regression now verifies adjusted staff discount INR 150.25 on INR 1,000.25 list fee, INR 850 net installments, counsellor monthly total and empty earlier month. After changing the program to INR 1,200.25, existing admission and receipt retain INR 1,000.25 snapshots while new admission preview reflects the updated price. Full scratch API suite, npm.cmd run check:types and git diff --check passed. First scratch run had a transient isolated MariaDB P1001 before fee cases; retry passed. No production fee logic changed.
+
+2026-12-30: Academy Admin All students list now includes current scheduled total fee (active installment schedule sum in paise) and admission date from the active enrollment period. Values are returned by tenant-scoped student API with one grouped fee query for the current page. Desktop has labeled columns; mobile rows show inline labels. npm.cmd run check and git diff --check passed. No payment or student data was modified.
+
+## 2026-12-30 - Enquiry details and admission reuse
+
+Academy enquiries now capture optional guardian contact, class, school, target exam/year, birth date and address. Admission preloads the relevant enquiry fields and stores academic context on confirmed students. Existing records remain valid through nullable columns. The local migration used the dedicated migration account after an encrypted backup.
+
+Verification: npm.cmd run check, API and web TypeScript, db:validate and db:drift passed. Encrypted backup restore, upgrade replay, fresh deploy and initial isolation checks passed. Full test:security stopped at the pre-existing 100-learner timed-paper fixture assertion (tests/security.mjs:719); this is unrelated to enquiry changes and remains open. Local API and web restarted; branding returned HTTP 200 and web root HTTP 200.
+
+## 2026-12-30 - Enquiry form page and placeholders
+
+New enquiry now opens as a full workspace page with its section in the URL. Text, mobile and number inputs provide examples; date inputs retain native date selection and the exam select has a choice prompt. Existing follow-up dialog remains available. Web TypeScript passed and the local academy route returned HTTP 200.
+
+## 2026-12-30 - Phase 3.0 entitlement enforcement continuation
+
+Server checks now cover attendance read/write, fee report/register/export and fee mutation, and result read/import/correction/history. Online-test create/edit and question-bank writes remain gated. A downgrade blocks new attempts but lets an already-started paper be saved/submitted. `npm.cmd run check` passed (Prisma validation, API type check, isolated production web build and production header checks). Focused transactional verification passed academy isolation, downgrade/upgrade and rollback. Full security suite and browser interaction review remain outstanding; Phase 3.0 is not declared complete.
+
+2026-12-30 Phase 3.0 security follow-up: The earlier timed-paper fixture limitation is cleared. Distinct synthetic PaperSeat IDs made the 100+ scale case independent of demo roster size; the fixture now bulk-writes deadline snapshots and deletes only synthetic seats after verification. `node scripts/verify-restore.mjs --scratch-only --test-api` passed the clean migration replay and full isolated API suite. `node tests/proxy-ingress.mjs` passed. The normal local database was not reset or altered by these scratch checks. Production backup restore and authenticated browser review remain outstanding.
+
+2026-12-30 Phase 3.0 backup recovery rehearsal: `node scripts/verify-restore.mjs` passed using the latest encrypted snapshot. Restore and ordered-dump comparison passed in an isolated MariaDB; pending migrations applied to the recovered copy without changing enrollment or member login IDs; clean migration replay, Prisma drift comparison and migration history passed. The local academy database was not modified. Full isolated API security and proxy-ingress checks also passed. Authenticated desktop/mobile Plans interaction review remains open because the browser access host was unavailable, so Phase 3.0 is not yet closed.
+2026-12-30 Phase 3.0 live Plans review: The authenticated Company Owner window loaded the Basic published catalogue, feature matrix, version history, academy assignments and change/assign actions. Browser host was unavailable; Windows native screenshot capture failed with Direct3D 0x80004001 and offscreen AX tab coordinates prevented reliable tab interaction. Desktop/mobile visual and interaction gate remains open. No plan was assigned or published during review.
+2026-12-30 Phase 3.0 Plans UI follow-up: The Plans page now shows an explicit initial loading state and retry action. Catalogue refresh no longer replaces the academy list with unfiltered results; after an assignment, the list reloads using the current academy search. API and web type checks and git diff --check passed. Authenticated desktop/mobile visual interaction gate remains open.
+2026-12-30 Phase 3.0 Plans pagination follow-up: Academy search now invalidates older page requests, so delayed Load more results cannot be appended to a different search. Loading and empty states are distinct, and duplicate pagination clicks are disabled. API and web type checks passed; authenticated desktop/mobile visual review remains open.
+2026-12-30 Phase 3.0. Owner publication now previews saved features and copy. Publish requires the reviewed content and compares it under the plan lock. API and web TypeScript passed. Controller checks with simulated authentication and storage verified admin denial, stale description rejection without writes and matching publication. Visual desktop and mobile checks remain open.

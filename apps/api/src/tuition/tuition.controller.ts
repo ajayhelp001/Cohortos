@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { auth, db, type Auth } from '../access';
 import { admin, audit, parse } from '../controller-utils';
 import { requireRight } from '../staff-permissions';
+import { requirePlanFeature } from '../plan-entitlements';
 import { can } from '../staff-permissions';
 import { todayIST } from '../calendar';
 
@@ -64,6 +65,7 @@ export class TuitionController {
   async programReport(@Req() req: Request, @Query() query: unknown) {
     const actor = await auth(req);
     const tenantId = await requireRight(actor, 'fees.report');
+    await requirePlanFeature(db, tenantId, 'FEES');
     const { period } = parse(z.object({ period: z.enum(['week', 'month']).default('week') }), query);
     const today = todayIST();
     const current = new Date(today + 'T00:00:00Z');
@@ -98,6 +100,7 @@ export class TuitionController {
   async list(@Req() req: Request, @Query() query: unknown) {
     const actor = await auth(req);
     const tenantId = await requireRight(actor, 'fees.view');
+    await requirePlanFeature(db, tenantId, 'FEES');
     const exportRequested = new URL(req.url, 'http://localhost').searchParams.get('view') === 'export';
     const allowExport = actor.role === 'ADMIN' || await can(actor, 'exports.request');
     const result = await register(tenantId, query, allowExport);
@@ -110,6 +113,7 @@ export class TuitionController {
     const actor = await auth(req);
     const x = parse(revision, body);
     const tenantId = x.action === 'delete' ? admin(actor) : await requireRight(actor, 'fees.edit_plan');
+    if (x.action !== 'delete') await requirePlanFeature(db, tenantId, 'FEES');
     try {
       return await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM Student WHERE tenantId=${tenantId} AND id=${x.studentId} FOR UPDATE`;
@@ -209,6 +213,7 @@ export class TuitionController {
   async manual(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);
     const tenantId = await financeTenant(actor);
+    await requirePlanFeature(db, tenantId, 'FEES');
     const x = parse(receipt, body);
     const paise = toPaise(x.amount);
     try {

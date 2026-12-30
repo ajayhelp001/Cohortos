@@ -5,7 +5,9 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   Post,
+  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -187,7 +189,7 @@ async function challenge(
   const delivery = await deliver(db, data.tenantId, data.user.id, data.kind, phone, code);
   const mockCode = 'mockCode' in delivery ? delivery.mockCode : undefined;
   const ticket = await issueChallenge(db, { ...data, phone, code: mockCode || code, mock: !!mockCode });
-  return { ticket, ...delivery, last4: mockCode ? undefined : phone.slice(-4) };
+  return { ticket, ...delivery, last4: phone.slice(-4) };
 }
 async function checkMode(c: AuthChallenge) {
   if (!c.codeHash) throw fail();
@@ -358,18 +360,32 @@ export class Access {
       return result;
   }
   @Get('activation/pending')
-  async pendingActivation(@Req() req: Request) {
+  async pendingActivation(@Req() req: Request, @Query() query: unknown) {
     const a = await auth(req);
     if (a.role !== 'ADMIN' || !a.tenantId) throw new ForbiddenException();
+    const { q, page } = read(z.strictObject({
+      q: z.string().trim().max(120).default(''),
+      page: z.coerce.number().int().min(1).max(100000).default(1),
+    }), query);
+    const roles = (['STUDENT','PARENT'] as const).filter(role => role.includes(q.toUpperCase()));
+    const term = q.replace(/[\\%_]/g, '\\$&');
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: a.tenantId }, select: { slug: true } });
     const members = await db.membership.findMany({
-      where: { tenantId: a.tenantId, role: { in: ['STUDENT', 'PARENT'] }, user: { pending: true } },
+      where: { tenantId: a.tenantId, disabledAt: null, role: { in: ['STUDENT', 'PARENT'] },
+        NOT: { student: { is: { deactivatedAt: { not: null } } } },
+        ...(q ? { OR: [
+          { user: { name: { contains: term } } },
+          { identities: { some: { tenantId: a.tenantId, code: { contains: term } } } },
+          { role: { in: roles } },
+        ] } : {}),
+        user: { OR: [{ pending: true }, { passwordHash: 'awaiting-setup' }] } },
       select: {
         role: true,
         user: { select: { name: true, mobile: true } },
         identities: { select: { code: true }, take: 1 },
       },
-      orderBy: { user: { name: 'asc' } },
+      orderBy: [{ user: { name: 'asc' } }, { id: 'asc' }],
+      skip: (page - 1) * 100,
       take: 101,
     });
     return { academy: tenant.slug, accounts: members.slice(0, 100).map(m => ({
@@ -617,11 +633,24 @@ export class Access {
     await reserveLogin(db, req.ip || 'local', 'otp:' + x.mobile);
     const u = await find(x.academy, x.identifier);
     if (x.kind === 'activate' && u?.memberships[0]?.role === 'ADMIN') throw fail();
-    if (!u || u.mobile !== x.mobile || (x.kind === 'activate' ? !u.pending : !u.verified || u.pending))
+    const needsPassword = u?.pending || u?.passwordHash === 'awaiting-setup';
+    if (!u || u.mobile !== x.mobile || (x.kind === 'activate' ? !needsPassword : !u.verified || needsPassword))
       throw new BadRequestException(
         'Check your academy, registered mobile, account and activation status.',
       );
     const tenantId = u.memberships[0]?.tenantId || null;
+    if (tenantId && ['STUDENT', 'PARENT', 'FACULTY'].includes(u.memberships[0].role)) {
+      const key = authDigest('password-otp', tenantId, u.id, x.kind);
+      const now = new Date();
+      const until = new Date(now.getTime() + 60000);
+      await db.$transaction(async tx => {
+        await tx.$executeRaw`INSERT INTO RateBucket (\`key\`, \`count\`, \`until\`) VALUES (${key}, 1, ${until})
+          ON DUPLICATE KEY UPDATE \`count\` = IF(\`until\` <= ${now}, 1, \`count\` + 1),
+          \`until\` = IF(\`until\` <= ${now}, ${until}, \`until\`)`;
+        const row = await tx.rateBucket.findUniqueOrThrow({ where: { key } });
+        if (row.count > 1) throw new HttpException('Wait a minute before requesting another code.', 429);
+      });
+    }
     return challenge(
       {
         kind: x.kind,

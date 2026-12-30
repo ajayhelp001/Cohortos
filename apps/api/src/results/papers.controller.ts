@@ -8,6 +8,7 @@ import { facultyBatches, scope } from '../admissions';
 import { audit, parse } from '../controller-utils';
 import { logBackgroundError } from '../error-handling';
 import { subjectNames } from '../institute-defaults';
+import { planFeatureAvailable, requirePlanFeature } from '../plan-entitlements';
 
 const label = z.string().trim().min(1).max(100);
 const question = z.strictObject({
@@ -145,6 +146,8 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
   @Post('bank')
   async saveToBank(@Req() req: Request, @Body() body: unknown) {
     const memberId = await this.bankAccess(req);
+    const actor = await auth(req);
+    await requirePlanFeature(db, actor.tenantId!, 'ONLINE_TESTS');
     const item = parse(question, body);
     return db.savedQuestion.create({
       data: { memberId, prompt: item.prompt, question: item },
@@ -196,6 +199,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     if(!tenantId||actor.role!=='FACULTY')throw new ForbiddenException();
     const x=parse(schedule,body);
     return db.$transaction(async tx=>{
+      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       const org=await lock(tx,tenantId);
       if(!(x.series ? org.examsEnabled : org.testsEnabled))throw new ForbiddenException();
       if(x.questions.some(q=>q.subject && ((org.instituteType==='JEE' && /^(botany|zoology|biology)$/i.test(q.subject)) || (org.instituteType==='NEET' && /^mathematics$/i.test(q.subject)))))
@@ -220,6 +224,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     if (!tenantId || !memberId || actor.role !== 'FACULTY') throw new ForbiddenException();
     const x = parse(schedule, body);
     return db.$transaction(async tx => {
+      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       const org = await lock(tx, tenantId);
       const paper = await tx.paper.findFirst({ where: {
         id, tenantId, author: actor.userId,
@@ -502,6 +507,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       enabled: org.examsEnabled || org.testsEnabled, examsEnabled: org.examsEnabled, testsEnabled: org.testsEnabled, school: org.school,
       gift: staff && !results ? org.examGift : undefined, balance: staff && !results ? org.examCredits : undefined,
       available: staff && !results ? org.examCredits - await reserved(db, tenantId) : undefined,
+      onlineTestsAvailable: await planFeatureAvailable(db, tenantId, 'ONLINE_TESTS'),
       papers: papers.map(({questions, seats, ...paper}) => ({
         ...paper,
         canCorrectKey: !results && staff,
@@ -533,6 +539,9 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
       const now=Date.now();
       if(now<paper.starts.getTime())throw new ConflictException('Paper opens later.');
       if(!(paper.series ? org.examsEnabled : org.testsEnabled))throw new ForbiddenException();
+      // A downgrade blocks new attempts immediately. Learners who already started
+      // can still save and submit, so their work is not lost mid-paper.
+      if (x.action === 'start' && !seat.deadline) await requirePlanFeature(tx, tenantId, 'ONLINE_TESTS');
       if(!seat.deadline&&(now>=paper.ends.getTime()||x.action!=='start'||student.batchId!==paper.batchId))
         throw new ConflictException('Attempt unavailable.');
       const deadline=seat.deadline??new Date(Math.min(paper.ends.getTime(),now+paper.minutes*60000));

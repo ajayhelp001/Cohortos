@@ -23,6 +23,18 @@ enum KycStatus {
   UNDER_REVIEW
   REJECTED
 }
+enum PlanVersionStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+enum EntitlementState {
+  INCLUDED
+  ELIGIBLE
+  OPTIONAL
+  PREVIEW_ONLY
+  BLOCKED
+}
 model Tenant {
   active Boolean @default(true)
   testsEnabled Boolean @default(false)
@@ -64,6 +76,7 @@ model Tenant {
   audit AuditEvent[]
   mailOutbox MailOutbox[]
   resources Resource[]
+  planAssignments TenantPlanAssignment[]
 }
 model AcademyProfile {
   tenantId String @id
@@ -111,6 +124,56 @@ model User {
   passwordHash String
   platformOwner Boolean @default(false)
   memberships Membership[]
+  planVersionsCreated PlanVersion[] @relation("PlanVersionAuthor")
+  planAssignmentsMade TenantPlanAssignment[] @relation("PlanAssignmentAuthor")
+}
+model PlanCatalog {
+  id String @id @default(cuid())
+  code String @unique @db.VarChar(24)
+  name String @db.VarChar(80)
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  versions PlanVersion[]
+}
+model PlanVersion {
+  id String @id @default(cuid())
+  planId String
+  version Int
+  name String @db.VarChar(80)
+  status PlanVersionStatus @default(DRAFT)
+  publicDescription String @default("") @db.VarChar(1000)
+  createdById String
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  publishedAt DateTime? @db.DateTime(3)
+  plan PlanCatalog @relation(fields: [planId], references: [id], onDelete: Restrict)
+  createdBy User @relation("PlanVersionAuthor", fields: [createdById], references: [id], onDelete: Restrict)
+  entitlements PlanEntitlement[]
+  assignments TenantPlanAssignment[]
+  @@unique([planId, version])
+  @@index([status, publishedAt])
+}
+model PlanEntitlement {
+  id String @id @default(cuid())
+  planVersionId String
+  featureKey String @db.VarChar(80)
+  state EntitlementState
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  @@unique([planVersionId, featureKey])
+}
+model TenantPlanAssignment {
+  id String @id @default(cuid())
+  tenantId String
+  planVersionId String
+  assignedById String
+  effectiveFrom DateTime @db.DateTime(3)
+  effectiveTo DateTime? @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  planVersion PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  assignedBy User @relation("PlanAssignmentAuthor", fields: [assignedById], references: [id], onDelete: Restrict)
+  @@index([tenantId, effectiveFrom, effectiveTo])
+  @@index([planVersionId])
 }
 model RegistrationDraft {
   id String @id @db.Char(64)
@@ -271,6 +334,10 @@ model StaffBatchGrant {
   @@index([tenantId,batchId])
 }
 model Student {
+  currentClass String? @db.VarChar(40)
+  schoolName String? @db.VarChar(120)
+  targetExam String? @db.VarChar(20)
+  targetYear Int?
   admissionProgram String? @db.VarChar(120)
   discountApproverId String? @db.VarChar(191)
   listFeePaise Int?
@@ -518,6 +585,14 @@ model Enquiry {
   name String
   mobile String @db.VarChar(16)
   program String
+  guardianName String? @db.VarChar(120)
+  guardianMobile String? @db.VarChar(16)
+  birthDate String? @db.VarChar(10)
+  address String? @db.VarChar(300)
+  currentClass String? @db.VarChar(40)
+  schoolName String? @db.VarChar(120)
+  targetExam String? @db.VarChar(20)
+  targetYear Int?
   followUp String? @db.VarChar(10)
   createdAt DateTime @default(now())
   studentId String?

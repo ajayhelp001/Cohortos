@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-30 - Phase 3.0 server entitlement checks
+
+Applied effective-plan checks to attendance, tuition and external result paths, including exports and historical report APIs. New online-test attempts are blocked after an unavailable plan while already-started attempts can finish. Existing unassigned academy behavior is preserved. API type check, focused plan isolation/downgrade/upgrade/rollback verification and `npm.cmd run check` passed. Full isolated scratch API security and proxy-ingress suites also passed after fixing the 100+ learner timed-paper fixture. Production backup restore and authenticated browser review remain outstanding.
+
+## 2026-12-30 - Phase 1.6 staff access
+
+Workspace batches now respect admissions assignments. OTP resend checks the saved batch before reserving a code. Membership and permission scope are read together. Only explicit ALL or authorized legacy access permits an unrestricted academy batch list.
+
+## 2026-12-30 - Phase 1.5 pending family activation
+
+Academy links open Create password using the ID in a URL fragment. The mobile OTP is still required. Pending search now runs on the server with 100 rows per page and excludes disabled memberships and deactivated students. Chrome verified student and parent links at 320 and 1440 px. Pagination and search used a 101-record fixture. Read-only handler checks with a simulated admin on demo data returned 10 students and 13 parents. Live SMS remains deferred.
+
+
+## 2026-12-30 - Academy lookup recovery
+
+MariaDB stopped after an InnoDB flush error (Windows I/O 1117). Restarted with existing XAMPP settings. Verified encrypted backup of 62 tables, demo page and branding HTTP 200, scoped student reads and route handling of simulated 400/404, 500/503 and connection failure. Transient failures show a retry page. Storage cause unresolved.
+
+## 2026-12-30 - Phase 1.3 password activation (Option B)
+
+Student, Parent and Faculty use Create password with their academy, ID and registered mobile OTP. This owner decision supersedes automatic 24-hour password setup links for these roles, including legacy activation. Verified admissions awaiting a password now use the same flow as pending accounts. Existing parents retain their password. Forgot password is for previously activated accounts. Each action has a 60-second resend cooldown per account. Normal login uses a password. Live 2Factor delivery is deferred.
+
+
+## 2026-12-30 - Phase 1.2 guardian linking and roll allocation
+
+Academy Admin opens Students > student profile > Link parent. Existing verified accounts can be linked with their parent ID plus registered mobile or email. With one guardian linked, New guardian issues P2- followed by the student enrollment. The new account requires mobile OTP activation and password creation. Siblings reuse the existing identity. Guardian changes lock the student row and are audited. No data migration.
+
+
 ## 2026-12-29 - Phase 1.1 batch and syllabus templates
 
 New batch offers editable academy presets to Academy Admin. Assigned Faculty and authorized Admin corrections can append subject suggestions before saving. Read paths use session scope and exclude existing topics and defaults outside the current institute type. No migration or rewrite of existing lessons.
@@ -585,3 +612,16 @@ Added one-time academy roll prefixes and transactional PREFIX-YY-00001 student r
 - Phase 2.7: added separate Company-managed Partner accounts, encrypted payout/KYC data, email-based one-time setup, mandatory authenticator enrollment, `/referral` sign-in and a scoped partner profile. Company Owner actions include edit, activation/deactivation with session revocation, bounded setup-link resend, step-up audited payout-detail reveal and verified authenticator reset. Reused six-box OTP entry for Partner sign-in and Company Owner step-up actions. Migration, partner security suite and `npm.cmd run check` passed locally; live Brevo delivery and authenticated responsive browser review remain unverified. Referral leads and earnings remain Phase 3.
 - Referral workspace UI: redesigned `/referral` as a responsive two-panel sign-in and account setup experience, with a compact mobile view, visible password toggle, shared inline field validation, clear error state, six-box authenticator entry and matching recovery-code/profile layouts. `npm.cmd run check` passed.
 - Main entry and password recovery: redesigned `/` as the matching academy entry screen with direct Company and Partner links. Added Partner self-service password reset through a short-lived, one-use registered-email link; reset revokes sessions but keeps TOTP mandatory. Unregistered addresses receive the same response. Local requests are preview-only; production requires enabled Company Brevo mail. Clean migration replay, full scratch security suite, local encrypted backup, migration deployment and drift check passed. Brevo inbox delivery remains unverified.
+
+2026-12-30: Added Phase 1.7 first-payment reconciliation regression for INR 50,000 / 2,000 / 48,000 across monthly fee register and family receipts. Isolated API suite passed. Backup restore attempt encountered mysql EOF.
+
+## 2026-12-30 - Enquiry details and admission reuse
+
+Academy enquiries now capture optional guardian contact, class, school, target exam/year, birth date and address. Admission preloads the relevant enquiry fields and stores academic context on confirmed students. Existing records remain valid through nullable columns. The local migration used the dedicated migration account after an encrypted backup.
+
+## 2026-12-30 - Enquiry form page and placeholders
+
+New enquiry now opens as a full workspace page with its section in the URL. Text, mobile and number inputs provide examples; date inputs retain native date selection and the exam select has a choice prompt. Existing follow-up dialog remains available. Web TypeScript passed and the local academy route returned HTTP 200.
+
+- Phase 3.0 recovery gate: verified the latest encrypted backup in an isolated MariaDB, compared the restored ordered dump, applied pending migrations on the restored copy, checked that student enrollments and member IDs stayed unchanged, and passed fresh migration replay/drift/history checks. The live academy DB was not modified. Full isolated API security suite and proxy-ingress checks passed. Authenticated desktop/mobile Plans walkthrough remains open because the browser access host was unavailable.
+2026-12-30 Phase 3.0. Owner publication now previews saved features and copy. Publish requires the reviewed content and compares it under the plan lock. API and web TypeScript passed. Controller checks with simulated authentication and storage verified admin denial, stale description rejection without writes and matching publication. Visual desktop and mobile checks remain open.

@@ -519,6 +519,9 @@ export function StudentDetails({ data }: { data: Profile }) {
     { label: 'Email address', value: student.email, Icon: Mail },
     { label: 'Mobile number', value: student.mobile, Icon: Phone },
     { label: 'Date of birth', value: data.birthDate, Icon: CalendarDays },
+    { label: 'Current class', value: data.currentClass, Icon: GraduationCap },
+    { label: 'School / college', value: data.schoolName, Icon: GraduationCap },
+    { label: 'Target exam', value: data.targetExam ? `${data.targetExam}${data.targetYear ? ` · ${data.targetYear}` : ''}` : undefined, Icon: GraduationCap },
     { label: 'Enrollment', value: data.enrollment, Icon: GraduationCap },
     { label: 'Residential address', value: data.address, Icon: MapPin },
   ];

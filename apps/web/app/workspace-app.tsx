@@ -33,11 +33,13 @@ const Attendance = dynamic(() => import('./attendance/attendance'));
 const Timetable = dynamic(() => import('./timetable/timetable'));
 const Directory = dynamic(() => import('./students/directory'));
 const Intake = dynamic(() => import('./admissions/intake'));
+const NewEnquiryPage = dynamic(() => import('./admissions/intake').then(module => module.NewEnquiryPage));
 const StaffForm = dynamic(() => import('./admissions/staff-form').then(module => module.StaffForm));
 const StaffRoles = dynamic(() => import('./admissions/staff-roles'));
 const MailOutboxPage = dynamic(() => import('./workspace/mail-outbox-page'));
 const CompanyAuditPage = dynamic(() => import('./workspace/company-audit-page'));
 const PartnersPage = dynamic(() => import('./workspace/partners-page'));
+const PlansPage = dynamic(() => import('./workspace/plans-page'));
 const CompanySettingsPage = dynamic(() => import('./workspace/company-settings-page'));
 const ProfilePage = dynamic(() => import('./workspace/profile-page').then(module => module.ProfilePage));
 const PendingAdmissions = dynamic(() => import('./admissions/pending-admissions').then(module => module.PendingAdmissions));
@@ -90,10 +92,20 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
     const d = await api<Data>('workspace');
     setSession(s);
     setData(d);
-    if (s.user.role === 'STAFF') setTab(s.user.canEnquire ? 'Enquiries' : s.user.canAdmit ? 'Students' : s.user.canViewFees ? 'Fees' : 'Students');
-    if (s.user.role === 'STUDENT' && new URLSearchParams(window.location.search).get('view') === 'exams') {
-      setTab('Exams');
-      setSection('All papers');
+    const params = new URLSearchParams(window.location.search);
+    const allowed = s.user.role === 'STAFF'
+      ? ([...(s.user.canEnquire ? ['Enquiries'] : []), ...(s.user.canAdmit ? ['Students'] : []), ...(s.user.canViewFees ? ['Fees'] : [])] as Tab[])
+      : menus[s.user.role];
+    const requested = params.get('tab') as Tab | null;
+    const legacyView = s.user.role === 'STUDENT' && params.get('view') === 'exams' ? 'Exams' as Tab : null;
+    const fallback = s.user.role === 'STAFF' ? allowed[0] : 'Overview';
+    const nextTab = requested && (requested === 'Profile' || allowed.includes(requested)) ? requested : legacyView ?? fallback;
+    setTab(nextTab);
+    setSection(params.get('section') || (legacyView ? 'All papers' : 'Branding'));
+    setQuery(params.get('q') || '');
+    if (params.get('form') === 'student') {
+      setRecordForm('student');
+      setResumeAdmissionId(params.get('draft') || '');
     }
     document.title = s.branding?.displayName || 'CohortOS';
   }
@@ -106,6 +118,22 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    function restoreLocation() {
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get('tab') as Tab | null;
+      if (!requested || !session) return;
+      const allowed = session.user.role === 'STAFF'
+        ? ([...(session.user.canEnquire ? ['Enquiries'] : []), ...(session.user.canAdmit ? ['Students'] : []), ...(session.user.canViewFees ? ['Fees'] : [])] as Tab[])
+        : menus[session.user.role];
+      if (requested !== 'Profile' && !allowed.includes(requested)) return;
+      setTab(requested);
+      setSection(params.get('section') || 'Branding');
+      setQuery(params.get('q') || '');
+    }
+    window.addEventListener('popstate', restoreLocation);
+    return () => window.removeEventListener('popstate', restoreLocation);
+  }, [session]);
   if (loading)
     return (
       <div
@@ -143,6 +171,11 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
     setSection(part);
     setTab(t);
     setQuery(filter);
+    const params = new URLSearchParams();
+    params.set('tab', t);
+    if (part !== 'Branding') params.set('section', part);
+    if (filter) params.set('q', filter);
+    window.history.pushState(null, '', window.location.pathname + '?' + params.toString());
   }
   const title =
     tab === 'Profile'
@@ -156,10 +189,19 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
           : tab;
   function createRecord(kind: 'academy' | 'student' | 'batch') {
     if (kind === 'batch') navigate('Batches', 'New batch');
-    else { setResumeAdmissionId(''); setRecordForm(kind); }
+    else {
+      setResumeAdmissionId('');
+      setRecordForm(kind);
+      const params = new URLSearchParams(window.location.search);
+      params.set('tab', 'Students');
+      params.set('form', 'student');
+      params.delete('draft');
+      window.history.pushState(null, '', window.location.pathname + '?' + params.toString());
+    }
   }
   const batchForm = tab === 'Batches' && (section === 'New batch' || section.startsWith('edit-batch:'));
   const staffForm = tab === 'Staff' && (section === 'New staff' || section === 'Edit staff' || section === 'Roles');
+  const enquiryForm = tab === 'Enquiries' && section === 'New enquiry';
   const renderTab = () => {
     if (tab === 'Academies' && role === 'PLATFORM' && section.startsWith('edit-academy:')) {
       const academyId = section.slice('edit-academy:'.length);
@@ -172,6 +214,8 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       return <StaffForm record={staffRecord} back={() => navigate('Staff')} saved={() => { navigate('Staff'); void refresh(); }} />;
     if (tab === 'Staff' && admin && section === 'Roles')
       return <StaffRoles back={() => navigate('Staff')} />;
+    if (tab === 'Enquiries' && session.user.canManageEnquiries && section === 'New enquiry')
+      return <NewEnquiryPage back={() => navigate('Enquiries')} saved={() => { navigate('Enquiries'); void refresh(); }} />;
     if (tab === 'Students' && role === 'STAFF')
       return session.user.canAdmit
         ? <div className="space-y-4"><div role="group" aria-label="Admission views" className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1"><button type="button" onClick={() => setStaffStudentView('pending')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold ' + (staffStudentView === 'pending' ? 'bg-white shadow-sm' : 'text-slate-600')}>Pending admissions</button><button type="button" onClick={() => setStaffStudentView('completed')} className={'min-h-10 rounded-lg px-4 text-sm font-semibold ' + (staffStudentView === 'completed' ? 'bg-white shadow-sm' : 'text-slate-600')}>My admissions</button></div>{staffStudentView === 'pending' ? <PendingAdmissions open={id => { setResumeAdmissionId(id); setRecordForm('student'); }} /> : <CompletedAdmissions />}</div>
@@ -225,6 +269,8 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       return <CompanyAuditPage />;
     if (tab === 'Partners' && role === 'PLATFORM')
       return <PartnersPage />;
+    if (tab === 'Plans' && role === 'PLATFORM')
+      return <PlansPage />;
     if (tab === 'Settings' && role === 'PLATFORM')
       return <CompanySettingsPage onOpenProfile={() => navigate('Profile')} />;
     if (tab === 'Faculty' && admin)
@@ -253,6 +299,7 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
           canManageEnquiries={!!session.user.canManageEnquiries}
           refreshKey={data}
           openStaff={tab === 'Staff' ? () => navigate('Staff', 'New staff') : undefined}
+          openEnquiry={tab === 'Enquiries' ? () => navigate('Enquiries', 'New enquiry') : undefined}
           openRoles={tab === 'Staff' ? () => navigate('Staff', 'Roles') : undefined}
           editStaff={tab === 'Staff' ? (record) => { setStaffRecord(record); setSection('Edit staff'); window.scrollTo(0, 0); } : undefined}
           admit={(row) => {
@@ -384,7 +431,7 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
         key={tab}
         className="motion-safe:animate-reveal mx-auto max-w-[1680px] pb-6 [&>footer]:py-4 [&>footer]:text-xs [&>footer]:text-slate-500"
       >
-        {!recordForm && !batchForm && !staffForm && !(tab === 'Academies' && section.startsWith('edit-academy:')) && !overview && tab !== 'Profile' && section !== 'Create paper' && (
+        {!recordForm && !batchForm && !staffForm && !enquiryForm && !(tab === 'Academies' && section.startsWith('edit-academy:')) && !overview && tab !== 'Profile' && section !== 'Create paper' && (
           <PageHeader title={title} role={role} admin={admin} tab={tab} setRecordForm={createRecord} />
         )}
         {error && <Notice>{error}</Notice>}
@@ -402,6 +449,11 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
           kind={recordForm}
           resumeAdmissionId={resumeAdmissionId}
           registerDraftSave={save => { saveAdmissionRef.current = save; }}
+          onDraftCreated={id => {
+            const params = new URLSearchParams(window.location.search);
+            params.set('tab', 'Students'); params.set('form', 'student'); params.set('draft', 'work:' + id);
+            window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+          }}
           role={role}
           canDiscount={!!session.user.canDiscount}
           batches={data.batches || []}
@@ -417,6 +469,9 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
             window.scrollTo(0, 0);
             setLead(undefined);
             setRecordForm(null);
+            const params = new URLSearchParams(window.location.search);
+            params.delete('form'); params.delete('draft');
+            window.history.replaceState(null, '', window.location.pathname + (params.size ? '?' + params.toString() : ''));
           }}
         />
       )}

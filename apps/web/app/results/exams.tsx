@@ -47,6 +47,7 @@ type View = {
   school: boolean;
   batches?: Batch[];
   available?: number;
+  onlineTestsAvailable?: boolean;
   gift?: number | null;
   balance?: number;
   papers: Paper[];
@@ -192,7 +193,8 @@ export function Exams({
   const credits = view.available !== undefined && view.balance !== undefined && (
     <CreditSummary available={view.available} balance={view.balance} gift={view.gift ?? null} />
   );
-  const canSchedulePaper = view.available !== undefined && view.available > 0;
+  const planAllowsOnlineTests = view.onlineTestsAvailable !== false;
+  const canSchedulePaper = planAllowsOnlineTests && view.available !== undefined && view.available > 0;
   if (review)
     return (
       <SubmissionReview
@@ -227,6 +229,8 @@ export function Exams({
         {error && <Notice>{error}</Notice>}
         {!view.enabled ? (
           <Notice warning>Paper access is disabled. Contact your administrator.</Notice>
+        ) : !planAllowsOnlineTests ? (
+          <Notice warning>Online tests are not included in the current academy plan. Existing papers and released results remain available. Contact your Academy Admin.</Notice>
         ) : build && !editing && !canSchedulePaper ? (
           <Notice warning>No unreserved Test/Exam credits are available. New paper scheduling is paused; existing papers and results remain available. Scheduling resumes automatically when credits are added.</Notice>
         ) : !activeBatches.length ? (
@@ -378,7 +382,8 @@ export function Exams({
               assignments appear here when their academic year starts.
             </p>
           )}
-          {role === 'FACULTY' && view.enabled && !canSchedulePaper && <Notice warning>No unreserved Test/Exam credits are available. Existing papers and results remain available; new paper scheduling resumes automatically when credits are added.</Notice>}
+          {role === 'FACULTY' && view.enabled && !planAllowsOnlineTests && <Notice warning>Online tests are not included in the current academy plan. Existing papers and released results remain available. Contact your Academy Admin.</Notice>}
+          {role === 'FACULTY' && view.enabled && planAllowsOnlineTests && !canSchedulePaper && <Notice warning>No unreserved Test/Exam credits are available. Existing papers and results remain available; new paper scheduling resumes automatically when credits are added.</Notice>}
           <PaperCatalog
             availableGroups={activeBatches}
             papers={view.papers}

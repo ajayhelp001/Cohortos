@@ -128,7 +128,8 @@ async function verify(){
       const excessiveUrl=`mysql://cohortos_excessive:${excessivePass}@127.0.0.1:${port}/fresh`;
       await testApi(url('fresh'),await freePort(),dir,appUrl,excessiveUrl);
       const events=mysql("SELECT COUNT(*) FROM AuditEvent WHERE action IN ('BATCH_CREATED','STUDENT_REGISTERED','INTEGRATION_CONFIG_SAVED:SMTP')",'fresh');
-      if(events!=='17')throw Error('Unexpected audit event count');
+      // Includes three concurrent student registrations after the roll import.
+      if(events!=='20')throw Error('Unexpected audit event count');
       console.log('Transactional audit events verified');
     }
     prisma(scratchOnly?'fresh':'restored','migrate','status');

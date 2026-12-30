@@ -187,7 +187,7 @@ export function Register({
           {correction && (
             <label className="text-sm">
               Correction reason
-              <Input name="reason" required maxLength={200} className={control} />
+              <Input name="reason" required maxLength={200} placeholder="Explain the attendance correction" className={control} />
               <Hint name="reason" />
             </label>
           )}

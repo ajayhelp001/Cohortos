@@ -40,19 +40,23 @@ const column: Partial<Record<ActiveStaffRight, 'canEnquire' | 'canAdmit' | 'canC
   'fees.discount': 'canAdmit',
 };
 
-export async function can(actor: Auth, right: ActiveStaffRight): Promise<boolean> {
-  if (!actor.tenantId || !actor.memberId) return false;
-  if (actor.role === 'ADMIN') return true;
-  if (actor.role !== 'STAFF') return false;
+async function staffScope(actor: Auth, right: ActiveStaffRight): Promise<string | null> {
+  if (!actor.tenantId || !actor.memberId) return null;
+  if (actor.role === 'ADMIN') return 'ALL';
+  if (actor.role !== 'STAFF') return null;
   const member = await db.membership.findFirst({
     where: { id: actor.memberId, tenantId: actor.tenantId, role: 'STAFF', disabledAt: null },
     select: { canEnquire: true, canAdmit: true, canCollectFees: true, staffRoleId: true,
-      staffRole: { select: { permissions: { where: { key: right }, select: { key: true } } } } },
+      staffRole: { select: { permissions: { where: { key: right }, select: { scope: true } } } } },
   });
-  if (!member) return false;
-  if (member.staffRoleId) return !!member.staffRole?.permissions.length;
+  if (!member) return null;
+  if (member.staffRoleId) return member.staffRole?.permissions[0]?.scope ?? null;
   const legacy = column[right];
-  return legacy ? member[legacy] : false;
+  return legacy && member[legacy] ? 'ALL' : null;
+}
+
+export async function can(actor: Auth, right: ActiveStaffRight): Promise<boolean> {
+  return (await staffScope(actor, right)) !== null;
 }
 
 export async function requireRight(actor: Auth, right: ActiveStaffRight): Promise<string> {
@@ -61,22 +65,17 @@ export async function requireRight(actor: Auth, right: ActiveStaffRight): Promis
 }
 
 export async function requireBatchRight(actor: Auth, right: ActiveStaffRight, batchId: string): Promise<string> {
-  const tenantId = await requireRight(actor, right);
   const allowed = await allowedBatches(actor, right);
   if (allowed !== undefined && !allowed.includes(batchId)) throw new ForbiddenException('This batch is not assigned to your staff account.');
-  return tenantId;
+  return actor.tenantId!;
 }
 
-// undefined means all batches, [] means no assigned batches. Call only after
-// requireRight, and apply the returned filter to every read/export operation.
+// Only explicit ALL access may omit the batch filter.
 export async function allowedBatches(actor: Auth, right: ActiveStaffRight): Promise<string[] | undefined> {
-  const tenantId = await requireRight(actor, right);
-  if (actor.role === 'ADMIN') return undefined;
-  const scope = await db.rolePermission.findFirst({
-    where: { key: right, role: { tenantId, members: { some: { id: actor.memberId!, tenantId, disabledAt: null } } } },
-    select: { scope: true },
-  });
-  if (scope?.scope !== 'ASSIGNED') return undefined;
+  const scope = await staffScope(actor, right);
+  if (scope === 'ALL') return undefined;
+  if (scope !== 'ASSIGNED') throw new ForbiddenException(right + ' permission is required.');
+  const tenantId = actor.tenantId!;
   const grants = await db.staffBatchGrant.findMany({
     where: { tenantId, memberId: actor.memberId! }, select: { batchId: true },
   });

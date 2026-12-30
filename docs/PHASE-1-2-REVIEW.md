@@ -7,11 +7,11 @@ Both gates remain open. This is a code and local regression review against the D
 | Task and panel | Evidence found | Remaining acceptance work |
 | --- | --- | --- |
 | 1.1 Company sets type, Academy uses defaults | Owner changes, test presets, editable batch names and optional syllabus suggestions implemented. | Local checks recorded in DEVELOPMENT-PROGRESS.md. School deferred. |
-| 1.2 Academy admissions | Numeric six-digit rolls scoped by academy, preview, locked allocation, CSV high-water mark, retained legacy IDs, parent ID from first child. Duplicate and cross-academy tests exist. | Verify second guardian P2- format end to end and unchanged first guardian ID after sibling admission. Recheck simultaneous admissions after import. Numeric format supersedes earlier prefix proposal. |
-| 1.3 Academy Admin and permitted Staff | Separate OTP handling, resend, partial verification, saved admission, verified guardian linking and transactional completion. | Current password setup uses recovery. Implement or demonstrate separate 24-hour single-use setup links for student and parent. Check expiry, resend invalidation, delivery failure and retry without duplicate accounts. Verify WhatsApp preference and Basic exclusion. Live 2Factor deferred by owner. |
+| 1.2 Academy admissions | Six-digit rolls scoped to the academy. Verified guardian reuse, second guardian activation and parallel allocation after CSV import passed on local fixtures. | Local acceptance recorded 30 December. Live OTP delivery remains in 1.3. |
+| 1.3 Academy admission and password setup | Dual admission verification and independent Create password OTP for Student, Parent and Faculty. Owner selected Option B on 30 December. | Live 2Factor delivery deferred. |
 | 1.4 Academy members | Shared academy-code login, public ID or unambiguous verified mobile, password and recovery. | Walk through all roles on mobile, leading zeros, shared numbers, wrong academy and live password recovery. Keep privileged authenticator rules separate. |
-| 1.5 Legacy families | Pending verification list and copyable activation path with OTP. | A copied ID link does not prove automatic setup delivery. Verify controlled legacy distribution, duplicate suppression, expired links, successful activation removing the pending entry and no changes to active users. |
-| 1.6 Academy Admin and Staff | Named roles, batch scope and 10 active rights across enquiries, admissions, fees and export requests. | Record allow/deny results for each current right including direct API access, other staff and batches, revoke during a session and cross-academy denial. Map remaining inactive rights to owning modules. Do not enable future HR, store or override rights prematurely. |
+| 1.5 Legacy families | Academy links, filtered pending list and server pagination implemented. Chrome link and fixture navigation checks passed. | Live OTP delivery deferred under 1.3. |
+| 1.6 Academy Admin and Staff | Named roles, batch scope and 10 active rights across enquiries, admissions, fees and export requests. | API regression cases recorded in DEVELOPMENT-PROGRESS.md. Unimplemented module rights remain disabled. |
 | 1.7 Academy fees | Program fee snapshots, installment defaults, paise rounding, staff requests with admin approval, receipts and reports. | Reconcile first collection through ledger, receipt and family balance. A ₹2,000 payment against ₹50,000 leaves ₹48,000. A configured amount alone must never count as paid. Verify adjusted discount, refund, historical fee after price edit, counsellor/month splits and due-week/month totals. |
 
 Evidence paths under apps/api/src include institute-defaults.ts, results/papers.controller.ts, identities.ts, admissions.ts, staff-permissions.ts and academics.controller.ts. See also apps/web/app/admissions/record-dialog.tsx and tests/security.mjs.
@@ -31,7 +31,7 @@ Evidence paths under apps/api/src include institute-defaults.ts, results/papers.
 
 ## Closure order
 
-1. Resolve local Phase 1 gaps first, starting with guardian checks. Complete setup-link and legacy activation tests with local fixtures, then permissions and fee reconciliation.
+1. Resolve local Phase 1 gaps first, starting with verified admissions. Complete legacy activation tests with local fixtures, then permissions and fee reconciliation.
 2. Run mobile and desktop acceptance for admissions, staff, fees and KYC. Earlier browser evidence covers selected login, directory and partner paths only.
 3. Capture live provider results when available. Complete the Phase 2 onboarding and operational drills before sign-off. Pricing, paid credit purchases, attribution, commissions and payouts belong to Phase 3.
 

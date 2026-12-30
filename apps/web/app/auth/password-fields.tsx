@@ -58,6 +58,7 @@ export function PasswordFields() {
           minLength={12}
           maxLength={128}
           value={password}
+          placeholder="Create a password with at least 12 characters"
           onChange={(e) => setPassword(e.target.value)}
         />
         <div className="absolute inset-y-0 right-0 flex items-center text-slate-600">
@@ -94,6 +95,7 @@ export function PasswordFields() {
           autoComplete="new-password"
           maxLength={128}
           value={repeat}
+          placeholder="Re-enter your password"
           onChange={(e) => setRepeat(e.target.value)}
         />
       </label>

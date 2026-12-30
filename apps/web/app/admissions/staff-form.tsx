@@ -42,17 +42,17 @@ export function StaffForm({ record, back, saved }: { record?: StaffRecord; back:
     finally { setBusy(false); }
   }
   const field = 'h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm shadow-sm outline-none focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)]';
-  return <div className="mx-auto max-w-4xl space-y-4 motion-safe:animate-reveal">
+  return <div className="w-full space-y-4 motion-safe:animate-reveal">
     <button type="button" onClick={back} className="inline-flex min-h-10 items-center gap-2 rounded-xl border bg-white px-3 text-sm font-medium hover:bg-slate-50"><ArrowLeft size={16} /> All staff</button>
     <ValidatedForm onSubmit={submit} className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
       <header className="flex items-center gap-3 border-b p-5 sm:p-6"><span className="grid size-10 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--brand)_10%,white)] text-[var(--brand)]"><UserRoundPlus size={19} /></span><div><h1 className="font-display text-xl font-bold">{record ? 'Edit staff access' : 'Register staff'}</h1><p className="text-sm text-slate-600">{record ? `${record.member.user.name} · ${record.code}` : 'Create an ID and choose exactly what this person can do.'}</p></div></header>
       <div className="grid gap-6 p-5 sm:p-6">
-        <section className="grid gap-4 sm:grid-cols-2"><h2 className="sm:col-span-2 font-semibold">Staff details</h2>
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><h2 className="sm:col-span-2 xl:col-span-3 font-semibold">Staff details</h2>
           {(['name','email','mobile'] as const).map(name => <label key={name} className="grid gap-1.5 text-sm font-medium">{name === 'name' ? 'Full name' : name === 'email' ? 'Work email' : 'Mobile number'}
-            <Input name={name} type={name === 'email' ? 'email' : name === 'mobile' ? 'tel' : 'text'} defaultValue={record?.member.user[name] ?? ''} disabled={!!record} required={!record} className={field} placeholder={name === 'mobile' ? '10-digit mobile number' : undefined} /><Hint name={name} /></label>)}
+            <Input name={name} type={name === 'email' ? 'email' : name === 'mobile' ? 'tel' : 'text'} defaultValue={record?.member.user[name] ?? ''} disabled={!!record} required={!record} className={field} placeholder={name === 'mobile' ? '10-digit mobile number' : name === 'email' ? 'name@academy.com' : 'Enter staff full name'} /><Hint name={name} /></label>)}
         </section>
         <section className="grid gap-3 border-t pt-5"><div className="flex items-start gap-2"><ShieldCheck size={18} className="mt-0.5 text-[var(--brand)]" /><div><h2 className="font-semibold">Access permissions</h2><p className="text-sm text-slate-600">Only checked tasks are available. Changes take effect in the current session too.</p></div></div>
-          <SelectField name="staffRole" label="Staff role" options={[{ value: '', label: 'Custom permissions' }, ...roles.map(role => ({ value: role.id, label: role.name }))]} defaultValue={roleId} onValueChange={setRoleId} />
+          <div className="w-full max-w-sm"><SelectField name="staffRole" label="Staff role" options={[{ value: '', label: 'Custom permissions' }, ...roles.map(role => ({ value: role.id, label: role.name }))]} defaultValue={roleId} onValueChange={setRoleId} /></div>
           {roleId ? <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">{roles.find(role => role.id === roleId)?.permissions.map(item => item.key).join(' · ') || 'Role permissions'} · Updates to this role take effect for all assigned staff.</p> : <>
           <Checkbox name="canEnquire" label="Enquiries and follow-ups" description="Create and manage only their own enquiries." checked={canEnquire} onChange={setCanEnquire} />
           <Checkbox name="canAdmit" label="Register students" description="Verify student and parent mobiles, then complete an admission." checked={canAdmit} onChange={setCanAdmit} />

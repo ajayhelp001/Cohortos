@@ -1,10 +1,11 @@
 ﻿'use client';
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarDays, Plus, Search, Users, X, Power, ShieldCheck, CircleCheck, Clock3, Ban } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Plus, Search, Users, X, Power, ShieldCheck, CircleCheck, Clock3, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { useDialogMotion } from '../shared/use-dialog-motion';
 import { ValidatedForm, Input, Hint, Notice } from '../shared/feedback';
+import { SelectField } from '../shared/select-field';
 import type { StaffRecord } from './staff-form';
 
 export type Lead = {
@@ -13,6 +14,14 @@ export type Lead = {
   name: string;
   mobile: string;
   program: string;
+  guardianName: string | null;
+  guardianMobile: string | null;
+  birthDate: string | null;
+  address: string | null;
+  currentClass: string | null;
+  schoolName: string | null;
+  targetExam: string | null;
+  targetYear: number | null;
   followUp: string | null;
   creator: { user: { name: string } };
   student: { enrollment: string } | null;
@@ -53,16 +62,30 @@ const secondary =
   'rounded-xl border bg-white px-3 py-2 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-50';
 const control =
   'h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base font-normal shadow-sm outline-none transition focus:border-[var(--brand)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--brand)_12%,transparent)] aria-[invalid=true]:border-rose-500 sm:text-sm';
+const placeholders: Record<string, string> = {
+  name: 'Enter student full name',
+  mobile: 'Enter 10-digit student mobile',
+  program: 'e.g. JEE Foundation or NEET',
+  currentClass: 'e.g. Class XI',
+  targetYear: 'e.g. 2028',
+  schoolName: 'Enter school or college name',
+  address: 'Enter residential address',
+  guardianName: 'Enter parent or guardian full name',
+  guardianMobile: 'Enter 10-digit guardian mobile',
+  note: 'Write the conversation summary',
+};
 function Field({
   name,
   label,
   type = 'text',
   value,
+  optional = false,
 }: {
   name: string;
   label: string;
   type?: string;
   value?: string;
+  optional?: boolean;
 }) {
   return (
     <label className="grid min-w-0 gap-1.5 text-sm font-medium">
@@ -72,20 +95,78 @@ function Field({
         name={name}
         type={type}
         defaultValue={value}
-        required={type !== 'date'}
-        maxLength={name === 'note' ? 500 : 120}
-        placeholder={type === 'tel' ? '10-digit mobile number' : undefined}
+        required={!optional && type !== 'date'}
+        maxLength={name === 'note' ? 500 : name === 'address' ? 300 : name === 'currentClass' ? 40 : 120}
+        placeholder={type === 'date' || type === 'time' ? undefined : placeholders[name] ?? `Enter ${label.toLowerCase()}`}
       />
       <Hint name={name} />
     </label>
   );
+}
+export function NewEnquiryPage({ back, saved }: { back: () => void; saved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    for (const [key, value] of Object.entries(values)) if (value === '') delete values[key];
+    setBusy(true);
+    setError('');
+    try {
+      const { code } = await api<{ code: string }>('enquiries', 'POST', values);
+      toast.success('Enquiry saved', { description: code });
+      saved();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return <div className="grid w-full min-w-0 gap-4 pb-8">
+    <button type="button" onClick={back} className={secondary + ' inline-flex w-fit items-center gap-2'}><ArrowLeft size={16} /> All enquiries</button>
+    <ValidatedForm noValidate onSubmit={submit} className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <header className="flex items-start gap-3 border-b border-slate-200 p-5 sm:p-6">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[color-mix(in_srgb,var(--brand)_10%,white)] text-[var(--brand)]"><Users size={20} /></span>
+        <div><h2 className="font-display text-xl font-semibold text-slate-950">New enquiry</h2><p className="mt-1 text-sm text-slate-600">Record the family’s interest once. These details will be available when admission begins.</p></div>
+      </header>
+      <div className="grid min-w-0 gap-6 p-5 sm:p-6">
+        <section className="grid min-w-0 gap-4">
+          <div><h3 className="font-semibold text-slate-900">Student and course</h3><p className="text-xs text-slate-500">Name, contact and JEE/NEET plan.</p></div>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Field name="name" label="Prospective student name" />
+            <Field name="mobile" label="Student mobile" type="tel" />
+            <Field name="program" label="Program of interest" />
+            <SelectField name="targetExam" label="Target exam (optional)" placeholder="Choose exam" options={[{ value: 'JEE', label: 'JEE' }, { value: 'NEET', label: 'NEET' }, { value: 'JEE + NEET', label: 'JEE + NEET' }]} />
+            <Field name="currentClass" label="Current class (optional)" optional />
+            <Field name="targetYear" label="Target exam year (optional)" type="number" optional />
+            <Field name="schoolName" label="School / college (optional)" optional />
+            <Field name="birthDate" label="Date of birth (optional)" type="date" optional />
+            <Field name="address" label="Address (optional)" optional />
+          </div>
+        </section>
+        <section className="grid min-w-0 gap-4 border-t border-slate-200 pt-5">
+          <div><h3 className="font-semibold text-slate-900">Parent or guardian</h3><p className="text-xs text-slate-500">Add contact details now or complete them at admission.</p></div>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Field name="guardianName" label="Guardian name (optional)" optional />
+            <Field name="guardianMobile" label="Guardian mobile (optional)" type="tel" optional />
+            <Field name="followUp" label="Next follow-up (optional)" type="date" optional />
+          </div>
+        </section>
+        {error && <Notice>{error}</Notice>}
+      </div>
+      <footer className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-4 sm:px-6">
+        <button type="button" className={secondary} disabled={busy} onClick={back}>Cancel</button>
+        <button type="submit" className={action} disabled={busy}>{busy ? 'Saving…' : 'Save enquiry'}</button>
+      </footer>
+    </ValidatedForm>
+  </div>;
 }
 function Editor({
   lead,
   close,
   saved,
 }: {
-  lead?: Lead;
+  lead: Lead;
   close: () => void;
   saved: () => void;
 }) {
@@ -112,11 +193,11 @@ function Editor({
     setError('');
     try {
       const { code } = await api<{ code: string }>(
-        lead ? 'enquiries/' + lead.code + '/notes' : 'enquiries',
+        'enquiries/' + lead.code + '/notes',
         'POST',
         values,
       );
-      toast.success(lead ? 'Follow-up saved' : 'Enquiry saved', {
+      toast.success('Follow-up saved', {
         description: code,
         duration: 9000,
       });
@@ -136,35 +217,23 @@ function Editor({
       }}
       className={
         motion +
-        'm-auto max-h-none w-[min(94vw,480px)] overflow-hidden rounded-3xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40 backdrop:backdrop-blur-sm'
+        'm-auto max-h-none w-[min(94vw,760px)] overflow-hidden rounded-3xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40 backdrop:backdrop-blur-sm'
       }
     >
       <ValidatedForm className="flex max-h-[90dvh] flex-col" onSubmit={submit}>
         <header className="flex items-center gap-3 border-b p-4">
           <Users size={20} className="text-[var(--brand)]" />
           <h2 id="intake-title" className="flex-1 font-display text-lg font-bold">
-            {lead ? 'Record follow-up' : 'New enquiry'}
+            Record follow-up
           </h2>
           <button type="button" aria-label="Close" disabled={busy} onClick={() => dismiss(close)}>
             <X size={20} />
           </button>
         </header>
-        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5">
-          {lead ? (
-            <>
-              <strong className="break-words">
-                {lead.code} · {lead.name}
-              </strong>
-              <Field name="note" label="Conversation notes" />
-            </>
-          ) : (
-            <>
-              <Field name="name" label="Prospective student name" />
-              <Field name="mobile" label="Mobile number" type="tel" />
-              <Field name="program" label="Program of interest" />
-            </>
-          )}
-          <Field name="followUp" label="Next follow-up (optional)" type="date" value={lead?.followUp ?? ''} />
+        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto overscroll-contain p-5 sm:grid-cols-2">
+          <strong className="break-words sm:col-span-2">{lead.code} · {lead.name}</strong>
+          <div className="sm:col-span-2"><Field name="note" label="Conversation notes" /></div>
+          <Field name="followUp" label="Next follow-up (optional)" type="date" value={lead.followUp ?? ''} />
           {error && <Notice>{error}</Notice>}
         </div>
         <footer className="flex justify-between gap-2 border-t p-4">
@@ -172,7 +241,7 @@ function Editor({
             Cancel
           </button>
           <button className={action} disabled={busy}>
-            {busy ? 'Saving…' : lead ? 'Save follow-up' : 'Save enquiry'}
+            {busy ? 'Saving…' : 'Save follow-up'}
           </button>
         </footer>
       </ValidatedForm>
@@ -186,6 +255,7 @@ export default function Intake({
   admit,
   refreshKey,
   openStaff,
+  openEnquiry,
   openRoles,
   editStaff,
 }: {
@@ -195,6 +265,7 @@ export default function Intake({
   admit: (lead: Lead) => void;
   refreshKey: unknown;
   openStaff?: () => void;
+  openEnquiry?: () => void;
   openRoles?: () => void;
   editStaff?: (record: StaffRecord) => void;
 }) {
@@ -202,7 +273,7 @@ export default function Intake({
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
-  const [editor, setEditor] = useState<Lead | true>();
+  const [editor, setEditor] = useState<Lead>();
   const [statusRecord, setStatusRecord] = useState<StaffRecord>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -248,7 +319,7 @@ export default function Intake({
         </label>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
           {staff && <button type="button" className={secondary + ' inline-flex items-center justify-center gap-2'} onClick={openRoles}><ShieldCheck size={16} /> Manage roles</button>}
-          {(staff || canManageEnquiries) && <button className={action} onClick={() => staff ? openStaff?.() : setEditor(true)}>
+          {(staff || canManageEnquiries) && <button className={action} onClick={() => staff ? openStaff?.() : openEnquiry?.()}>
             <Plus size={17} />
             {staff ? 'Add staff' : 'New enquiry'}
           </button>}
@@ -299,6 +370,16 @@ export default function Intake({
                 {'notes' in row && (
                   <>
                     <p className="mt-3 text-xs text-slate-500">Created by {row.creator.user.name}</p>
+                    {(row.targetExam || row.currentClass || row.targetYear || row.schoolName || row.guardianName || row.guardianMobile) && <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                      <summary className="cursor-pointer font-medium text-slate-800">Student and guardian details</summary>
+                      <dl className="mt-3 grid gap-2 text-slate-700 sm:grid-cols-2">
+                        {row.targetExam && <div><dt className="text-xs text-slate-500">Target exam</dt><dd>{row.targetExam}{row.targetYear ? ` · ${row.targetYear}` : ''}</dd></div>}
+                        {row.currentClass && <div><dt className="text-xs text-slate-500">Current class</dt><dd>{row.currentClass}</dd></div>}
+                        {row.schoolName && <div><dt className="text-xs text-slate-500">School / college</dt><dd>{row.schoolName}</dd></div>}
+                        {row.guardianName && <div><dt className="text-xs text-slate-500">Guardian</dt><dd>{row.guardianName}</dd></div>}
+                        {row.guardianMobile && <div><dt className="text-xs text-slate-500">Guardian mobile</dt><dd>{row.guardianMobile}</dd></div>}
+                      </dl>
+                    </details>}
                     {row.followUp && (
                       <p className="mt-2 flex items-center gap-2 text-sm">
                         <CalendarDays size={16} />
@@ -360,13 +441,9 @@ export default function Intake({
       )}
       {editor && (
         <Editor
-          lead={editor === true ? undefined : editor}
+          lead={editor}
           close={() => setEditor(undefined)}
           saved={() => {
-            if (editor === true) {
-              setQuery('');
-              setPage(1);
-            }
             setEditor(undefined);
             setRevision((r) => r + 1);
           }}

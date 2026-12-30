@@ -6,7 +6,8 @@ import { ChevronRight, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../shared/request';
 import { Notice } from '../shared/feedback';
-import { primary, subtle, input, Fees, ParentFields, payload } from './admission-fields';
+import { primary, subtle, input, Fees, payload } from './admission-fields';
+import { LinkParent } from './link-parent';
 import { Modal } from './modal';
 import { FeeCard, type Installment } from '../tuition/fee-card';
 import { money } from '../tuition/installment';
@@ -30,7 +31,7 @@ type Person = {
   user: { name: string; email?: string; mobile?: string; pending?: boolean; verified?: boolean };
   identities: { code: string }[];
 };
-type Row = { id: string; member: Person; batch: Batch; enrollment: string };
+type Row = { id: string; member: Person; batch: Batch; enrollment: string; admittedAt?: string | null; totalFeePaise?: number };
 export type CardColors = {
   cardPrimary: string | null;
   cardSecondary: string | null;
@@ -45,6 +46,10 @@ export type Profile = Row & {
   photo?: string | null;
   address?: string;
   birthDate?: string;
+  currentClass?: string | null;
+  schoolName?: string | null;
+  targetExam?: string | null;
+  targetYear?: number | null;
   guardians?: { member: Person }[];
   fees?: Installment[];
   listFeePaise?: number | null;
@@ -257,14 +262,14 @@ export function Details({
       if (form.querySelector('[data-photo-busy]')) throw Error('Please wait for the photo preview.');
       const values =
         mode === 'Edit photo & address' ? Object.fromEntries(new FormData(form)) : payload(form);
-      await api(
+      const updated = await api<{ guardianId?: string }>(
         'students/' + id + '/update',
         'POST',
         'photo' in values && values.photo === '' ? { ...values, photo: null } : values,
       );
       setMode(undefined);
       setVersion((v) => v + 1);
-      toast.success('Student profile updated');
+      toast.success(updated.guardianId ? 'Parent ID ' + updated.guardianId + ' created. Mobile verification pending.' : 'Student profile updated');
       await refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -273,6 +278,10 @@ export function Details({
     }
   }
   const student = data?.member.user;
+  if (mode === 'Link parent' && role === 'ADMIN' && data && data.id === id)
+    return <LinkParent student={data.member.user.name + ' · ' + data.enrollment}
+      canAdd={data.guardians?.length === 1} busy={busy} error={error}
+      back={() => { setMode(undefined); setError(''); }} submit={submit} />;
   return (
     <div className="grid grid-cols-1 gap-4 motion-safe:animate-reveal">
       <div className="flex flex-wrap gap-2">
@@ -412,7 +421,7 @@ export function Details({
           </Block>
         </div>
       )}
-      {mode && (
+      {mode && mode !== 'Link parent' && (
         <Modal
           title={mode}
           button={mode === 'Edit photo & address' ? 'Save changes' : mode}
@@ -440,8 +449,6 @@ export function Details({
                 The address will appear on the back of the student ID.
               </p>
             </>
-          ) : mode === 'Link parent' ? (
-            <ParentFields />
           ) : mode === 'Transfer batch' ? (
             <SelectField
               name="batchId"
@@ -569,11 +576,16 @@ export default function Directory(props: Props) {
         </div>
       ) : (
         <div className="divide-y overflow-hidden rounded-2xl border bg-white shadow-sm">
+          {!!rows.length && props.role === 'ADMIN' && (
+            <div className="hidden grid-cols-[1.2fr_.7fr_1.5fr_1fr_1fr_auto] gap-2 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-600 sm:grid">
+              <span>Student</span><span>Student ID</span><span>Batch</span><span>Total fee</span><span>Admission date</span><span />
+            </div>
+          )}
           {!rows.length && <p className="p-6 text-sm text-slate-600">No students found.</p>}
           {rows.slice(0, 20).map((row) => (
             <button
               key={row.id}
-              className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-4 text-left text-sm transition hover:bg-slate-50 sm:grid-cols-[1fr_1fr_1fr_auto]"
+              className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 p-4 text-left text-sm transition hover:bg-slate-50 sm:grid-cols-[1.2fr_.7fr_1.5fr_1fr_1fr_auto]"
               onClick={() => setId(row.id)}
             >
               <b className="break-words">{row.member.user.name}</b>
@@ -583,6 +595,14 @@ export default function Directory(props: Props) {
               <span className="break-words max-sm:col-start-1">
                 {row.batch.name} · {row.batch.program}
               </span>
+              {props.role === 'ADMIN' && <span className="text-slate-700 max-sm:col-start-1">
+                <span className="text-slate-500 sm:hidden">Total fee </span><b>{money(row.totalFeePaise ?? 0)}</b>
+              </span>}
+              {props.role === 'ADMIN' && <span className="text-slate-700 max-sm:col-start-1">
+                <span className="text-slate-500 sm:hidden">Admission date </span>{row.admittedAt
+                  ? new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(row.admittedAt))
+                  : '—'}
+              </span>}
               <ChevronRight size={16} className="max-sm:col-start-2 max-sm:row-start-1" />
             </button>
           ))}

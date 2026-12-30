@@ -92,6 +92,7 @@ export function TuitionGateway({
                 required
                 autoComplete="new-password"
                 maxLength={120}
+                placeholder={name === 'appId' ? 'Enter Cashfree App ID' : name === 'keyId' ? 'Enter Razorpay Key ID' : name === 'secretKey' ? 'Enter Cashfree secret key' : name === 'keySecret' ? 'Enter Razorpay key secret' : 'Enter Razorpay webhook secret'}
               />
               <Hint name={name} />
             </label>

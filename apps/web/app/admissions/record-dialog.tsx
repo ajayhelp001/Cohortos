@@ -20,6 +20,7 @@ export function RecordForm({
   canDiscount,
   resumeAdmissionId,
   registerDraftSave,
+  onDraftCreated,
   batches,
   onDone,
   onClose,
@@ -33,6 +34,7 @@ export function RecordForm({
   canDiscount: boolean;
   resumeAdmissionId?: string;
   registerDraftSave?: (save: () => Promise<void>) => void;
+  onDraftCreated?: (id: string) => void;
   batches: Batch[];
   onDone: () => Promise<void>;
   onClose: () => void;
@@ -55,7 +57,7 @@ export function RecordForm({
   const [nextRoll, setNextRoll] = useState<string>();
   const [programFees, setProgramFees] = useState<{ batchId: string; standardFeePaise: number | null; registrationFeePaise: number | null; installmentTemplate: { due: string; shareBps: number }[] | null; status: 'OPEN' | 'CLOSED' }[]>([]);
   const [batchId, setBatchId] = useState('');
-  const [selectedProgram, setSelectedProgram] = useState('');
+  const [selectedProgram, setSelectedProgram] = useState(lead?.program ?? '');
   const [discount, setDiscount] = useState('');
   const [discountPercent, setDiscountPercent] = useState('');
   const [percentError, setPercentError] = useState('');
@@ -143,7 +145,7 @@ export function RecordForm({
     const draft = JSON.stringify(value);
     if (workDraftIdRef.current) { await api('admission-work-drafts/' + workDraftIdRef.current, 'PATCH', { draft }); return workDraftIdRef.current; }
     if (requestId) { await api('admission-discounts/' + requestId + '/draft', 'PATCH', { draft }); return undefined; }
-    if (!creatingDraft.current) creatingDraft.current = api<{ id: string }>('admission-work-drafts', 'POST', { draft }).then(result => { workDraftIdRef.current = result.id; setWorkDraftId(result.id); return result.id; }).finally(() => { creatingDraft.current = null; });
+    if (!creatingDraft.current) creatingDraft.current = api<{ id: string }>('admission-work-drafts', 'POST', { draft }).then(result => { workDraftIdRef.current = result.id; setWorkDraftId(result.id); onDraftCreated?.(result.id); return result.id; }).finally(() => { creatingDraft.current = null; });
     return creatingDraft.current;
   }
   useEffect(() => {
@@ -264,7 +266,7 @@ export function RecordForm({
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-medium text-slate-600">Student roll number</p><p className="mt-2 font-mono text-xl font-semibold tracking-wide text-slate-950">{registrationResult.enrollment}</p><p className="mt-2 text-xs text-emerald-700">Mobile verified</p></div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-medium text-slate-600">Parent ID</p><p className="mt-2 font-mono text-xl font-semibold tracking-wide text-slate-950">{registrationResult.guardianId}</p><p className="mt-2 text-xs text-emerald-700">Mobile verified</p></div>
       </div>
-      <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--brand)_18%,white)] bg-[color-mix(in_srgb,var(--brand)_5%,white)] p-4 text-sm text-slate-700"><p className="font-semibold text-slate-900">Next step</p><p className="mt-1">Share each ID privately with its owner. Student and parent can use Forgot password with their registered mobile to create a password.</p></div>
+      <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--brand)_18%,white)] bg-[color-mix(in_srgb,var(--brand)_5%,white)] p-4 text-sm text-slate-700"><p className="font-semibold text-slate-900">Next step</p><p className="mt-1">Share each ID privately with its owner. For a new account, choose Create password on the academy sign-in page and verify the registered mobile. Existing parents can sign in with their usual password.</p></div>
       <div className="mt-5 flex flex-wrap gap-2">
         {onViewStudent && <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-4 text-sm font-semibold text-[var(--ink)]" onClick={() => onViewStudent(registrationResult.id)}>View student profile <ArrowRight size={16}/></button>}
         <button type="button" className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={finish}>Done</button>
@@ -466,7 +468,7 @@ export function RecordForm({
                     <span className="mt-1 block text-xs text-slate-500">Reserved on registration; another admission may change this preview.</span>
                   </p>
                   <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-                    <Field name="name" label="Student name" defaultValue={initial('name') ?? lead?.name} />
+                      <Field name="name" label="Student name" defaultValue={initial('name') ?? lead?.name} />
 
                     <SelectField
                       label="Program"
@@ -502,11 +504,15 @@ export function RecordForm({
                     <Field
                       name="birthDate"
                       type="date"
-                      defaultValue={initial('birthDate')}
+                      defaultValue={initial('birthDate') ?? lead?.birthDate ?? undefined}
                       label="Date of birth (optional)"
                       required={false}
                     />
-                    <Field name="address" label="Address (optional)" defaultValue={initial('address')} required={false} />
+                    <Field name="address" label="Address (optional)" defaultValue={initial('address') ?? lead?.address ?? undefined} required={false} />
+                    <Field name="currentClass" label="Current class (optional)" defaultValue={initial('currentClass') ?? lead?.currentClass ?? undefined} required={false} />
+                    <Field name="schoolName" label="School / college (optional)" defaultValue={initial('schoolName') ?? lead?.schoolName ?? undefined} required={false} />
+                    <Field name="targetExam" label="Target exam (optional)" defaultValue={initial('targetExam') ?? lead?.targetExam ?? undefined} required={false} />
+                    <Field name="targetYear" type="number" label="Target exam year (optional)" defaultValue={initial('targetYear') ?? (lead?.targetYear ? String(lead.targetYear) : undefined)} required={false} />
                   </div>
                   <p className="flex items-center gap-2 text-xs text-slate-600">
                     <ShieldCheck size={16} />A student ID will be issued on registration.
@@ -541,10 +547,10 @@ export function RecordForm({
                     disabled={existing}
                     className={existing ? 'hidden' : 'grid min-w-0 gap-4 lg:grid-cols-3'}
                   >
-                    <Field name="guardianName" label="Guardian name" defaultValue={initial('guardianName')} />
+                    <Field name="guardianName" label="Guardian name" defaultValue={initial('guardianName') ?? lead?.guardianName ?? undefined} />
                     <Field
                       name="guardianMobile"
-                      defaultValue={initial('guardianMobile')}
+                      defaultValue={initial('guardianMobile') ?? lead?.guardianMobile ?? undefined}
                       label="Guardian mobile"
                       type="tel"
                       placeholder="10-digit mobile number"

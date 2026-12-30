@@ -36,12 +36,8 @@ export function Field({
           name={name}
           type={show ? 'text' : type}
           placeholder={
-            placeholder ||
-            (password
-              ? 'At least 12 characters'
-              : type === 'email'
-                ? 'name@example.com'
-                : 'Enter ' + label.toLowerCase())
+            type === 'date' || type === 'time' ? undefined : placeholder ||
+            (password ? 'At least 12 characters' : type === 'email' ? 'name@example.com' : type === 'tel' ? '10-digit mobile number' : type === 'number' ? 'Enter a number' : 'Enter ' + label.toLowerCase())
           }
           defaultValue={defaultValue}
           value={value}
