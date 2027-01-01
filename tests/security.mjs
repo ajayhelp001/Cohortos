@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { examLoad } from './exam-load.mjs';
 import { verifyOwnerOfflineRecovery } from './owner-offline-recovery.mjs';
+import { verifyPlanRace } from './plan-race.mjs';
 import { verifyProductionGuards, verifySeededProductionRefusal } from './production-guards.mjs';
 import { verifySafeErrors } from './safe-errors.mjs';
 import { run } from '../scripts/backup.mjs';
@@ -100,12 +101,14 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert.equal((await forwardedLogin('192.0.2.11')).status,401);
     console.log('Trusted proxy IP buckets and one-hop boundary verified');
     async function call(path,expected,cookie,body,from=origin){
+      const start=performance.now();
       const r=await fetch(origin+'/'+path,{method:path==='branding'?'PATCH':body?'POST':'GET',
         headers:{...(from?{Origin:from}:{}),...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},
         body:body&&JSON.stringify(body)});
       if(r.status!==expected)console.error('Unexpected response',path.split('/')[0],r.status,expected,new Error().stack.split('\n').find(l=>l.includes('at async testApi')));
       assert.equal(r.status,expected,path+' status '+r.status);
       const data=await r.json();
+      if(process.env.PHASE_TIMING && /^(company|invoices|plans|pricing)/.test(path)) console.log('Timing',path.split('?')[0].split('/').slice(0,2).join('/'),expected,Math.round(performance.now()-start));
       if(expected>=400) assert.equal(data.requestId,r.headers.get('X-Request-ID'));
       return {data,cookie:r.headers.get('set-cookie')?.split(';')[0],browser:r.headers.getSetCookie().find(v=>v.startsWith('cohortos_browser='))?.split(';')[0]};
     }
@@ -183,7 +186,191 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     const brandAudit=await durable.auditEvent.findFirstOrThrow({where:{action:'BRANDING_UPDATED'},orderBy:{ordinal:'desc'}});
     assert.equal(JSON.parse(brandAudit.newValue).primary,colors.primary);
     assert(brandAudit.oldValue);
+    const publicPlans=(await call('public/plans',200)).data;
+    assert(Array.isArray(publicPlans));
+    assert(publicPlans.every(plan=>plan.status===undefined && plan.createdById===undefined && plan.entitlements.length>0));
     const owner=await complete(await call('login',200,null,{academy:'platform',identifier:'owner@cohortos.test',password:env.DEMO_PASSWORD}));
+    const salesRequestId='f3482b93-55a2-47cd-8a1e-13a0d795d98b';
+    const salesInput={requestId:salesRequestId,name:'Pilot Contact',academyName:'Pilot Academy',
+      email:'pilot@example.test',mobile:'9876543210',interest:'STANDARD',estimatedStudents:120,consent:true,website:''};
+    await call('public/leads',400,null,{...salesInput,consent:false});
+    await call('public/leads',201,null,salesInput);
+    await call('public/leads',201,null,salesInput);
+    assert.equal(await durable.salesLead.count({where:{requestId:salesRequestId}}),1);
+    await call('company/leads',401);
+    await call('company/leads',403,admin);
+    const companyLeads=(await call('company/leads',200,owner.cookie)).data;
+    const salesLead=companyLeads.items.find(row=>row.email===salesInput.email);
+    assert(salesLead && salesLead.status==='NEW');
+    await patchCall('company/leads/'+salesLead.id,403,admin,{status:'CONTACTED',nextFollowUpAt:null,outcomeNote:'Called the academy owner.'});
+    await patchCall('company/leads/'+salesLead.id,200,owner.cookie,{status:'CONTACTED',nextFollowUpAt:null,outcomeNote:'Called the academy owner.'});
+    assert.equal((await durable.salesLead.findUniqueOrThrow({where:{id:salesLead.id}})).status,'CONTACTED');
+    assert(await durable.companyAuditEvent.findFirst({where:{action:'SALES_LEAD_UPDATED'}}));
+    await call('company/plans',401);
+    await call('company/plans',403,admin);
+    await call('company/plans/matrix',403,admin);
+    const planMatrix=(await call('company/plans/matrix',200,owner.cookie)).data.features;
+    const premiumDraft={name:'Premium verification',publicDescription:'Scratch catalogue verification',monthlyRatePaise:29900,
+      entitlements:planMatrix.map(row=>({featureKey:row.featureKey,state:row.states.PREMIUM}))};
+    await call('company/plans/PREMIUM/drafts',403,admin,premiumDraft);
+    const createdPlan=(await call('company/plans/PREMIUM/drafts',201,owner.cookie,premiumDraft)).data;
+    assert.equal(createdPlan.status,'DRAFT');
+    assert.equal(createdPlan.monthlyRatePaise,29900);
+    assert.equal(createdPlan.entitlements.length,planMatrix.length);
+    await call('company/plans/PREMIUM/drafts/'+createdPlan.version+'/publish',409,owner.cookie,
+      {...premiumDraft,publicDescription:'Unreviewed change'});
+    await call('company/plans/PREMIUM/drafts/'+createdPlan.version+'/publish',409,owner.cookie,
+      {...premiumDraft,monthlyRatePaise:39900});
+    const publishedPlan=(await call('company/plans/PREMIUM/drafts/'+createdPlan.version+'/publish',201,owner.cookie,premiumDraft)).data;
+    assert.equal(publishedPlan.status,'PUBLISHED');
+    const promo={code:'START20',plans:['PREMIUM'],starts:'2020-01-01',ends:'2099-12-31',percent:20,months:3,capacity:1};
+    await call('company/offers',401);
+    await call('company/offers',403,admin,promo);
+    await call('company/offers',400,owner.cookie,{...promo,percent:101});
+    await call('company/offers',201,owner.cookie,promo);
+    await call('company/offers',409,owner.cookie,promo);
+    const previewPath='public/estimate?plan=PREMIUM&students=100&code=start20';
+    for(let i=0;i<2;i++){
+      const estimate=(await call(previewPath,200)).data;
+      assert.equal(estimate.first,2392000);
+      assert.equal(estimate.renewal,2990000);
+      assert.equal(estimate.months,3);
+    }
+    await call(previewPath+'&code=OTHER',400);
+    await durable.planOffer.update({where:{code:promo.code},data:{used:1}});
+    await call(previewPath,400);
+    await durable.planOffer.update({where:{code:promo.code},data:{used:0}});
+    await call('company/offers/START20/disable',403,admin,{});
+    await call('company/offers/START20/disable',201,owner.cookie,{});
+    await call(previewPath,400);
+    console.log('Offer permissions, limits, pricing, stacking and stop checks passed');
+    assert.equal(publishedPlan.monthlyRatePaise,29900);
+    await patchCall('company/plans/PREMIUM/drafts/'+createdPlan.version,409,owner.cookie,premiumDraft);
+    assert((await call('company/plans',200,owner.cookie)).data.some(plan=>plan.code==='PREMIUM' &&
+      plan.versions.some(version=>version.id===publishedPlan.id && version.status==='PUBLISHED')));
+    assert.equal(await durable.companyAuditEvent.count({where:{action:{in:['PLAN_DRAFT_CREATED:PREMIUM','PLAN_PUBLISHED:PREMIUM']}}}),2);
+    const quoteTenant=await durable.tenant.findUniqueOrThrow({where:{slug:'demo'},select:{id:true}});
+    await call('pricing/quote?month=2026-12',401);
+    await call('company/pricing/quote/'+quoteTenant.id+'?month=2026-12',403,admin);
+    const academyQuote=(await call('pricing/quote?month=2026-12',200,admin)).data;
+    assert.equal(academyQuote.month,'2026-12');
+    assert(['READY','BLOCKED'].includes(academyQuote.status));
+    const ownerQuote=(await call('company/pricing/quote/'+quoteTenant.id+'?month=2026-12',200,owner.cookie)).data;
+    assert.equal(ownerQuote.academy,academyQuote.academy);
+    assert.equal(ownerQuote.totalPaise,academyQuote.totalPaise);
+    const closePath='company/pricing/close/'+quoteTenant.id;
+    await call(closePath,403,admin,{month:'2026-12'});
+    await call(closePath,400,owner.cookie,{month:'2199-12'});
+    await call('pricing/closed?month=2026-12',401);
+    assert.equal((await call('pricing/closed?month=2026-12',200,admin)).data.closed,false);
+    const billingTenant=await durable.tenant.create({data:{slug:'billing-scratch',name:'Billing Scratch',displayName:'Billing Scratch'}});
+    const ownerUser=await durable.user.findUniqueOrThrow({where:{email:'owner@cohortos.test'},select:{id:true}});
+    const billingAssignment=await durable.tenantPlanAssignment.create({data:{tenantId:billingTenant.id,planVersionId:publishedPlan.id,
+      assignedById:ownerUser.id,effectiveFrom:new Date('2026-11-30T18:30:00.000Z')}});
+    try {
+      const path='company/pricing/close/'+billingTenant.id;
+      const draftPath='company/invoices/drafts/'+billingTenant.id;
+      const profilePath='company/billing/profile';
+      await call(profilePath,401);
+      await call(profilePath,403,admin);
+      assert.equal((await call(profilePath,200,owner.cookie)).data.configured,false);
+      const saveProfile=async (cookie, body, expected) => {
+        const response=await fetch(origin+'/'+profilePath,{method:'PUT',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        assert.equal(response.status,expected);
+        return response.json();
+      };
+      const profile={legalName:'CohortOS Test Private Limited',address:'12 Test Road, Jaipur 302001',stateCode:'08',gstin:'08ABCDE1234F1Z5',sac:'9983',gstRateBps:1800,invoicePrefix:'COS'};
+      await saveProfile(admin,profile,403);
+      await saveProfile(owner.cookie,{...profile,stateCode:'09'},400);
+      await saveProfile(owner.cookie,{...profile,gstin:null},400);
+      assert.equal((await saveProfile(owner.cookie,profile,200)).legalName,profile.legalName);
+      assert.equal((await call(profilePath,200,owner.cookie)).data.gstin,profile.gstin);
+      const profileAudit=await durable.companyAuditEvent.findFirst({where:{action:'COMPANY_BILLING_PROFILE_UPDATED'}});
+      assert(profileAudit);
+      assert(!profileAudit.newValue.includes(profile.gstin));
+      await call(draftPath,401,null,{month:'2026-12'});
+      await call(draftPath,403,admin,{month:'2026-12'});
+      await call(draftPath,409,owner.cookie,{month:'2026-12'});
+      const frozen=(await call(path,201,owner.cookie,{month:'2026-12'})).data;
+      assert.equal(frozen.amountPaise,0);
+      await call(path,409,owner.cookie,{month:'2026-12'});
+      const read=(await call('company/pricing/closed/'+billingTenant.id+'?month=2026-12',200,owner.cookie)).data;
+      assert.equal(read.id,frozen.id);
+      assert.equal(read.daily.length,31);
+      assert.equal(await durable.companyBillingPeriod.count({where:{tenantId:billingTenant.id,month:'2026-12'}}),1);
+      assert(await durable.companyAuditEvent.findFirst({where:{action:'BILLING_PERIOD_CLOSED',newValue:{contains:frozen.id}}}));
+      const draft=(await call(draftPath,201,owner.cookie,{month:'2026-12'})).data;
+      assert.equal(draft.billingPeriodId,frozen.id);
+      assert.equal(draft.subtotalPaise,frozen.amountPaise);
+      assert.equal(draft.status,'REVIEW');
+      await call('company/invoices/issue/'+billingTenant.id,403,admin,{month:'2026-12',recipientStateCode:'08',dueOn:new Date(Date.now()+86400000).toISOString().slice(0,10),taxApprovalReference:'CA-TEST-001'});
+      await call('company/invoices/issue/'+billingTenant.id,409,owner.cookie,{month:'2026-12',recipientStateCode:'08',dueOn:new Date(Date.now()+86400000).toISOString().slice(0,10),taxApprovalReference:'CA-TEST-001'});
+      assert.equal(draft.company.legalName,profile.legalName);
+      assert.equal(draft.academy,null);
+      assert.equal(draft.review.billingDetailsReady,false);
+      assert(!('companySnapshotJson' in draft || 'academySnapshotJson' in draft || 'createdById' in draft));
+      await call('company/invoices/drafts',401);
+      await call('company/invoices/drafts',403,admin);
+      const register=(await call('company/invoices/drafts?search=2026-12',200,owner.cookie)).data;
+      assert.equal(register.items.length,1);
+      assert.equal(register.items[0].tenantId,billingTenant.id);
+      assert.equal(register.items[0].id,draft.id);
+      await call(draftPath,409,owner.cookie,{month:'2026-12'});
+      const reviewedDraft=(await call(draftPath+'?month=2026-12',200,owner.cookie)).data;
+      assert.equal(reviewedDraft.id,draft.id);
+      assert.equal(reviewedDraft.company.legalName,profile.legalName);
+      assert.equal(reviewedDraft.taxPreview.rateBps,1800);
+      assert.equal(reviewedDraft.taxPreview.taxPaise,0);
+      assert.equal(reviewedDraft.academy,null);
+      await durable.companyInvoiceDraft.update({where:{id:draft.id},data:{academySnapshotJson:JSON.stringify({legalName:'Scratch Academy',address:'Jaipur'})}});
+      const issueBody={month:'2026-12',recipientStateCode:'08',dueOn:new Date(Date.now()+86400000).toISOString().slice(0,10),taxApprovalReference:'CA-TEST-001'};
+      const issuePath='company/invoices/issue/'+billingTenant.id;
+      const issuedInvoice=(await call(issuePath,201,owner.cookie,issueBody)).data;
+      assert.equal(issuedInvoice.status,'ISSUED');
+      assert.equal(issuedInvoice.totalPaise,0);
+      await call(issuePath,409,owner.cookie,issueBody);
+      assert(await durable.companyAuditEvent.findFirst({where:{action:'COMPANY_INVOICE_ISSUED',newValue:{contains:draft.id}}}));
+      assert(!('taxApprovalReference' in (await call(draftPath+'?month=2026-12',200,owner.cookie)).data));
+      await saveProfile(owner.cookie,{...profile,legalName:'Changed Later LLC'},200);
+      assert.equal((await call(draftPath+'?month=2026-12',200,owner.cookie)).data.company.legalName,profile.legalName);
+      assert.equal((await call('invoices/draft?month=2026-12',200,admin)).data.found,false);
+      assert.equal(await durable.companyInvoiceDraft.count({where:{tenantId:billingTenant.id}}),1);
+      assert(await durable.companyAuditEvent.findFirst({where:{action:'COMPANY_INVOICE_DRAFT_PREPARED',newValue:{contains:draft.id}}}));
+    } finally {
+      await durable.companyInvoiceDraft.deleteMany({where:{tenantId:billingTenant.id}});
+      await durable.companyBillingPeriod.deleteMany({where:{tenantId:billingTenant.id}});
+      await durable.tenantPlanAssignment.delete({where:{id:billingAssignment.id}});
+      await durable.tenant.delete({where:{id:billingTenant.id}});
+    }
+    const quoteStudent=await durable.student.findFirstOrThrow({where:{tenantId:quoteTenant.id},select:{id:true,batchId:true,enrollment:true}});
+    const missingPeriod=await durable.enrollmentPeriod.create({data:{id:random(),tenantId:quoteTenant.id,
+      studentId:quoteStudent.id,batchId:quoteStudent.batchId,started:null,ended:null}});
+    try {
+      const blocked=(await call('pricing/quote?month=2026-12',200,admin)).data;
+      assert.equal(blocked.status,'BLOCKED');
+      assert.equal(blocked.totalPaise,null);
+      assert(blocked.issues.some(issue=>issue.recordId===missingPeriod.id && issue.code===quoteStudent.enrollment));
+      assert(!(await call('company/pricing/quote/'+(await durable.tenant.findUniqueOrThrow({where:{slug:'apex'},select:{id:true}})).id+'?month=2026-12',200,owner.cookie)).data.issues?.some(issue=>issue.recordId===missingPeriod.id));
+    } finally { await durable.enrollmentPeriod.delete({where:{id:missingPeriod.id}}); }
+    const periodToRepair=await durable.enrollmentPeriod.findFirstOrThrow({where:{tenantId:quoteTenant.id,started:null,ended:null,
+      student:{deactivatedAt:null}},select:{id:true,studentId:true}});
+    const enrollmentCorrectionPath='company/pricing/enrollment-corrections/'+quoteTenant.id;
+    const repair={kind:'period',recordId:periodToRepair.id,expectedStartedAt:null,expectedEndedAt:null,
+      startedOn:'2026-12-01',endedOn:null,evidenceReference:'ADMISSION-FORM-001',
+      reason:'Verified the original signed admission form and enrollment date.'};
+    try {
+      await call(enrollmentCorrectionPath,403,admin,repair);
+      await call('company/pricing/enrollment-corrections/'+(await durable.tenant.findUniqueOrThrow({where:{slug:'apex'},select:{id:true}})).id,404,owner.cookie,repair);
+      await call(enrollmentCorrectionPath,400,owner.cookie,{...repair,evidenceReference:'bad'});
+      await call(enrollmentCorrectionPath,201,owner.cookie,repair);
+      await call(enrollmentCorrectionPath,409,owner.cookie,repair);
+      const repaired=await durable.enrollmentPeriod.findUniqueOrThrow({where:{id:periodToRepair.id},select:{id:true,started:true}});
+      assert.equal(repaired.started?.toISOString(),'2026-11-30T18:30:00.000Z');
+      assert.equal(await durable.auditEvent.count({where:{tenantId:quoteTenant.id,action:'ENROLLMENT_HISTORY_CORRECTED:'+periodToRepair.id}}),1);
+    } finally { await durable.enrollmentPeriod.update({where:{id:periodToRepair.id},data:{started:null}}); }
+    await call('pricing/quote?month=invalid',400,admin);
+    console.log('Monthly quote role boundary, month validation and owner/academy scope passed');
+    console.log('Owner-only plan draft, reviewed publish and immutable version passed');
     await call('company-audit',403,admin);
     await durable.companyAuditEvent.create({data:{actorId:'audit-fixture',action:'COMPANY_AUDIT_SEARCH_FIXTURE',
       oldValue:'{"active":false}',newValue:'{"active":true}'}});
@@ -1771,6 +1958,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     await call(inactive+'/deactivate',404,other,remove);
     await call(inactive+'/deactivate',400,admin,{...remove,confirmed:false});
     await call(inactive+'/deactivate',201,admin,remove);
+    assert.equal(await isolated.enrollmentPeriod.count({where:{tenantId:auditDemoTenant.id,studentId:result.id,ended:null}}),0);
     await call(inactive+'/deactivate',409,admin,remove);
     await call('session',401,active);
     await byId('demo',result.enrollment,pass,401);
@@ -1785,13 +1973,15 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     assert(!('mobile' in queue.rows[0]));
     await call(inactive+'/reactivate',403,admin,restore);
     await call(inactive+'/reactivate',201,owner.cookie,restore);
+    assert.equal(await isolated.enrollmentPeriod.count({where:{tenantId:auditDemoTenant.id,studentId:result.id,ended:null}}),1);
     await call(inactive+'/reactivate',409,owner.cookie,restore);
     await call(inactive+'/deactivate',409,admin,remove);
     await call('confirm',401,null,{ticket:stale.ticket,code:stale.mockCode,password:random()});
     await call('session',401,active);
     await byId('demo',result.enrollment,pass);
     const restored=(await call('students/'+result.id,200,admin)).data;
-    assert.deepEqual(restored,{...existing,statusVersion:2});
+    assert.deepEqual(restored,{...existing,history:restored.history,statusVersion:2});
+    assert.equal(restored.history.length,existing.history.length+1);
     assert.equal((await call('student-status',200,owner.cookie)).data.total,0);
     console.log('Student deactivation, family scoping, session removal and owner-only restoration passed');
     console.log('Card update, restricted portrait access and removal passed');
@@ -2144,6 +2334,7 @@ export async function testApi(database,port,dir,appDatabase,excessiveDatabase){
     try {
       await examLoad({ db: isolated, call, admin });
       await verifyOwnerOfflineRecovery({ database, appDatabase, env, dir, db: isolated, call, ownerCookie: owner.cookie });
+      await verifyPlanRace(isolated, output);
     } finally { await isolated.$disconnect(); }
   }catch(error){
     const categories=diagnostics.match(/P\d{4}|Transaction already closed|Deadlock|Lock wait timeout|timed out|PrismaClientKnownRequestError|PrismaClientUnknownRequestError/g);

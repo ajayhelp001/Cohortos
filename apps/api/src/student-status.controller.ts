@@ -101,11 +101,13 @@ export class StudentStatusController {
         select: { member: { select: { userId: true } } },
       });
       if (!student) throw new NotFoundException('Student unavailable.');
+      const changedAt = new Date();
       const changed = await tx.student.updateMany({
         where: { id, tenantId, deactivatedAt: null, statusVersion: version },
-        data: { deactivatedAt: new Date(), inactiveReason: reason, statusVersion: { increment: 1 } },
+        data: { deactivatedAt: changedAt, inactiveReason: reason, statusVersion: { increment: 1 } },
       });
       if (!changed.count) throw new ConflictException('Student status changed. Refresh the directory.');
+      await tx.enrollmentPeriod.updateMany({ where: { tenantId, studentId: id, ended: null }, data: { ended: changedAt } });
       await tx.loginSession.deleteMany({ where: { userId: student.member.userId, tenantId } });
       await audit(tx, actor, tenantId, 'STUDENT_DEACTIVATED:' + id + ':' + reason,
         { active: true, statusVersion: version }, { active: false, statusVersion: version + 1, reason });
@@ -118,14 +120,17 @@ export class StudentStatusController {
     owner(actor);
     const { version } = parse(confirmation, body);
     return db.$transaction(async (tx) => {
-      const student = await tx.student.findUnique({ where: { id }, select: { tenantId: true } });
+      const student = await tx.student.findUnique({ where: { id }, select: { tenantId: true, batchId: true, deactivatedAt: true } });
       if (!student) throw new NotFoundException('Student unavailable.');
       const { tenantId } = student;
+      const changedAt = new Date();
       const result = await tx.student.updateMany({
         where: { id, tenantId, statusVersion: version, deactivatedAt: { not: null } },
         data: { deactivatedAt: null, inactiveReason: null, statusVersion: { increment: 1 } },
       });
       if (!result.count) throw new ConflictException('Student status changed. Refresh the list.');
+      await tx.enrollmentPeriod.updateMany({ where: { tenantId, studentId: id, ended: null }, data: { ended: student.deactivatedAt! } });
+      await tx.enrollmentPeriod.create({ data: { tenantId, studentId: id, batchId: student.batchId, started: changedAt } });
       await audit(tx, actor, tenantId, 'STUDENT_REACTIVATED:' + id,
         { active: false, statusVersion: version }, { active: true, statusVersion: version + 1 });
       return { ok: true };

@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { auth, db, type Auth } from '../access';
 import { admin, audit, parse } from '../controller-utils';
 import { requireRight } from '../staff-permissions';
-import { requirePlanFeature } from '../plan-entitlements';
+import { requireLockedPlanFeature, requirePlanFeature } from '../plan-entitlements';
 import { can } from '../staff-permissions';
 import { todayIST } from '../calendar';
 
@@ -100,8 +100,8 @@ export class TuitionController {
   async list(@Req() req: Request, @Query() query: unknown) {
     const actor = await auth(req);
     const tenantId = await requireRight(actor, 'fees.view');
-    await requirePlanFeature(db, tenantId, 'FEES');
     const exportRequested = new URL(req.url, 'http://localhost').searchParams.get('view') === 'export';
+    if (exportRequested) await requirePlanFeature(db, tenantId, 'FEES');
     const allowExport = actor.role === 'ADMIN' || await can(actor, 'exports.request');
     const result = await register(tenantId, query, allowExport);
     if (exportRequested) await db.auditEvent.create({ data: { tenantId, actorId: actor.userId, action: 'FEE_REGISTER_EXPORTED' } });
@@ -113,9 +113,9 @@ export class TuitionController {
     const actor = await auth(req);
     const x = parse(revision, body);
     const tenantId = x.action === 'delete' ? admin(actor) : await requireRight(actor, 'fees.edit_plan');
-    if (x.action !== 'delete') await requirePlanFeature(db, tenantId, 'FEES');
     try {
       return await db.$transaction(async (tx) => {
+        if (x.action !== 'delete') await requireLockedPlanFeature(tx, tenantId, 'FEES');
         await tx.$queryRaw`SELECT id FROM Student WHERE tenantId=${tenantId} AND id=${x.studentId} FOR UPDATE`;
         if (x.offset?.installmentId === x.installmentId) throw new BadRequestException('Choose another installment to balance this correction.');
         const lockedIds = [x.installmentId, ...(x.offset ? [x.offset.installmentId] : [])].sort();
@@ -213,11 +213,11 @@ export class TuitionController {
   async manual(@Req() req: Request, @Body() body: unknown) {
     const actor = await auth(req);
     const tenantId = await financeTenant(actor);
-    await requirePlanFeature(db, tenantId, 'FEES');
     const x = parse(receipt, body);
     const paise = toPaise(x.amount);
     try {
       return await db.$transaction(async (tx) => {
+        await requireLockedPlanFeature(tx, tenantId, 'FEES');
         // Serialize collections on this installment before reading its outstanding amount.
         await tx.$queryRaw`SELECT id FROM Installment WHERE tenantId=${tenantId} AND id=${x.installmentId} FOR UPDATE`;
         const row = await tx.installment.findFirst({

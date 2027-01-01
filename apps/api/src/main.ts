@@ -36,6 +36,14 @@ import { KycController } from './kyc.controller';
 import { CompanyAuditController } from './company-audit.controller';
 import { PartnersController } from './partners.controller';
 import { PlanCatalogueController } from './plan-catalogue.controller';
+import { PricingQuoteController } from './pricing-quote';
+import { PricingCorrectionController } from './pricing-correction';
+import { PublicPlansController } from './public-plans.controller';
+import { SalesLeadsController } from './sales-leads.controller';
+import { Offers } from './offers';
+import { BillingPeriodController } from './billing-period';
+import { CompanyInvoiceDraftController } from './company-invoice-drafts';
+import { CompanyBillingProfileController } from './company-billing-profile';
 import { runAuditIntegrity } from './audit-integrity';
 import { assertProductionSafety, ProductionGuardError } from './production-guard';
 import { assertRuntimeDatabase } from './database-guard';
@@ -92,6 +100,14 @@ class MailDelivery implements OnModuleInit, OnModuleDestroy {
     CompanyAuditController,
     PartnersController,
     PlanCatalogueController,
+    PricingQuoteController,
+    PricingCorrectionController,
+    PublicPlansController,
+    SalesLeadsController,
+    Offers,
+    BillingPeriodController,
+    CompanyInvoiceDraftController,
+    CompanyBillingProfileController,
     AcademicsController,
     SyllabusController,
     FacultyController,

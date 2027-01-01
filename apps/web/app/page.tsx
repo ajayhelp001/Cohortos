@@ -40,6 +40,7 @@ export default function PortalDirectory() {
             <button className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#635BDF] px-4 font-semibold text-white shadow-sm transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200">Open academy <ArrowRight size={17}/></button>
           </ValidatedForm>
           <div className="mt-6 border-t border-slate-100 pt-5">
+            <Link href="/plans" className="mb-2 flex min-h-11 items-center justify-between rounded-xl border border-slate-200 px-3 text-sm font-medium hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#635BDF]">View plans and pricing <ArrowRight size={16} className="text-slate-500"/></Link>
             <Link href="/referral" className="flex min-h-11 items-center justify-between rounded-xl border border-slate-200 px-3 text-sm font-medium hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#635BDF]">Partner sign in <ArrowRight size={16} className="text-slate-500"/></Link>
           </div>
           <p className="mt-5 flex items-start gap-2 text-xs leading-5 text-slate-500"><LockKeyhole size={14} className="mt-0.5 shrink-0"/>Student, Parent, Faculty and Academy Admin use their academy’s sign-in page.</p>

@@ -35,6 +35,35 @@ enum EntitlementState {
   PREVIEW_ONLY
   BLOCKED
 }
+enum SalesLeadStatus {
+  NEW
+  CONTACTED
+  DEMO_BOOKED
+  QUALIFIED
+  LOST
+}
+model SalesLead {
+  id String @id @default(cuid())
+  requestId String @unique @db.VarChar(36)
+  name String @db.VarChar(120)
+  academyName String @db.VarChar(160)
+  email String @db.VarChar(254)
+  mobile String? @db.VarChar(16)
+  interest String @db.VarChar(16)
+  estimatedStudents Int?
+  source String @db.VarChar(32)
+  referralCode String? @db.VarChar(40)
+  consentAt DateTime @db.DateTime(3)
+  status SalesLeadStatus @default(NEW)
+  assignedToId String? @db.VarChar(191)
+  nextFollowUpAt DateTime? @db.DateTime(3)
+  outcomeNote String? @db.VarChar(1000)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+  @@index([status, createdAt])
+  @@index([nextFollowUpAt])
+  @@index([email, createdAt])
+}
 model Tenant {
   active Boolean @default(true)
   testsEnabled Boolean @default(false)
@@ -143,6 +172,7 @@ model PlanVersion {
   name String @db.VarChar(80)
   status PlanVersionStatus @default(DRAFT)
   publicDescription String @default("") @db.VarChar(1000)
+  monthlyRatePaise Int?
   createdById String
   createdAt DateTime @default(now()) @db.DateTime(3)
   publishedAt DateTime? @db.DateTime(3)
@@ -1004,3 +1034,73 @@ model ExamNoticeRead {
 }
 
 
+
+model PlanOffer {
+  code String @id @db.VarChar(32)
+  plans String @db.VarChar(32)
+  percent Int
+  months Int
+  starts String @db.Char(10)
+  ends String @db.Char(10)
+  capacity Int
+  used Int @default(0)
+  disabled Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([disabled, ends])
+}
+model CompanyBillingPeriod {
+  id String @id @default(cuid())
+  tenantId String
+  month String @db.Char(7)
+  basisJson String @db.LongText
+  amountPaise Int
+  offerCode String? @db.VarChar(32)
+  closedById String
+  closedAt DateTime @default(now()) @db.DateTime(3)
+  @@unique([tenantId, month])
+  @@index([closedAt])
+}
+model CompanyInvoiceDraft {
+  id String @id @default(cuid())
+  tenantId String
+  billingPeriodId String @unique
+  month String @db.Char(7)
+  academyName String @db.VarChar(191)
+  subtotalPaise Int
+  companySnapshotJson String? @db.LongText
+  academySnapshotJson String? @db.LongText
+  currency String @default("INR") @db.Char(3)
+  status String @default("REVIEW") @db.VarChar(16)
+  invoiceNumber String? @unique @db.VarChar(16)
+  issuedAt DateTime? @db.DateTime(3)
+  dueOn String? @db.Char(10)
+  placeOfSupplyStateCode String? @db.Char(2)
+  cgstPaise Int?
+  sgstPaise Int?
+  igstPaise Int?
+  totalPaise Int?
+  taxApprovalReference String? @db.VarChar(120)
+  issuedById String?
+  createdById String
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  @@unique([tenantId, month])
+  @@index([createdAt])
+}
+model CompanyInvoiceSeries {
+  financialYear String @db.Char(5)
+  prefix String @db.VarChar(12)
+  nextNumber Int @default(1)
+  @@id([financialYear, prefix])
+}
+model CompanyBillingProfile {
+  id String @id @db.VarChar(32)
+  legalName String @db.VarChar(191)
+  address String @db.VarChar(500)
+  stateCode String @db.Char(2)
+  gstin String? @db.VarChar(15)
+  sac String? @db.VarChar(8)
+  gstRateBps Int?
+  invoicePrefix String @db.VarChar(12)
+  updatedById String
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+}

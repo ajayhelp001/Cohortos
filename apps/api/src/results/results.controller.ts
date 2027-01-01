@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { auth, db } from '../access';
 import { admin, audit, parse } from '../controller-utils';
-import { requirePlanFeature } from '../plan-entitlements';
+import { requireLockedPlanFeature, requirePlanFeature } from '../plan-entitlements';
 const importInput = z.strictObject({
  exam: z.string().trim().min(3).max(120),
  csv: z.string().max(65000),
@@ -29,7 +29,7 @@ export class ResultsController {
   if (header.toLowerCase().replace(/ /g, '') !== 'studentid,score,maximum' || !lines.length || lines.length > 500)
    throw new BadRequestException('Use studentId,score,maximum and include 1 to 500 rows.');
   return db.$transaction(async tx => {
-   if (input.confirmed) await tx.$queryRaw`SELECT id FROM Tenant WHERE id=${tenantId} FOR UPDATE`;
+   if (input.confirmed) await requireLockedPlanFeature(tx, tenantId, 'RESULTS');
    const seen = new Set<string>();
    const rows = [];
    const candidates = lines.map((line, index) => {
@@ -75,7 +75,6 @@ export class ResultsController {
  @Get('students/:studentId')
  async student(@Req() req:Request,@Param('studentId') studentId:string){
   const a=await auth(req),tenantId=admin(a);
-  await requirePlanFeature(db, tenantId, 'RESULTS');
   const student=await db.student.findFirst({where:{tenantId,id:studentId,deactivatedAt:null},select:{id:true}});
   if(!student)throw new NotFoundException();
   return db.examResult.findMany({where:{tenantId,studentId},orderBy:{publishedAt:'desc'},select:{id:true,exam:true,score:true,maximum:true,publishedAt:true}});
@@ -83,8 +82,8 @@ export class ResultsController {
  @Post('correct')
  async correct(@Req() req: Request, @Body() body: unknown) {
   const actor = await auth(req), tenantId = admin(actor), input = parse(correction, body);
-  await requirePlanFeature(db, tenantId, 'RESULTS');
   return db.$transaction(async tx => {
+   await requireLockedPlanFeature(tx, tenantId, 'RESULTS');
    await tx.$queryRaw`SELECT id FROM ExamResult WHERE tenantId=${tenantId} AND id=${input.resultId} FOR UPDATE`;
    const current = await tx.examResult.findFirst({
     where: { tenantId, id: input.resultId, student: { deactivatedAt: null } },
@@ -106,7 +105,6 @@ export class ResultsController {
  @Get(':id/history')
  async history(@Req() req: Request, @Param('id') id: string) {
   const tenantId = admin(await auth(req));
-  await requirePlanFeature(db, tenantId, 'RESULTS');
   const result = await db.examResult.findFirst({ where: { tenantId, id }, select: { id: true } });
   if (!result) throw new NotFoundException('Result unavailable.');
   const prefix = correctionPrefix(result.id);

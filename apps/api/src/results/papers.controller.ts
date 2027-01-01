@@ -147,18 +147,26 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
   async saveToBank(@Req() req: Request, @Body() body: unknown) {
     const memberId = await this.bankAccess(req);
     const actor = await auth(req);
-    await requirePlanFeature(db, actor.tenantId!, 'ONLINE_TESTS');
     const item = parse(question, body);
-    return db.savedQuestion.create({
-      data: { memberId, prompt: item.prompt, question: item },
-      select: { id: true },
+    return db.$transaction(async tx => {
+      await lock(tx, actor.tenantId!);
+      await requirePlanFeature(tx, actor.tenantId!, 'ONLINE_TESTS');
+      return tx.savedQuestion.create({
+        data: { memberId, prompt: item.prompt, question: item },
+        select: { id: true },
+      });
     });
   }
 
   @Delete('bank/:id')
   async removeFromBank(@Req() req: Request, @Param('id') id: string) {
     const memberId = await this.bankAccess(req);
-    const removed = await db.savedQuestion.deleteMany({ where: { id, memberId } });
+    const actor = await auth(req);
+    const removed = await db.$transaction(async tx => {
+      await lock(tx, actor.tenantId!);
+      await requirePlanFeature(tx, actor.tenantId!, 'ONLINE_TESTS');
+      return tx.savedQuestion.deleteMany({ where: { id, memberId } });
+    });
     if (!removed.count) throw new NotFoundException('Saved question not found.');
     return { removed: true };
   }
@@ -199,8 +207,8 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     if(!tenantId||actor.role!=='FACULTY')throw new ForbiddenException();
     const x=parse(schedule,body);
     return db.$transaction(async tx=>{
-      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       const org=await lock(tx,tenantId);
+      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       if(!(x.series ? org.examsEnabled : org.testsEnabled))throw new ForbiddenException();
       if(x.questions.some(q=>q.subject && ((org.instituteType==='JEE' && /^(botany|zoology|biology)$/i.test(q.subject)) || (org.instituteType==='NEET' && /^mathematics$/i.test(q.subject)))))
         throw new ConflictException('Question subject does not match this institute type.');
@@ -224,8 +232,8 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
     if (!tenantId || !memberId || actor.role !== 'FACULTY') throw new ForbiddenException();
     const x = parse(schedule, body);
     return db.$transaction(async tx => {
-      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       const org = await lock(tx, tenantId);
+      await requirePlanFeature(tx,tenantId,'ONLINE_TESTS');
       const paper = await tx.paper.findFirst({ where: {
         id, tenantId, author: actor.userId,
       } });
@@ -292,6 +300,7 @@ export class PapersController implements OnModuleInit,OnModuleDestroy {
 
     return db.$transaction(async tx => {
       const org = await lock(tx, tenantId);
+      await requirePlanFeature(tx, tenantId, 'ONLINE_TESTS');
       const paper = await this.correctionPaper(tx, actor, id);
       if (!(paper.series ? org.examsEnabled : org.testsEnabled)) throw new ForbiddenException();
       if (paper.keyRevision !== input.revision) throw new ConflictException('The answer key changed. Reload the paper and review the latest key.');

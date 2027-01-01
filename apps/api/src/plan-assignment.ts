@@ -2,9 +2,9 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 export async function assignPlanVersion(tx: Prisma.TransactionClient, tenantId: string, planVersionId: string, actorId: string, reason: string) {
-  const academy = await tx.tenant.findUnique({ where: { id: tenantId }, select: { id: true, slug: true } });
+  const rows = await tx.$queryRaw<Array<{ id: string; slug: string }>>`SELECT id, slug FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
+  const academy = rows[0];
   if (!academy) throw new BadRequestException('Academy not found.');
-  await tx.$queryRaw`SELECT id FROM Tenant WHERE id = ${tenantId} FOR UPDATE`;
   const version = await tx.planVersion.findUnique({ where: { id: planVersionId }, include: { plan: true } });
   if (!version || version.status !== 'PUBLISHED') throw new ConflictException('Choose a published plan version.');
   const now = new Date();

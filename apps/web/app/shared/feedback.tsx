@@ -66,6 +66,14 @@ const prompts: Record<string, string> = {
 
 function issue(input: HTMLInputElement | HTMLTextAreaElement) {
   const { name, value, form } = input;
+  if (form?.dataset.planOffer) {
+    if (name === 'code' && !/^[a-z0-9_-]{3,32}$/i.test(value.trim()))
+      return 'Use 3–32 letters, numbers, underscores or hyphens.';
+    if (input instanceof HTMLInputElement && input.type === 'number' && !input.validity.valid)
+      return 'Enter a whole number from 1 to ' + input.max + '.';
+    if (name === 'ends' && value && value < (form.elements.namedItem('starts') as HTMLInputElement).value)
+      return 'Choose a date on or after the start date.';
+  }
   if (
     name === 'gift' &&
     form?.elements.namedItem('slug') &&

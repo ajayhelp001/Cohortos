@@ -9,7 +9,8 @@ import { assignPlanVersion } from './plan-assignment';
 const codes = ['BASIC', 'STANDARD', 'PREMIUM'] as const;
 const features = ['STUDENT_RECORDS', 'ATTENDANCE', 'FEES', 'RESULTS', 'FAMILY_ACCESS', 'ASK_COHORTOS', 'SMS_2FACTOR', 'WHATSAPP_MSG91', 'ONLINE_TESTS', 'HOSTED_ADDRESS', 'CUSTOM_DOMAIN', 'MINI_WEBSITE'] as const;
 const states = ['INCLUDED', 'ELIGIBLE', 'OPTIONAL', 'PREVIEW_ONLY', 'BLOCKED'] as const;
-const fixedStates: Partial<Record<(typeof features)[number], Partial<Record<(typeof codes)[number], (typeof states)[number]>>>> = {
+const ownerSwitchable = new Set<(typeof features)[number]>(['ATTENDANCE', 'FEES', 'RESULTS', 'ONLINE_TESTS']);
+export const fixedStates: Partial<Record<(typeof features)[number], Partial<Record<(typeof codes)[number], (typeof states)[number]>>>> = {
   STUDENT_RECORDS: { BASIC: 'INCLUDED', STANDARD: 'INCLUDED', PREMIUM: 'INCLUDED' },
   ATTENDANCE: { BASIC: 'INCLUDED', STANDARD: 'INCLUDED', PREMIUM: 'INCLUDED' },
   FEES: { BASIC: 'INCLUDED', STANDARD: 'INCLUDED', PREMIUM: 'INCLUDED' },
@@ -26,15 +27,21 @@ const fixedStates: Partial<Record<(typeof features)[number], Partial<Record<(typ
 const input = z.strictObject({
   name: z.string().trim().min(1).max(80),
   publicDescription: z.string().trim().max(1000),
+  monthlyRatePaise: z.number().int().min(1).max(100000000).nullable().optional(),
   entitlements: z.array(z.strictObject({ featureKey: z.enum(features), state: z.enum(states) })).length(features.length),
 });
-function checked(code: (typeof codes)[number], value: unknown) {
+export function checkedPlanDraft(code: (typeof codes)[number], value: unknown) {
   const x = validate(input, value);
   if (new Set(x.entitlements.map(row => row.featureKey)).size !== features.length)
     throw new BadRequestException('Provide each plan feature exactly once.');
-  for (const row of x.entitlements) if (fixedStates[row.featureKey]?.[code] !== row.state)
-    throw new BadRequestException('Feature states must match the approved plan matrix.');
-  return x;
+  for (const row of x.entitlements) {
+    const defaultState = fixedStates[row.featureKey]?.[code];
+    const canBlock = ownerSwitchable.has(row.featureKey) &&
+      !(row.featureKey === 'ONLINE_TESTS' && code === 'BASIC');
+    if (row.state !== defaultState && !(canBlock && row.state === 'BLOCKED'))
+      throw new BadRequestException(`Unsupported state for ${row.featureKey}.`);
+  }
+  return { ...x, monthlyRatePaise: x.monthlyRatePaise ?? null };
 }
 async function owner(req: Request) {
   const actor = await auth(req);
@@ -47,7 +54,7 @@ export class PlanCatalogueController {
   @Get('matrix')
   async matrix(@Req() req: Request) {
     await owner(req);
-    return { codes, features: features.map(featureKey => ({ featureKey,
+    return { codes, features: features.map(featureKey => ({ featureKey, ownerSwitchable: ownerSwitchable.has(featureKey),
       states: Object.fromEntries(codes.map(code => [code, fixedStates[featureKey]?.[code]])) })) };
   }
   @Get()
@@ -70,8 +77,12 @@ export class PlanCatalogueController {
     const page = academies.slice(0, 20);
     const assignments = page.length ? await db.tenantPlanAssignment.findMany({ where: { tenantId: { in: page.map(row => row.id) }, effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] },
       select: { tenantId: true, effectiveFrom: true, planVersion: { select: { version: true, name: true, status: true, plan: { select: { code: true } } } } } }) : [];
+    const historical = page.length ? await db.tenantPlanAssignment.groupBy({ where: { tenantId: { in: page.map(row => row.id) } },
+      by: ['tenantId'] }) : [];
     const byTenant = new Map(assignments.map(row => [row.tenantId, row]));
-    return { items: page.map(academy => ({ ...academy, assignment: byTenant.get(academy.id) ?? null })),
+    const previouslyAssigned = new Set(historical.map(row => row.tenantId));
+    return { items: page.map(academy => ({ ...academy, assignment: byTenant.get(academy.id) ?? null,
+      assignmentLapsed: !byTenant.has(academy.id) && previouslyAssigned.has(academy.id) })),
       nextCursor: academies.length > 20 ? page.at(-1)?.id ?? null : null };
   }
 
@@ -87,7 +98,7 @@ export class PlanCatalogueController {
     const actor = await owner(req);
     const code = z.enum(codes).safeParse(rawCode.toUpperCase());
     if (!code.success) throw new BadRequestException('Unknown plan code.');
-    const x = checked(code.data, body);
+    const x = checkedPlanDraft(code.data, body);
     return db.$transaction(async tx => {
       // Serialize versions for one plan by locking its row. A published version stays untouched.
       let plan = await tx.planCatalog.findUnique({ where: { code: code.data } });
@@ -103,10 +114,10 @@ export class PlanCatalogueController {
       const latest = await tx.planVersion.findFirst({ where: { planId: plan.id }, orderBy: { version: 'desc' } });
       if (latest?.status === 'DRAFT') throw new ConflictException('Edit or publish the existing draft first.');
       const version = await tx.planVersion.create({ data: { planId: plan.id, version: (latest?.version ?? 0) + 1, name: x.name,
-        createdById: actor.userId, publicDescription: x.publicDescription,
+        createdById: actor.userId, publicDescription: x.publicDescription, monthlyRatePaise: x.monthlyRatePaise,
         entitlements: { create: x.entitlements } }, include: { entitlements: true } });
       await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: `PLAN_DRAFT_CREATED:${code.data}`,
-        newValue: JSON.stringify({ version: version.version, name: x.name, entitlements: x.entitlements }) } });
+        newValue: JSON.stringify({ version: version.version, name: x.name, monthlyRatePaise: x.monthlyRatePaise, entitlements: x.entitlements }) } });
       return version;
     });
   }
@@ -117,15 +128,15 @@ export class PlanCatalogueController {
     const code = z.enum(codes).safeParse(rawCode.toUpperCase());
     const number = Number(rawVersion);
     if (!code.success || !Number.isSafeInteger(number) || number < 1) throw new BadRequestException('Invalid plan version.');
-    const x = checked(code.data, body);
+    const x = checkedPlanDraft(code.data, body);
     return db.$transaction(async tx => {
       const plan = await tx.planCatalog.findUnique({ where: { code: code.data } });
       if (!plan) throw new ConflictException('Plan draft not found.');
       await tx.$queryRaw`SELECT id FROM PlanCatalog WHERE id = ${plan.id} FOR UPDATE`;
       const version = await tx.planVersion.findUnique({ where: { planId_version: { planId: plan.id, version: number } }, include: { entitlements: true } });
       if (!version || version.status !== 'DRAFT') throw new ConflictException('Only a draft can be edited.');
-      const before = { name: version.name, publicDescription: version.publicDescription, entitlements: version.entitlements.map(row => ({ featureKey: row.featureKey, state: row.state })) };
-      await tx.planVersion.update({ where: { id: version.id }, data: { name: x.name, publicDescription: x.publicDescription } });
+      const before = { name: version.name, publicDescription: version.publicDescription, monthlyRatePaise: version.monthlyRatePaise, entitlements: version.entitlements.map(row => ({ featureKey: row.featureKey, state: row.state })) };
+      await tx.planVersion.update({ where: { id: version.id }, data: { name: x.name, publicDescription: x.publicDescription, monthlyRatePaise: x.monthlyRatePaise } });
       await tx.planEntitlement.deleteMany({ where: { planVersionId: version.id } });
       await tx.planEntitlement.createMany({ data: x.entitlements.map(row => ({ ...row, planVersionId: version.id })) });
       await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: `PLAN_DRAFT_EDITED:${code.data}`,
@@ -146,8 +157,8 @@ export class PlanCatalogueController {
       await tx.$queryRaw`SELECT id FROM PlanCatalog WHERE id = ${plan.id} FOR UPDATE`;
       const version = await tx.planVersion.findUnique({ where: { planId_version: { planId: plan.id, version: number } }, include: { entitlements: true } });
       if (!version || version.status !== 'DRAFT') throw new ConflictException('Only a draft can be published.');
-      const preview = checked(code.data, body);
-      if (version.name !== preview.name || version.publicDescription !== preview.publicDescription ||
+      const preview = checkedPlanDraft(code.data, body);
+      if (version.name !== preview.name || version.publicDescription !== preview.publicDescription || version.monthlyRatePaise !== preview.monthlyRatePaise ||
           preview.entitlements.some(item => !version.entitlements.some(row =>
             row.featureKey === item.featureKey && row.state === item.state))) {
         throw new ConflictException('This draft changed. Close the preview and reload the page to review the latest version.');
@@ -157,7 +168,7 @@ export class PlanCatalogueController {
       if (version.entitlements.length !== features.length) throw new ConflictException('Complete the feature matrix before publishing.');
       const updated = await tx.planVersion.update({ where: { id: version.id }, data: { status: 'PUBLISHED', publishedAt: new Date() }, include: { entitlements: true } });
       await tx.companyAuditEvent.create({ data: { actorId: actor.userId, action: `PLAN_PUBLISHED:${code.data}`,
-        newValue: JSON.stringify({ version: number, entitlements: updated.entitlements.map(row => ({ featureKey: row.featureKey, state: row.state })) }) } });
+        newValue: JSON.stringify({ version: number, monthlyRatePaise: updated.monthlyRatePaise, entitlements: updated.entitlements.map(row => ({ featureKey: row.featureKey, state: row.state })) }) } });
       return updated;
     });
   }

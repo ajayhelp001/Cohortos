@@ -16,7 +16,8 @@ import { Brand } from '../workspace/brand';
 import { control, labelStyle, Field } from '../shared/field';
 import { Panel } from '../shared/panel';
 import { planFeatureLabels } from '../shared/plan-labels';
-type MyPlan = { plan: null | { name: string; code: string; version: number; effectiveFrom: string; features: { featureKey: string; state: string }[] } };
+import { PricingQuote } from '../shared/pricing-quote';
+type MyPlan = { assignmentLapsed: boolean; plan: null | { name: string; code: string; version: number; monthlyRatePaise: number | null; effectiveFrom: string; features: { featureKey: string; state: string }[] } };
 export const Sms = dynamic(() => import('./sms'));
 export const providerList = [
   'Biometric ADMS',
@@ -126,9 +127,9 @@ export function SettingsPage({
         ))}
       </div>
       {error && <Notice>{error}</Notice>}
-      {tab === 'Plan' ? <Panel title="Academy plan" subtitle="Your current plan and available features">
-        {!myPlan ? <p className="text-sm text-slate-500">Loading plan…</p> : !myPlan.plan ? <p className="text-sm text-slate-600">No commercial plan is assigned yet. Your current academy access continues.</p> : <div className="space-y-4"><div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4"><p className="font-display text-lg font-semibold">{myPlan.plan.name}</p><p className="mt-1 text-sm text-slate-600">{myPlan.plan.code} · Version {myPlan.plan.version} · Effective {new Date(myPlan.plan.effectiveFrom).toLocaleDateString('en-IN')}</p></div><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{myPlan.plan.features.map(feature => <div key={feature.featureKey} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"><span>{planFeatureLabels[feature.featureKey] ?? feature.featureKey}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold">{feature.state.replaceAll('_', ' ').toLowerCase()}</span></div>)}</div></div>}
-      </Panel> : tab === 'Branding' ? (
+      {tab === 'Plan' ? <div className="space-y-4"><Panel title="Academy plan" subtitle="Your current plan and available features">
+        {!myPlan ? <p className="text-sm text-slate-500">Loading plan…</p> : !myPlan.plan ? myPlan.assignmentLapsed ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Your plan has ended. New actions in restricted modules are paused. Contact CohortOS to arrange a plan update; existing records remain available.</p> : <p className="text-sm text-slate-600">No commercial plan is assigned yet. Your current academy access continues.</p> : <div className="space-y-4"><div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4"><p className="font-display text-lg font-semibold">{myPlan.plan.name}</p><p className="mt-1 text-sm text-slate-600">{myPlan.plan.code} · Version {myPlan.plan.version} · Effective {new Date(myPlan.plan.effectiveFrom).toLocaleDateString('en-IN')}</p><p className="mt-2 text-sm font-medium text-slate-900">{myPlan.plan.monthlyRatePaise === null ? 'Monthly price pending' : `₹${(myPlan.plan.monthlyRatePaise / 100).toFixed(2)} per student / month`}</p></div><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{myPlan.plan.features.map(feature => <div key={feature.featureKey} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"><span>{planFeatureLabels[feature.featureKey] ?? feature.featureKey}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold">{feature.state.replaceAll('_', ' ').toLowerCase()}</span></div>)}</div></div>}
+      </Panel><PricingQuote /></div> : tab === 'Branding' ? (
         <div className="grid min-w-0 gap-4 lg:grid-cols-2">
           <Panel title="Brand identity" subtitle="Change your academyâ€™s visual identity in one place.">
             <ValidatedForm onSubmit={saveBrand} className="grid gap-4">

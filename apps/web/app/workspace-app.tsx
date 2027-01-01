@@ -40,6 +40,8 @@ const MailOutboxPage = dynamic(() => import('./workspace/mail-outbox-page'));
 const CompanyAuditPage = dynamic(() => import('./workspace/company-audit-page'));
 const PartnersPage = dynamic(() => import('./workspace/partners-page'));
 const PlansPage = dynamic(() => import('./workspace/plans-page'));
+const OffersPage = dynamic(() => import('./workspace/offers-page'));
+const LeadsPage = dynamic(() => import('./workspace/leads-page'));
 const CompanySettingsPage = dynamic(() => import('./workspace/company-settings-page'));
 const ProfilePage = dynamic(() => import('./workspace/profile-page').then(module => module.ProfilePage));
 const PendingAdmissions = dynamic(() => import('./admissions/pending-admissions').then(module => module.PendingAdmissions));
@@ -271,6 +273,9 @@ export default function Home({ portalAcademy }: { portalAcademy: string }) {
       return <PartnersPage />;
     if (tab === 'Plans' && role === 'PLATFORM')
       return <PlansPage />;
+    if (tab === 'Offers' && role === 'PLATFORM') return <OffersPage />;
+    if (tab === 'Leads' && role === 'PLATFORM')
+      return <LeadsPage />;
     if (tab === 'Settings' && role === 'PLATFORM')
       return <CompanySettingsPage onOpenProfile={() => navigate('Profile')} />;
     if (tab === 'Faculty' && admin)

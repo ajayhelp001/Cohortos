@@ -39,6 +39,8 @@ export const icons = {
   Audit: ScrollText,
   Partners: Handshake,
   Plans: Layers3,
+  Offers: IndianRupee,
+  Leads: ClipboardList,
   'Inactive students': UserRoundX,
   Students: Users,
   Faculty: ContactRound,
@@ -54,7 +56,7 @@ export const icons = {
 export type Tab = keyof typeof icons;
 export const menus: Record<Role, Tab[]> = {
   STAFF: ['Enquiries'],
-  PLATFORM: ['Overview', 'Academies', 'Plans', 'Partners', 'Mail', 'Audit', 'Exams', 'Inactive students', 'Settings'],
+  PLATFORM: ['Overview', 'Academies', 'Plans', 'Offers', 'Leads', 'Partners', 'Mail', 'Audit', 'Exams', 'Inactive students', 'Settings'],
   ADMIN: [
     'Overview',
     'Enquiries',

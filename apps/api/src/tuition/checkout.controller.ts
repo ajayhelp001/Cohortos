@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { auth, db } from '../access';
 import { scope } from '../admissions';
 import { audit, parse } from '../controller-utils';
+import { requireLockedPlanFeature } from '../plan-entitlements';
 import { authenticate,capture,createOrder,decode,sandboxEnabled } from './sandbox';
 
 async function family(req:Request){
@@ -42,6 +43,7 @@ export class CheckoutController {
     const {keys,hash}=await credentials(tenantId);
     const id=randomUUID();
     await db.$transaction(async tx=>{
+      await requireLockedPlanFeature(tx, tenantId, 'FEES');
       await tx.$queryRaw`SELECT id FROM Installment WHERE tenantId=${tenantId} AND id=${installmentId} FOR UPDATE`;
       const row=await tx.installment.findFirst({where:{tenantId,id:installmentId,archiveKey:'',student,version},include:{payments:{select:{paise:true,refundedPaise:true}}}});
       if(!row)throw new NotFoundException('Installment unavailable.');

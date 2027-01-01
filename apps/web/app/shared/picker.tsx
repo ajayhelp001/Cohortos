@@ -158,12 +158,36 @@ function Clock({ value, choose }: Options) {
   );
 }
 
+function MonthCalendar({ value, choose }: Options) {
+  const selectedYear = Number(value.slice(0, 4)) || new Date().getFullYear();
+  const [year, setYear] = useState(selectedYear);
+  const months = Array.from({ length: 12 }, (_, index) =>
+    new Intl.DateTimeFormat('en-IN', { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, index, 1))),
+  );
+  return <>
+    <div className="mb-3 flex items-center justify-between">
+      <button type="button" aria-label="Previous year" disabled={year <= 1970} onClick={() => setYear(year - 1)} className={button + ' grid size-9 place-items-center'}><ChevronLeft size={17} /></button>
+      <span className="text-sm font-semibold text-slate-900">{year}</span>
+      <button type="button" aria-label="Next year" disabled={year >= 2199} onClick={() => setYear(year + 1)} className={button + ' grid size-9 place-items-center'}><ChevronRight size={17} /></button>
+    </div>
+    <div className="grid grid-cols-3 gap-2">
+      {months.map((label, index) => {
+        const monthValue = `${year}-${String(index + 1).padStart(2, '0')}`;
+        return <button key={monthValue} type="button" aria-label={`${label} ${year}`} aria-pressed={monthValue === value} onClick={() => choose(monthValue)} className={button + ' h-11 border border-slate-200'}>{label}</button>;
+      })}
+    </div>
+    <div className="mt-3 flex justify-end border-t border-slate-200 pt-2"><button type="button" onClick={() => choose(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date()))} className={button + ' min-h-9 px-3'}>Current month</button></div>
+  </>;
+}
+
 export function Picker({
   time = false,
+  month = false,
   children,
   ...options
 }: Options & {
   time?: boolean;
+  month?: boolean;
   children: (props: {
     onClick: () => void;
     'aria-expanded': boolean;
@@ -220,7 +244,7 @@ export function Picker({
       window.removeEventListener('scroll', position, true);
     };
   }, [open, time]);
-  const Body = time ? Clock : Calendar;
+  const Body = month ? MonthCalendar : time ? Clock : Calendar;
   return (
     <>
       {children({
@@ -235,7 +259,7 @@ export function Picker({
           id={id}
           popover="auto"
           role="dialog"
-          aria-label={time ? 'Choose time' : 'Choose date'}
+          aria-label={month ? 'Choose month' : time ? 'Choose time' : 'Choose date'}
           onToggle={(e) => {
             if (e.newState === 'closed') setOpen(false);
           }}

@@ -6,7 +6,7 @@ import { scope, facultyBatches } from './admissions';
 import { auth, db } from './access';
 import { brand, admin } from './controller-utils';
 import { allowedBatches, can } from './staff-permissions';
-import { currentPlan } from './plan-entitlements';
+import { currentPlan, hasPlanHistory } from './plan-entitlements';
 
 @Controller()
 export class WorkspaceController {
@@ -46,7 +46,8 @@ export class WorkspaceController {
   @Get('my-plan') async myPlan(@Req() req: Request) {
     const actor = await auth(req);
     if (!actor.tenantId) throw new BadRequestException('Academy account required.');
-    return { plan: await currentPlan(db, actor.tenantId) };
+    const plan = await currentPlan(db, actor.tenantId);
+    return { plan, assignmentLapsed: !plan && await hasPlanHistory(db, actor.tenantId) };
   }
   @Get('workspace') async workspace(@Req() req: Request) {
     const a = await auth(req);
